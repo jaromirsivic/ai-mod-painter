@@ -964,3 +964,123 @@ def test_layers_panel_turns_dark_red_when_image_sizes_differ(qtbot, window, make
     switch_to(qtbot, window, 0)
     assert window.layers.size_warning() is None
     assert panel_background(window) == normal
+
+
+# --- keypoints ----------------------------------------------------------------------------
+
+IDENTITY = [[1.0 if i == j else 0.0 for j in range(4)] for i in range(4)]
+# The renderer's projection: w = z in camera space, negative in front of the camera.
+PROJECTION = [[1.0, 0, 0, 0], [0, 2.0, 0, 0], [0, 0, 0, 50.0], [0, 0, 1, 0]]
+
+
+def scene_json(x=0.0, bend=0.0):
+    """One aircraft 10 m in front of a camera at the origin looking down -Z."""
+    return json.dumps(
+        {
+            "camera": {"position": IDENTITY, "projection_matrix": PROJECTION},
+            "aircraft": [
+                {
+                    "id": "aircraft-01",
+                    "model_id": "jet",
+                    "position": [[1, 0, 0, x], [0, 1, 0, 0], [0, 0, 1, -10], [0, 0, 0, 1]],
+                    "rig_controls": {"Bend_both_deg": bend},
+                }
+            ],
+        }
+    )
+
+
+@pytest.fixture
+def models_dir(tmp_path):
+    folder = tmp_path / "models"
+    (folder / "jet").mkdir(parents=True)
+    samples = [
+        {
+            "bend_deg": bend,
+            "keypoints": [
+                {"name": "NOSE", "x": 0, "y": 0, "z": 0, "r": 0},
+                {"name": "WING", "x": bend, "y": 0, "z": 0, "r": 0},
+                {"name": "SPHERE", "x": 0, "y": 0, "z": 0, "r": 1.0},
+            ],
+        }
+        for bend in (0.0, 0.25, 0.5)
+    ]
+    (folder / "jet" / "keypoints-simple.json").write_text(json.dumps(samples), encoding="utf-8")
+    return folder
+
+
+def keypoint_tree(make_tree):
+    return frame_tree(
+        make_tree,
+        extra={
+            "anim/frame0/scene.json": scene_json(),
+            "anim/frame1/scene.json": scene_json(x=2.0, bend=0.3),
+        },
+    )
+
+
+def dots(window):
+    return [(p.x(), p.y()) for p in window.view.keypoints()[0]]
+
+
+def test_models_folder_and_show_keypoints_sit_under_the_reload_row(window):
+    panel = window.animations
+    below = panel.reload_button.mapTo(panel, QPoint(0, 0)).y()
+    models = panel._models_path.mapTo(panel, QPoint(0, 0)).y()
+    button = panel.keypoints_button.mapTo(panel, QPoint(0, 0)).y()
+    assert below < models < button
+    assert panel.keypoints_button.isCheckable() and not panel.keypoints_button.isChecked()
+
+
+def test_show_keypoints_without_a_models_folder_asks_for_one(window, monkeypatch):
+    shown = []
+    monkeypatch.setattr(
+        "ai_mod_painter.ui.main_window.QMessageBox.information",
+        lambda parent, title, text: shown.append(text),
+    )
+    window.animations.keypoints_button.click()
+    assert len(shown) == 1 and "aircraft models first" in shown[0]
+    assert not window.animations.is_keypoints_on()
+
+
+def test_the_models_folder_is_checked_saved_and_restored(qtbot, window, settings, models_dir):
+    panel = window.animations
+    assert not panel.set_models_folder(models_dir / "missing")
+    assert panel.models_folder is None and "models folder" in window.message_label.text()
+    assert panel.set_models_folder(models_dir)
+    window.close()
+    again = MainWindow(settings=settings)
+    qtbot.addWidget(again)
+    assert again.animations.models_folder == models_dir
+    again.close()
+
+
+def test_show_keypoints_draws_and_follows_the_frame(qtbot, window, make_tree, models_dir):
+    open_first(qtbot, window, keypoint_tree(make_tree))
+    window.animations.set_models_folder(models_dir)
+    assert dots(window) == []  # off at start
+
+    window.animations.keypoints_button.click()
+    # 8 x 4 image: the nose straight ahead lands in the centre (4, 2).
+    assert dots(window) == [pytest.approx((4.0, 2.0)), pytest.approx((4.0, 2.0))]
+    assert len(window.view.keypoints()[1]) == 1  # the sphere
+
+    window.master.slider.setValue(1)
+    qtbot.waitUntil(lambda: window.shown_index == 1, timeout=5000)
+    # x = 2 m at 10 m with P00 = 1: ndc 0.2 -> 4 * 1.2; the 0.3 bend takes the 0.25 sample.
+    assert dots(window) == [pytest.approx((4.8, 2.0)), pytest.approx((4.9, 2.0))]
+
+    window.animations.keypoints_button.click()
+    assert window.view.keypoints() == ([], [])
+
+
+def test_a_frame_without_scene_json_draws_nothing_and_says_why(
+    qtbot, window, make_tree, models_dir
+):
+    open_first(qtbot, window, frame_tree(make_tree))
+    window.animations.set_models_folder(models_dir)
+    window.animations.keypoints_button.click()
+    assert window.view.keypoints() == ([], [])
+    assert "no scene.json in frame0" in window.message_label.text()
+    window.animations.keypoints_button.click()
+    assert window.message_label.text() == ""

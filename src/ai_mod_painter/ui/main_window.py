@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
 from ai_mod_painter import APP_NAME
 from ai_mod_painter.core.compositor import canvas_layer, compose, needed_paths, straight_color
 from ai_mod_painter.core.image_cache import ImageCache
+from ai_mod_painter.core.keypoints import KeypointError, KeypointLibrary, project, read_scene
 from ai_mod_painter.core.layer_presets import AIRCRAFT_LAYER, default_preset, keep_states
 from ai_mod_painter.core.layer_state import LayerState
 from ai_mod_painter.core.library import Animation, scan_animation
@@ -112,6 +113,8 @@ class MainWindow(QMainWindow):
         self._shown_index: int | None = None
         self._image: QImage | None = None
         self._fit_pending = False
+        self._keypoint_library: KeypointLibrary | None = None
+        self._keypoint_message = ""
         self._scan_token = 0
         self._scan_pool = QThreadPool(self)
         self._scan_pool.setMaxThreadCount(1)
@@ -141,6 +144,8 @@ class MainWindow(QMainWindow):
         self.animations.reload_clicked.connect(self.reload_all)
         self.animations.delete_clicked.connect(self.delete_marked)
         self.animations.photo_toggled.connect(self._on_photo_toggled)
+        self.animations.models_folder_changed.connect(self._on_models_folder_changed)
+        self.animations.keypoints_toggled.connect(self._on_keypoints_toggled)
 
         self.master = MasterBar()
         self.master.frame_changed.connect(self.set_frame)
@@ -315,6 +320,7 @@ class MainWindow(QMainWindow):
         self.layers.set_layers([])
         self.layers.set_size_warning(None)
         self.view.set_image(None)
+        self._update_keypoints()
         self._update_status()
         self._update_add_button()
 
@@ -416,6 +422,7 @@ class MainWindow(QMainWindow):
             self.stop()
             self._image = None
             self.view.set_image(None)
+            self._update_keypoints()
             self.view.set_message("No images in this animation")
             self._update_status()
             self._update_add_button()
@@ -460,6 +467,69 @@ class MainWindow(QMainWindow):
             index = first_photo_frame(self._animation)
             if index is not None:
                 self.set_frame(index)
+
+    # --- keypoints ---------------------------------------------------------------------
+
+    def _on_models_folder_changed(self, folder: Path | None) -> None:
+        self._settings.setValue("models_folder", str(folder) if folder is not None else "")
+        self._keypoint_library = KeypointLibrary(folder) if folder is not None else None
+        self._update_keypoints()
+
+    def _on_keypoints_toggled(self, on: bool) -> None:
+        """Show Keypoints: without a models folder it asks for one first and stays off."""
+        if on and self._keypoint_library is None:
+            button = self.animations.keypoints_button
+            button.blockSignals(True)
+            button.setChecked(False)
+            button.blockSignals(False)
+            QMessageBox.information(
+                self,
+                "Show Keypoints",
+                "Choose the folder with the aircraft models first.\n\n"
+                "Use the … button next to “Folder with aircraft models”.",
+            )
+            return
+        self._update_keypoints()
+
+    def _update_keypoints(self) -> None:
+        """Draw the keypoints of the frame shown, or clear them; problems go to the status."""
+        message = ""
+        dots: list = []
+        spheres: list = []
+        image = self._image
+        library = self._keypoint_library
+        if (
+            self.animations.is_keypoints_on()
+            and library is not None
+            and image is not None
+            and self._animation is not None
+            and self._shown_index is not None
+        ):
+            frame = self._animation.frames[self._shown_index]
+            try:
+                scene = read_scene(frame.path)
+                if scene is None:
+                    message = f"Keypoints: no scene.json in {frame.name}"
+                else:
+                    projection = project(scene, library, (image.width(), image.height()))
+                    dots, spheres = projection.dots, projection.spheres
+                    if projection.notes:
+                        message = "Keypoints: " + "; ".join(projection.notes)
+            except KeypointError as error:
+                message = f"Keypoints: {error}"
+        if dots or spheres:
+            self.view.set_keypoints(dots, spheres)
+        else:
+            self.view.clear_keypoints()
+        self._set_keypoint_message(message)
+
+    def _set_keypoint_message(self, message: str) -> None:
+        """Show a keypoint note, and take an earlier one away (never other messages)."""
+        if message:
+            self._show_error(message)
+        elif self._keypoint_message and self.message_label.text() == self._keypoint_message:
+            self.message_label.setText("")
+        self._keypoint_message = message
 
     # --- frames ------------------------------------------------------------------------
 
@@ -511,6 +581,7 @@ class MainWindow(QMainWindow):
             self._fit_pending = False
             self.view.fit()
         self._shown_index = self._index
+        self._update_keypoints()
         self._update_status()
         self.frame_shown.emit(self._index)
 
@@ -779,6 +850,9 @@ class MainWindow(QMainWindow):
         self.master.set_prompts(
             list_prompts(self._prompts_dir), self._settings.value("prompt", "", type=str)
         )
+        models = self._settings.value("models_folder", "", type=str)
+        if models and Path(models).is_dir():
+            self.animations.set_models_folder(Path(models))
 
     def restore_root(self) -> None:
         root = self._settings.value("root", "", type=str)

@@ -1,4 +1,5 @@
-"""Left panel: root folder path, Reload / Photo / Delete Selected, the animations, the pager.
+"""Left panel: root folder path, Reload / Photo / Delete Selected, the models folder and
+Show Keypoints, the animations, the pager.
 
 Animations are listed 100 per page. Each row has a thumbs-up icon (approve: the row
 turns green and ``ai-mod-config.json`` is written into the animation folder) and, as the
@@ -9,6 +10,10 @@ the mark. Deletion marks are kept in memory only.
 
 Photo is a toggle (off at every start): while it is on, the main window shows the
 first frame with a processed photo of every animation it opens.
+
+The models folder (the aircraft models with their keypoint files) has its own path box
+and **…** button. Show Keypoints is a toggle (off at every start): while it is on, the
+main window draws the keypoints of the aircraft in the frame.
 """
 
 from __future__ import annotations
@@ -184,10 +189,13 @@ class AnimationPanel(QWidget):
     reload_clicked = Signal()
     delete_clicked = Signal()
     photo_toggled = Signal(bool)
+    models_folder_changed = Signal(object)  # Path or None
+    keypoints_toggled = Signal(bool)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._root: Path | None = None
+        self._models_folder: Path | None = None
         self._animations: list[Path] = []
         self._marked: set[Path] = set()
         self._page = 0
@@ -227,6 +235,30 @@ class AnimationPanel(QWidget):
         button_row.addWidget(self.photo_button)
         button_row.addWidget(self.delete_button)
 
+        self._models_path = QLineEdit()
+        self._models_path.setPlaceholderText("Folder with aircraft models…")
+        self._models_path.setClearButtonEnabled(True)
+        self._models_path.setToolTip(
+            "The folder with one folder per aircraft model and its keypoints-simple.json"
+        )
+        self._models_path.returnPressed.connect(self._on_models_path_entered)
+        self._models_browse = QToolButton()
+        self._models_browse.setText("…")
+        self._models_browse.setToolTip("Choose the folder with aircraft models")
+        self._models_browse.clicked.connect(self.browse_models)
+
+        models_row = QHBoxLayout()
+        models_row.setSpacing(4)
+        models_row.addWidget(self._models_path, 1)
+        models_row.addWidget(self._models_browse)
+
+        self.keypoints_button = QPushButton("Show Keypoints")
+        self.keypoints_button.setCheckable(True)
+        self.keypoints_button.setToolTip(
+            "While pressed, the keypoints of every aircraft in the frame's scene.json are drawn"
+        )
+        self.keypoints_button.toggled.connect(self.keypoints_toggled)
+
         self._list = QListWidget()
         self._list.setUniformItemSizes(True)
         self._list.setMouseTracking(True)
@@ -258,6 +290,8 @@ class AnimationPanel(QWidget):
         layout.setSpacing(4)
         layout.addLayout(path_row)
         layout.addLayout(button_row)
+        layout.addLayout(models_row)
+        layout.addWidget(self.keypoints_button)
         layout.addWidget(self._list, 1)
         layout.addLayout(pager)
         self._update_pager()
@@ -294,6 +328,13 @@ class AnimationPanel(QWidget):
     def is_photo_on(self) -> bool:
         return self.photo_button.isChecked()
 
+    def is_keypoints_on(self) -> bool:
+        return self.keypoints_button.isChecked()
+
+    @property
+    def models_folder(self) -> Path | None:
+        return self._models_folder
+
     def is_marked(self, path: Path) -> bool:
         return Path(path) in self._marked
 
@@ -323,6 +364,27 @@ class AnimationPanel(QWidget):
         self._page = 0
         self._fill()
         self.root_opened.emit(root)
+        return True
+
+    def browse_models(self) -> None:
+        start = str(self._models_folder) if self._models_folder else self._models_path.text()
+        chosen = QFileDialog.getExistingDirectory(
+            self, "Choose the folder with aircraft models", start
+        )
+        if chosen:
+            self.set_models_folder(Path(chosen))
+
+    def set_models_folder(self, folder: Path | None) -> bool:
+        """Use ``folder`` (``None``: none); a folder that does not exist is refused."""
+        if folder is not None and not Path(folder).is_dir():
+            self.error.emit(f"Cannot open the models folder {folder}: no such folder")
+            self._models_path.setText(str(self._models_folder or ""))
+            return False
+        folder = Path(folder) if folder is not None else None
+        self._models_path.setText(str(folder or ""))
+        if folder != self._models_folder:
+            self._models_folder = folder
+            self.models_folder_changed.emit(folder)
         return True
 
     def reload_root(self) -> None:
@@ -489,6 +551,10 @@ class AnimationPanel(QWidget):
         text = self._path.text().strip().strip('"')
         if text:
             self.open_root(Path(text))
+
+    def _on_models_path_entered(self) -> None:
+        text = self._models_path.text().strip().strip('"')
+        self.set_models_folder(Path(text) if text else None)
 
     def _fill(self, select: Path | None = None) -> None:
         self._list.blockSignals(True)

@@ -53,7 +53,7 @@ command.
 
 | Where | What |
 |---|---|
-| Left panel | A path box and a **…** button to choose the folder. Animations are listed 100 per page, with **‹ ›** to change pages. Rows are gray; the **thumbs-up** near the end of a row approves the animation (green row, `ai-mod-config.json` is written; click again to take it back), the **trash**, the last icon, marks it for deletion (red row, nothing is deleted yet). The last one wins: marking an approved row takes the approval back, approving a marked row removes the mark. **Reload** lists the folder again, clears the deletion marks and goes to page 1. **Photo** is a toggle, off at every start: while it is pressed, every animation you open (click or ↑ / ↓) starts at its first frame with `render-photo.png`, and pressing it jumps there in the open animation too. **Delete Selected** asks once more and then deletes the marked animation folders **permanently** (no Recycle Bin). |
+| Left panel | A path box and a **…** button to choose the folder. Animations are listed 100 per page, with **‹ ›** to change pages. Rows are gray; the **thumbs-up** near the end of a row approves the animation (green row, `ai-mod-config.json` is written; click again to take it back), the **trash**, the last icon, marks it for deletion (red row, nothing is deleted yet). The last one wins: marking an approved row takes the approval back, approving a marked row removes the mark. **Reload** lists the folder again, clears the deletion marks and goes to page 1. **Photo** is a toggle, off at every start: while it is pressed, every animation you open (click or ↑ / ↓) starts at its first frame with `render-photo.png`, and pressing it jumps there in the open animation too. **Delete Selected** asks once more and then deletes the marked animation folders **permanently** (no Recycle Bin). Below them, a second path box with **…** holds the folder with the aircraft models (remembered), and **Show Keypoints** draws the keypoints of the aircraft in the frame (see [Keypoints](#keypoints)). |
 | Bar above the image | **◧ / ◨** show or hide the side panels. **▶ / ■** plays the frames in a loop at 10 fps until Stop. The slider (up to 400 px wide) and its label show the current frame; a short colored line above a frame means a prompt was queued for it. On the right, the prompt combo and **Add** put a prompt into the queue (see below). |
 | Image | Mouse wheel zooms (1/64×–64×) around the cursor. Drag with the left or middle button to pan. |
 | Right panel | Layers, with the top row drawn on top. The combo next to the title shows **Default** or **Custom** (see below). Drag a row to reorder. The **eye** shows or hides a layer, and **R** draws its opaque pixels red with their alpha kept, which works as a mask. Rows dim when the layer is missing from the current frame. When the images of the animation are not all the same size (every image of every frame is compared), the whole panel turns dark red and its bottom line lists the sizes. |
@@ -98,6 +98,26 @@ slider; with several prompts the last one's color wins. The marks come from the 
 log, so they are there again when you come back to the animation. A prompt that is no
 longer in `assets/prompts` is shown gray.
 
+### Keypoints
+
+**Show Keypoints** is a toggle, off at every start. Pressing it without a models folder
+says that the folder must be chosen first and stays off. While it is pressed, every frame
+folder with a `scene.json` gets the keypoints of each aircraft in it:
+
+- `aircraft[].model_id` names the model folder `<models folder>/<model_id>/`, whose
+  `keypoints-simple.json` (from `prepare-keypoints` in the airplane-models repository)
+  holds the keypoints relative to the aircraft for every wing bend in 0.25° steps;
+- the bend comes from `rig_controls` (`Bend_both_deg` or `Wing flex`), rounded to 0.25°;
+- `aircraft[].position` places the keypoints in the scene, and `camera.position` and
+  `camera.projection_matrix` project them into the image. The positions stay exact
+  (not rounded to pixels), so they stay on the aircraft at every zoom.
+
+They look like Blender's keypoint overlay: a point is an orange dot in a dark ring and
+keeps its size on screen at every zoom; a sphere (`r > 0`) is the outline of the real
+sphere, filled cyan at 10 % with a cyan rim, and grows with the zoom. Points behind the
+camera are left out. When nothing can be drawn (no `scene.json` in the frame, no
+`keypoints-simple.json` for a model) the status line says why.
+
 ### Review log
 
 `ai-mod-config.json` in the animation folder (times are local, with the UTC offset):
@@ -133,7 +153,7 @@ entry per Add. Other keys in the file are kept.
 | Ctrl+O | Open folder |
 
 The arrows, A, D, S and Ctrl+Space work wherever the focus is in the window; only the path
-box keeps the arrows and letters for typing.
+boxes keep the arrows and letters for typing.
 
 ## Development
 
@@ -146,10 +166,9 @@ uv run ruff format --check
 The source is in `src/ai_mod_painter`:
 
 - `core/` holds the folder model, the layer state, the Default layer preset, the
-  review file and deletion, the prompt queue, the image size check, the compositor
-  and the image cache.
+  review file and deletion, the prompt queue, the image size check, the keypoint
+  projection, the compositor and the image cache.
 - `ui/` holds the widgets.
 
-The design and the decisions behind it are in `implementation-plan.md`,
-`implementation-plan-2.md`, `implementation-plan-3.md`, `implementation-plan-4.md`,
-`implementation-plan-5.md`, `implementation-plan-6.md` and `implementation-plan-7.md`.
+The design and the decisions behind it are in `implementation-plan.md` and
+`implementation-plan-2.md` to `implementation-plan-8.md`.
