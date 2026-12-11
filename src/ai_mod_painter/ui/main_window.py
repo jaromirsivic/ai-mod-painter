@@ -39,9 +39,11 @@ from ai_mod_painter.core.layer_state import LayerState
 from ai_mod_painter.core.library import Animation, scan_animation
 from ai_mod_painter.core.prompt_colors import color_of
 from ai_mod_painter.core.prompt_queue import (
+    ANIMATION_PROMPT_NAME,
     PROMPTS_DIR,
     QUEUE_DIR,
     SOURCE_LAYER,
+    copy_to_animation,
     enqueue,
     first_photo_frame,
     list_prompts,
@@ -686,7 +688,10 @@ class MainWindow(QMainWindow):
         )
 
     def add_prompt(self) -> None:
-        """Add: fill the chosen template for this frame's ``render.png`` into the queue."""
+        """Add: fill the chosen template for this frame's ``render.png`` into the queue.
+
+        The queue file is also copied into the animation folder as ``prompt.md``.
+        """
         source = self._prompt_source()
         template = self.master.selected_prompt()
         if source is None or template is None or self._animation is None:
@@ -707,6 +712,14 @@ class MainWindow(QMainWindow):
             )
             return
         self._update_marks()
+        try:
+            copy_to_animation(queued, self._animation.path)
+        except OSError as error:
+            self._show_error(
+                f"Queued {template.stem} for {where} as {queued.name}, but cannot write "
+                f"{ANIMATION_PROMPT_NAME} in the animation folder: {error.strerror or error}"
+            )
+            return
         self._show_info(f"Queued {template.stem} for {where} as {queued.name}")
 
     def approve_and_add_random(self) -> bool:

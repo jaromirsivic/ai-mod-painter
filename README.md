@@ -46,8 +46,9 @@ command.
   A frame folder without images is skipped.
 - A layer is identified by its file name, without regard to letter case. A layer that
   is missing from a frame is simply not drawn in that frame.
-- The app writes one file of its own into an animation folder: `ai-mod-config.json`,
-  a small log (see [Review log](#review-log)).
+- The app writes two files of its own into an animation folder: `ai-mod-config.json`,
+  a small log (see [Review log](#review-log)), and `prompt.md`, a copy of the last
+  prompt queued for it (see [Prompt queue](#prompt-queue)).
 
 ## Using it
 
@@ -85,7 +86,10 @@ takes the chosen template, replaces `{SOURCE_IMAGE}` with the absolute path of t
 writes the result to `prompt_queue/to_process/<hash>.md` in this repository. The hash is the
 first 16 hex characters of the SHA-256 of `<absolute render.png path>,<absolute
 template path>`, so the same frame with the same prompt always gets the same file, and
-adding it again replaces it. Every Add is also recorded in the review log. Another
+adding it again replaces it. The same file is also copied into the animation folder
+as `prompt.md`, next to `ai-mod-config.json`; each Add (or **S**) replaces it, so it
+holds the last prompt queued for that animation. Every Add is also recorded in the
+review log. Another
 program processes the queue and moves each finished file to `prompt_queue/processed`;
 the app only fills `to_process`.
 

@@ -11,6 +11,7 @@ from ai_mod_painter.core.prompt_queue import (
     PHOTO_LAYER,
     PROJECT_DIR,
     QUEUE_DIR,
+    copy_to_animation,
     destination_for,
     enqueue,
     first_photo_frame,
@@ -109,3 +110,27 @@ def test_enqueue_creates_the_nested_queue_folder(tmp_path):
     queued = enqueue(template, tmp_path / "render.png", queue)
     assert queued.parent == queue
     assert [p.name for p in queue.iterdir()] == [queued.name]
+
+
+def test_copy_to_animation_writes_the_same_bytes_as_prompt_md(tmp_path):
+    animation = tmp_path / "anim"
+    animation.mkdir()
+    first = tmp_path / "first.md"
+    first.write_bytes("první {x}\r\n".encode())
+    second = tmp_path / "second.md"
+    second.write_bytes(b"second\n")
+
+    copied = copy_to_animation(first, animation)
+    assert copied == animation / "prompt.md"
+    assert copied.read_bytes() == first.read_bytes()
+
+    copy_to_animation(second, animation)  # the last one replaces it
+    assert copied.read_bytes() == b"second\n"
+    assert [p.name for p in animation.iterdir()] == ["prompt.md"]  # no temp file
+
+
+def test_copy_to_animation_missing_folder_raises(tmp_path):
+    queued = tmp_path / "q.md"
+    queued.write_bytes(b"x")
+    with pytest.raises(OSError):
+        copy_to_animation(queued, tmp_path / "missing")

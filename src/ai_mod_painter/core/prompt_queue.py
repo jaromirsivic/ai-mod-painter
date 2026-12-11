@@ -7,7 +7,9 @@ both are replaced with absolute paths, and the result is written to
 moves a finished file to ``prompt_queue/processed`` (the app never touches it). The
 hash is the first 16 hex characters of the SHA-256 of
 ``<absolute render.png path>,<absolute template path>``, so the same image with the
-same prompt always gets the same queue file.
+same prompt always gets the same queue file. A copy of the queue file is also written
+into the animation folder as ``prompt.md`` (next to ``ai-mod-config.json``); every Add
+replaces it, so it holds the last prompt queued for that animation.
 
 The processed image is written next to ``render.png`` as ``render-photo.png``;
 ``first_photo_frame`` finds the first frame that already has one.
@@ -37,6 +39,8 @@ PROMPT_EXTENSION = ".md"
 SOURCE_LAYER = RENDER_LAYER
 DESTINATION_SUFFIX = "-photo"
 HASH_LENGTH = 16
+ANIMATION_PROMPT_NAME = "prompt.md"
+"""The copy of the last queued prompt in the animation folder."""
 
 
 def list_prompts(folder: Path = PROMPTS_DIR) -> list[Path]:
@@ -96,7 +100,22 @@ def enqueue(template: Path, source: Path, queue_dir: Path = QUEUE_DIR) -> Path:
     queue_dir = Path(queue_dir)
     queue_dir.mkdir(parents=True, exist_ok=True)
     target = queue_dir / queue_file_name(source, template)
-    temp = queue_dir / f".{target.name}.tmp"
-    temp.write_bytes(filled.encode("utf-8"))
-    os.replace(temp, target)
+    _write_atomic(target, filled.encode("utf-8"))
     return target
+
+
+def copy_to_animation(queued: Path, folder: Path) -> Path:
+    """Copy the queue file ``queued`` into the animation ``folder`` as ``prompt.md``.
+
+    The copy is the same bytes and replaces an earlier ``prompt.md`` atomically.
+    Returns its path. Raises ``OSError`` when it cannot be read or written.
+    """
+    target = Path(folder) / ANIMATION_PROMPT_NAME
+    _write_atomic(target, Path(queued).read_bytes())
+    return target
+
+
+def _write_atomic(target: Path, data: bytes) -> None:
+    temp = target.with_name(f".{target.name}.tmp")
+    temp.write_bytes(data)
+    os.replace(temp, target)

@@ -361,6 +361,7 @@ def test_add_queues_the_filled_prompt_for_render_png(qtbot, window, make_tree, t
     destination = source.with_name("render-photo.png")
     assert queued[0].read_text(encoding="utf-8") == f"in {source} out {destination}"
     assert "Queued convert_summer for a1/frame0" in window.message_label.text()
+    assert (root / "a1" / "prompt.md").read_bytes() == queued[0].read_bytes()
 
     config = json.loads((root / "a1" / CONFIG_NAME).read_text(encoding="utf-8"))
     assert [(r["prompt"], r["frame"], r["queue_file"]) for r in config["prompts"]] == [
@@ -810,6 +811,8 @@ def test_s_approves_and_adds_a_random_prompt_and_never_unapproves(
     assert len(first["prompts"]) == 1
     assert first["prompts"][0]["prompt"] == window.master.selected_prompt().name
     assert len(queued(tmp_path)) == 1
+    queue_file = tmp_path / "queue" / queued(tmp_path)[0]
+    assert (a1 / "prompt.md").read_bytes() == queue_file.read_bytes()
     assert 0 in window.master.slider.marks()
 
     for _ in range(5):
