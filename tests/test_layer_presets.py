@@ -81,6 +81,33 @@ def test_a_new_photo_layer_lands_right_above_render_in_a_kept_setup():
     ]
 
 
+def test_z_png_layers_go_below_the_scene_hidden():
+    states = default_preset(
+        layers(
+            "render.png",
+            "depth.z.png",
+            "extra.png",
+            "Render_Aircraft.Z.PNG",
+            "render_scene.png",
+            "notz.png",
+        )
+    )
+    assert flags(states) == [
+        ("depth.z.png", False, False),
+        ("render_aircraft.z.png", False, False),  # hidden, not a red mask
+        ("render_scene.png", False, False),
+        ("render.png", True, False),
+        ("extra.png", True, False),
+        ("notz.png", True, False),
+    ]
+    assert states[1].name == "Render_Aircraft.Z.PNG"
+
+
+def test_z_png_layers_without_a_scene_go_to_the_bottom():
+    states = default_preset(layers("top.png", "a.z.png"))
+    assert flags(states) == [("a.z.png", False, False), ("top.png", True, False)]
+
+
 def test_tree_without_the_names_keeps_the_generic_order():
     states = default_preset(layers("base.png", "top.png"))
     assert flags(states) == [("base.png", True, False), ("top.png", True, False)]

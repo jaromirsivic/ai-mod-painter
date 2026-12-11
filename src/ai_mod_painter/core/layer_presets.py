@@ -6,10 +6,12 @@ visible.
 
 Default, bottom first:
 
-1. ``render_scene.png``: eye off, R off;
-2. ``render.png``: eye on, R off (at the bottom when there is no scene layer);
-3. ``render-photo.png``: eye on, R off, right above ``render.png``;
-4. every other layer in the library's default order; a layer whose name contains
+1. every layer whose name ends with ``.z.png``, in the library's default order: eye off,
+   R off (also when the name contains ``aircraft``);
+2. ``render_scene.png``: eye off, R off;
+3. ``render.png``: eye on, R off (at the bottom when there is no scene layer);
+4. ``render-photo.png``: eye on, R off, right above ``render.png``;
+5. every other layer in the library's default order; a layer whose name contains
    ``aircraft`` gets R on and eye off, the others eye on and R off.
 
 Ctrl+Space shows or hides ``render_aircraft.png`` (:data:`AIRCRAFT_LAYER`).
@@ -30,12 +32,15 @@ PHOTO_LAYER = layer_key("render-photo.png")
 """What the prompt queue makes of ``render.png`` (see ``prompt_queue.py``)."""
 AIRCRAFT_LAYER = layer_key("render_aircraft.png")
 MASK_WORD = "aircraft"
+HIDDEN_SUFFIX = ".z.png"
+"""Layers ending with this go below ``render_scene.png``, hidden."""
 
 
 def default_preset(layers: Sequence[Layer]) -> list[LayerState]:
     """Layer states bottom first for ``layers`` (given in the library's default order)."""
     by_key = {layer.key: layer for layer in layers}
-    states: list[LayerState] = []
+    hidden = [layer for layer in layers if layer.key.endswith(HIDDEN_SUFFIX)]
+    states = [LayerState(layer.key, layer.name, visible=False) for layer in hidden]
     if SCENE_LAYER in by_key:
         states.append(LayerState(SCENE_LAYER, by_key[SCENE_LAYER].name, visible=False))
     if RENDER_LAYER in by_key:
@@ -43,7 +48,7 @@ def default_preset(layers: Sequence[Layer]) -> list[LayerState]:
     if PHOTO_LAYER in by_key:
         states.append(LayerState(PHOTO_LAYER, by_key[PHOTO_LAYER].name))
     for layer in layers:
-        if layer.key in (SCENE_LAYER, RENDER_LAYER, PHOTO_LAYER):
+        if layer.key in (SCENE_LAYER, RENDER_LAYER, PHOTO_LAYER) or layer in hidden:
             continue
         masked = MASK_WORD in layer.key
         states.append(LayerState(layer.key, layer.name, visible=not masked, red=masked))

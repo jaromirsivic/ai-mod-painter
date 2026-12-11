@@ -62,8 +62,9 @@ command.
 
 Defaults and rules:
 
-- **Default layer set-up:** every animation opens in **Default**:
-  `render_scene.png` at the bottom (eye off), `render.png` above it (eye on),
+- **Default layer set-up:** every animation opens in **Default**: every layer whose
+  name ends with `.z.png` at the very bottom (eye off, R off), then
+  `render_scene.png` (eye off), `render.png` above it (eye on),
   `render-photo.png` right above `render.png` (eye on), and all other layers above, ordered by the number of frames they are in (most at the bottom,
   ties by name); a layer with `aircraft` in its name gets **R** on and the eye off.
   Without these names the layers simply follow the frame-count order, all visible.
