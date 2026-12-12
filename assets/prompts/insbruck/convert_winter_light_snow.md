@@ -2,9 +2,13 @@ Spusť ImageGen v režimu úpravy obrázku. Jako vstup použij `{SOURCE_IMAGE}`,
 
 Uprav přiložený herní snímek tak, aby působil jako skutečná fotografie pořízená ze stejného místa ve stejném okamžiku. Použij snímek jako přesnou předlohu pro kompozici. Změň pouze vzhled povrchů a způsob, jakým na ně dopadá světlo.
 
+Scéna zachycuje letiště Innsbruck (LOWI) nebo jeho okolí v tyrolském údolí řeky Inn. Jsou-li v záběru horské svahy, zachovej siluetu hřebenů a rozložení lesa, luk a skal podle předlohy. U domů a pozemků viditelných na dně údolí vykresli jen detaily rozeznatelné z dané vzdálenosti. Pokud je vidět řeka, drž se linie jejích břehů. Při pohledu ze stojánky zachovej podle snímku strukturu zpevněných ploch, polohu značení i okraje travnatých pásů.
+
 Při překrytí fotografie s předlohou musí obrysy všech objektů přesně lícovat. Zachovej poměr stran, ořez, perspektivu, zorné pole i polohu horizontu. U každého objektu dodrž jeho polohu v obraze, velikost, orientaci, siluetu a překrytí s okolními objekty. To platí i pro drobné detaily v pozadí a objekty částečně mimo záběr. Nic nepřidávej, neodebírej ani nepřesouvej.
 
-Herní textury převeď na věrohodné fyzické materiály. Jejich povrch, jemné nerovnosti a odlesky vykresli v měřítku odpovídajícím vzdálenosti od fotoaparátu. Zachovej původní barevnost, denní dobu, počasí a směr světla. Použij přirozenou expozici a realistické stíny, zejména v místech, kde se povrchy dotýkají.
+Čas scény je {UTC_TIME} UTC. Podle uvedeného času, ročního období a jasu oblohy v předloze posuď, kolik je v Innsbrucku denního světla. Pokud je brzy ráno ještě šero či tma nebo se už večer setmělo, rozsviť viditelné pouliční lampy. Při dostatku denního světla ponech lampy zhasnuté i tam, kde ulici stíní horský svah. Dosvit lamp omez na povrchy v jejich blízkosti. V záběru bez pouličních lamp jejich záři nevytvářej. Zachovej stav dráhových a navigačních světel i celkový jas scény.
+
+Herní textury převeď na věrohodné fyzické materiály. Jejich povrch, jemné nerovnosti a odlesky vykresli v měřítku odpovídajícím vzdálenosti od fotoaparátu. Zachovej původní barevnost, počasí a směr přirozeného světla. Použij přirozenou expozici a realistické stíny, zejména v místech, kde se povrchy dotýkají.
 
 Je zima a na zemi leží lehký sněhový poprašek. Vrstva má nejvýše 10 cm i v místech, kde je nejsilnější. Kopíruje drobné nerovnosti terénu. Místy skrz ni prosvítá zem a vyčnívají jednotlivá stébla trávy. Hloubku naznač u pat stromů a podél okrajů cest podle měřítka scény. Opadavé dřeviny mají holé větve. Odstín sněhu ve světle a ve stínu odvoď z osvětlení předlohy.
 

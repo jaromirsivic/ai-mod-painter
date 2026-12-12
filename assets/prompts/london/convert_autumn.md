@@ -2,9 +2,13 @@ Spusť ImageGen v režimu úpravy obrázku. Jako vstup použij `{SOURCE_IMAGE}`,
 
 Uprav přiložený herní snímek tak, aby působil jako skutečná fotografie pořízená ze stejného místa ve stejném okamžiku. Použij snímek jako přesnou předlohu pro kompozici. Změň pouze vzhled povrchů a způsob, jakým na ně dopadá světlo.
 
+Scéna zachycuje letiště Heathrow (EGLL) nebo jeho okolí na západním okraji Londýna. Pokud při přiblížení vidíš řady domů se zahradami, zachovej rytmus jejich střech a členění zahrad. Na viditelných cihlových fasádách vykresli zdivo v měřítku odpovídajícím vzdálenosti. V letištním areálu vystihni podle předlohy spáry betonových stojánek, strukturu asfaltu a odlesky na prosklení terminálu tam, kde jsou tyto povrchy vidět. Zachovej původní značení ploch i linii horizontu.
+
 Při překrytí fotografie s předlohou musí obrysy všech objektů přesně lícovat. Zachovej poměr stran, ořez, perspektivu, zorné pole i polohu horizontu. U každého objektu dodrž jeho polohu v obraze, velikost, orientaci, siluetu a překrytí s okolními objekty. To platí i pro drobné detaily v pozadí a objekty částečně mimo záběr. Nic nepřidávej, neodebírej ani nepřesouvej.
 
-Herní textury převeď na věrohodné fyzické materiály. Jejich povrch, jemné nerovnosti a odlesky vykresli v měřítku odpovídajícím vzdálenosti od fotoaparátu. Zachovej původní barevnost, denní dobu, počasí a směr světla. Použij přirozenou expozici a realistické stíny, zejména v místech, kde se povrchy dotýkají.
+Čas scény je {UTC_TIME} UTC. Podle uvedeného času, ročního období a jasu oblohy v předloze posuď, kolik je v Londýně denního světla. Pokud je brzy ráno ještě šero či tma nebo se už večer setmělo, rozsviť viditelné pouliční lampy. Při dostatku denního světla je ponech zhasnuté. Dosvit lamp omez na povrchy v jejich blízkosti. V záběru bez pouličních lamp jejich záři nevytvářej. Zachovej stav dráhových a navigačních světel i celkový jas scény.
+
+Herní textury převeď na věrohodné fyzické materiály. Jejich povrch, jemné nerovnosti a odlesky vykresli v měřítku odpovídajícím vzdálenosti od fotoaparátu. Zachovej původní barevnost, počasí a směr přirozeného světla. Použij přirozenou expozici a realistické stíny, zejména v místech, kde se povrchy dotýkají.
 
 Je podzim. Listí na stávajících listnatých stromech a keřích se podle druhu zbarvuje do okrové, zlaté, rezavé či tlumeně červené. Část listů je dosud zelená a stálezelené dřeviny si ponechávají vlastní barvu. Tráva místy žloutne. Pod korunami může v trávě ležet rozptýlené spadané listí.
 

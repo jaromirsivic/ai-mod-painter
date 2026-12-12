@@ -2,10 +2,14 @@ Spusť ImageGen v režimu úpravy obrázku. Jako vstup použij `{SOURCE_IMAGE}`,
 
 Uprav přiložený herní snímek tak, aby působil jako skutečná fotografie pořízená ze stejného místa ve stejném okamžiku. Použij snímek jako přesnou předlohu pro kompozici. Změň pouze vzhled povrchů a způsob, jakým na ně dopadá světlo.
 
+Na západním okraji Prahy přechází nízká zástavba se zahradami do otevřených polí kolem letiště Praha-Ruzyně (LKPR). Pokud jsou domy v záběru, zachovej členění zahrad i odstíny omítek a střešních tašek podle předlohy. V letištním areálu vystihni rozdíl mezi zrnitým asfaltem obslužných cest, betonem stojánek a plechovým pláštěm hal tam, kde jsou tyto povrchy vidět.
+
 Při překrytí fotografie s předlohou musí obrysy všech objektů přesně lícovat. Zachovej poměr stran, ořez, perspektivu, zorné pole i polohu horizontu. U každého objektu dodrž jeho polohu v obraze, velikost, orientaci, siluetu a překrytí s okolními objekty. To platí i pro drobné detaily v pozadí a objekty částečně mimo záběr. Nic nepřidávej, neodebírej ani nepřesouvej.
 
-Herní textury převeď na věrohodné fyzické materiály. Jejich povrch, jemné nerovnosti a odlesky vykresli v měřítku odpovídajícím vzdálenosti od fotoaparátu. Zachovej denní dobu a barvy objektů. Z mraků mírně prší. Světlo je rozptýlené, stíny měkké. Drobné kapky jsou v letu patrné jen místy proti tmavšímu pozadí. Vzdálené objekty i horizont zůstávají zřetelné. Použij přirozenou expozici a realistické stíny, zejména v místech, kde se povrchy dotýkají.
+Čas scény je {UTC_TIME} UTC. Podle uvedeného času, ročního období a jasu oblohy v předloze posuď, kolik je v Praze denního světla. Pokud je brzy ráno ještě šero či tma nebo se už večer setmělo, rozsviť viditelné pouliční lampy. Při dostatku denního světla je ponech zhasnuté. Dosvit lamp omez na povrchy v jejich blízkosti. V záběru bez pouličních lamp jejich záři nevytvářej. Zachovej stav dráhových a navigačních světel i celkový jas scény.
 
-Je zima bez sněhu, teplota je těsně nad nulou a kapky deště zůstávají tekuté. Jehličí má tlumeně zelenou barvu a polehlá tráva matné slámové odstíny. Vlhký povrch cest je o něco tmavší a měkce odráží šedou oblohu.
+Herní textury převeď na věrohodné fyzické materiály. Jejich povrch, jemné nerovnosti a odlesky vykresli v měřítku odpovídajícím vzdálenosti od fotoaparátu. Zachovej barvy objektů. Z mraků mírně prší. Světlo je rozptýlené, stíny měkké. Drobné kapky jsou v letu patrné jen místy proti tmavšímu pozadí. Vzdálené objekty i horizont zůstávají zřetelné. Použij přirozenou expozici a realistické stíny, zejména v místech, kde se povrchy dotýkají.
+
+Je zima bez sněhu, teplota je těsně nad nulou a kapky deště zůstávají tekuté. Jehličí má tlumeně zelenou barvu a polehlá tráva matné slámové odstíny. Vlhký povrch cest je o něco tmavší a měkce odráží oblohu a v dosahu rozsvícené lampy i její světlo.
 
 Pokud by některý fotografický efekt posunul, zakryl nebo rozostřil důležitý obrys, vynech ho. Přesná poloha a tvar každého objektu mají přednost.

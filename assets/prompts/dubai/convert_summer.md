@@ -2,10 +2,14 @@ Spusť ImageGen v režimu úpravy obrázku. Jako vstup použij `{SOURCE_IMAGE}`,
 
 Uprav přiložený herní snímek tak, aby působil jako skutečná fotografie pořízená ze stejného místa ve stejném okamžiku. Použij snímek jako přesnou předlohu pro kompozici. Změň pouze vzhled povrchů a způsob, jakým na ně dopadá světlo.
 
+Scéna zachycuje letiště Dubai International (OMDB) nebo jeho okolí v Dubaji. Pokud jsou při přiblížení vidět městské bloky a široké komunikace, zachovej půdorysy budov, tvary střech a průběh ulic. Tam, kde mezi zástavbou prosvítá písek, vykresli jeho zrnitost v měřítku záběru. Při pohledu ze stojánky rozliš podle předlohy asfalt, spáry mezi betonovými deskami a značení. Siluetu města převezmi přesně ze snímku.
+
 Při překrytí fotografie s předlohou musí obrysy všech objektů přesně lícovat. Zachovej poměr stran, ořez, perspektivu, zorné pole i polohu horizontu. U každého objektu dodrž jeho polohu v obraze, velikost, orientaci, siluetu a překrytí s okolními objekty. To platí i pro drobné detaily v pozadí a objekty částečně mimo záběr. Nic nepřidávej, neodebírej ani nepřesouvej.
 
-Herní textury převeď na věrohodné fyzické materiály. Jejich povrch, jemné nerovnosti a odlesky vykresli v měřítku odpovídajícím vzdálenosti od fotoaparátu. Zachovej původní barevnost, denní dobu, počasí a směr světla. Použij přirozenou expozici a realistické stíny, zejména v místech, kde se povrchy dotýkají.
+Čas scény je {UTC_TIME} UTC. Podle uvedeného času, ročního období a jasu oblohy v předloze posuď, kolik je v Dubaji denního světla. Pokud je brzy ráno ještě šero či tma nebo se už večer setmělo, rozsviť viditelné pouliční lampy. Při dostatku denního světla je ponech zhasnuté. Dosvit lamp omez na povrchy v jejich blízkosti. V záběru bez pouličních lamp jejich záři nevytvářej. Zachovej stav dráhových a navigačních světel i celkový jas scény.
 
-Je léto. Listnaté stromy a keře mají plně vyvinuté listy v odstínech zelené typických pro daný druh. Na osluněných místech může mít tráva zlatavé suché špičky, ve stínu zůstává sytěji zelená. Letní vzhled vykresli v hranicích stávajících korun a travnatých ploch.
+Herní textury převeď na věrohodné fyzické materiály. Jejich povrch, jemné nerovnosti a odlesky vykresli v měřítku odpovídajícím vzdálenosti od fotoaparátu. Zachovej původní barevnost, počasí a směr přirozeného světla. Použij přirozenou expozici a realistické stíny, zejména v místech, kde se povrchy dotýkají.
+
+Je horké léto. Pokud je vedle sebe vidět zavlažovaná zeleň a nezpevněný terén, vystihni rozdíl mezi zelení listů a světlými, matnými plochami suché půdy. Na viditelných palmových listech zachovej kresbu jednotlivých lístků jen do míry, kterou dovoluje vzdálenost.
 
 Pokud by některý fotografický efekt posunul, zakryl nebo rozostřil důležitý obrys, vynech ho. Přesná poloha a tvar každého objektu mají přednost.
