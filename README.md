@@ -176,14 +176,31 @@ entry per Add. Other keys in the file are kept.
 | A | Thumbs-up of the selected animation (gray or red row turns green, green turns gray), then the next animation |
 | D | Trash of the selected animation (gray or green row turns red, red turns gray), then the next animation |
 | S | Approve the selected animation (never takes an approval back), pick a random prompt for the season of the frame's `weather_time` (see [Prompt queue](#prompt-queue)) and Add it for the frame shown, then the next animation; without such a prompt, without `weather_time` or without `render.png` in the frame it only approves and moves on; while the animation is still loading it does nothing |
+| Alt+S | S on every gray row of the page, top first (green and red rows are skipped), each with the first frame with `render.png` when the frame shown has none; see [Alt+S](#alts) |
 | Ctrl+Space | Show / hide `render_aircraft.png`, like a click on its eye; nothing when the frame shown has no such image (Watch Me Recorder also uses Ctrl+Space while it runs) |
 | F | Zoom to fit |
 | 1 | 100 % |
 | F5 | Reload (new animations, frames, files and prompts; keeps the page and the deletion marks) |
 | Ctrl+O | Open folder |
 
-The arrows, A, D, S and Ctrl+Space work wherever the focus is in the window; only the path
-boxes keep the arrows and letters for typing.
+The arrows, A, D, S, Alt+S and Ctrl+Space work wherever the focus is in the window; only
+the path boxes keep the arrows and letters for typing (Alt+S and Ctrl+Space work there too).
+
+### Alt+S
+
+Alt+S does what S does on every gray row of the page shown, one row after the other: it
+selects the row, waits until the animation is loaded, approves it and queues a prompt
+for its season. The status line shows how far it is.
+
+- It **stops on a gray row without `render.png` in any frame**. The row stays selected
+  and gray. Decide with A or D, then press Alt+S again: rows that are done are green, so
+  it goes on where it stopped.
+- A row S approves **without a prompt** (no `weather_time`, no template for the season,
+  an airport without prompts) does not stop it. The final message names such rows.
+- After the last row it **selects the first row of the next page and stops** there.
+  Press Alt+S again for that page. On the last page it stays where it is.
+- Esc, another key of the table above, a click on a row, a page change, Reload, F5,
+  opening a folder or Delete Selected **cancels** it after the row it is on.
 
 ## Development
 

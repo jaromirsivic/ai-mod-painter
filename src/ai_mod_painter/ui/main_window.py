@@ -1,11 +1,17 @@
-"""The main window: menu, collapsible side panels, master bar, image view, status line."""
+"""The main window: menu, collapsible side panels, master bar, image view, status line.
+
+Alt+S (:meth:`MainWindow.start_batch`) does S on every gray row of the page, one row at
+a time, as the scans of the animations come back.
+"""
 
 from __future__ import annotations
 
 import random
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+from typing import NamedTuple
 
 from PySide6.QtCore import (
     QEvent,
@@ -55,6 +61,7 @@ from ai_mod_painter.core.prompt_queue import (
     copy_to_animation,
     enqueue,
     first_photo_frame,
+    first_source_frame,
     format_utc,
     list_prompts,
     prompt_folder,
@@ -96,6 +103,30 @@ class _Task(QRunnable):
         self._signals.done.emit(self._token, result, error)
 
 
+class SOutcome(NamedTuple):
+    """What S did: approved the animation, and queued a prompt for it."""
+
+    approved: bool
+    queued: bool
+
+
+@dataclass
+class _Batch:
+    """Alt+S in progress: the gray rows still to do on ``page``, and the counts."""
+
+    page: int
+    todo: list[Path]
+    waiting: Path | None = None
+    """The row selected, until S is done on it."""
+    done: int = 0
+    approved: int = 0
+    queued: int = 0
+    without_prompt: list[str] = field(default_factory=list)
+
+    def counts(self) -> str:
+        return f"(approved {self.approved}, queued {self.queued})"
+
+
 def _scan(path: Path) -> tuple[Animation, dict]:
     """Worker thread: the animation and the sizes of all its images."""
     animation = scan_animation(path)
@@ -104,6 +135,7 @@ def _scan(path: Path) -> tuple[Animation, dict]:
 
 class MainWindow(QMainWindow):
     animation_loaded = Signal()
+    animation_failed = Signal(str)
     frame_shown = Signal(int)
 
     def __init__(
@@ -137,6 +169,12 @@ class MainWindow(QMainWindow):
         self._scan_pool.setMaxThreadCount(1)
         self._scan_signals = _TaskSignals(self)
         self._scan_signals.done.connect(self._on_scanned)
+        self._loading = False
+        """A scan of the selected animation is on its way."""
+        self._batch: _Batch | None = None
+        self._batch_selecting = False
+        self.animation_loaded.connect(self._on_batch_loaded)
+        self.animation_failed.connect(self._on_batch_failed)
 
         self._build_widgets()
         self._build_menus()
@@ -157,7 +195,7 @@ class MainWindow(QMainWindow):
         self.animations = AnimationPanel()
         self.animations.root_opened.connect(self._on_root_opened)
         self.animations.error.connect(self._show_error)
-        self.animations.animation_selected.connect(self.open_animation)
+        self.animations.animation_selected.connect(self._on_animation_selected)
         self.animations.reload_clicked.connect(self.reload_all)
         self.animations.delete_clicked.connect(self.delete_marked)
         self.animations.photo_toggled.connect(self._on_photo_toggled)
@@ -318,6 +356,7 @@ class MainWindow(QMainWindow):
         return self.animations.open_root(Path(root))
 
     def _on_root_opened(self, root: Path) -> None:
+        self.cancel_batch()
         self._settings.setValue("root", str(root))
         self._close_animation()
         self.message_label.setText("")
@@ -329,6 +368,7 @@ class MainWindow(QMainWindow):
     def _close_animation(self) -> None:
         self.stop()
         self._scan_token += 1
+        self._loading = False
         self._animation = None
         self._index = 0
         self._shown_index = None
@@ -351,23 +391,27 @@ class MainWindow(QMainWindow):
         """
         self._scan_token += 1
         token = self._scan_token
+        self._loading = True
         self.view.set_message(f"Loading {Path(path).name}…")
         self._scan_pool.start(_Task(token, lambda: _scan(Path(path)), self._scan_signals))
 
     def reload(self) -> None:
         """F5: list the root again and rescan the open animation (new frames and files)."""
+        self.cancel_batch()
         self.animations.reload_root()
         self._rescan_open()
         self.load_prompts()
 
     def reload_all(self) -> None:
         """The Reload button: like F5, but clears the deletion marks and goes to page 1."""
+        self.cancel_batch()
         self.animations.reload_all()
         self._rescan_open()
         self.load_prompts()
 
     def delete_marked(self) -> None:
         """Delete Selected: after a confirmation, permanently delete the marked animations."""
+        self.cancel_batch()
         marked = self.animations.marked_animations()
         if not marked or not self._confirm_delete(len(marked)):
             return
@@ -402,16 +446,19 @@ class MainWindow(QMainWindow):
         if self._animation is not None:
             self._scan_token += 1
             token = self._scan_token
+            self._loading = True
             path = self._animation.path
             self._scan_pool.start(_Task(token, lambda: _scan(path), self._scan_signals))
 
     def _on_scanned(self, token: int, result: tuple | None, error: Exception | None) -> None:
         if token != self._scan_token:
             return
+        self._loading = False
         if error is not None or result is None:
             self._close_animation()
             self._show_error(f"Cannot read the animation: {error}")
             self.view.set_message("Cannot read this animation")
+            self.animation_failed.emit(f"cannot read the animation: {error}")
             return
 
         animation, sizes = result
@@ -736,27 +783,28 @@ class MainWindow(QMainWindow):
             return None, f"no weather_time in this frame's {SCENE_FILE} for {UTC_PLACEHOLDER}"
         return time, ""
 
-    def add_prompt(self, detail: str = "") -> None:
+    def add_prompt(self, detail: str = "") -> bool:
         """Add: fill the chosen template for this frame's ``render.png`` into the queue.
 
         ``{UTC_TIME}`` is the frame's ``weather_time``; a frame without one gets no prompt.
         The queue file is also copied into the animation folder as ``prompt.md``.
-        ``detail`` is added to the message after a successful Add.
+        ``detail`` is added to the message after a successful Add. Returns ``True`` when
+        the prompt is in the queue.
         """
         source = self._prompt_source()
         template = self.master.selected_prompt()
         if source is None or template is None or self._animation is None:
-            return
+            return False
         frame = self._animation.frames[self._index]
         utc_time, why = self._weather_time()
         if utc_time is None:
             self._show_error(f"Cannot add the prompt {template.stem}: {why}")
-            return
+            return False
         try:
             queued = enqueue(template, source, utc_time, self._queue_dir)
         except (OSError, UnicodeDecodeError) as error:
             self._show_error(f"Cannot add the prompt {template.stem}: {error}")
-            return
+            return False
         where = f"{self._animation.name}/{frame.name}"
         try:
             append_prompt_record(self._animation.path, template.name, frame.name, queued.name)
@@ -765,7 +813,7 @@ class MainWindow(QMainWindow):
                 f"Queued {template.stem} for {where} as {queued.name}, but cannot write "
                 f"the log in the animation folder: {error.strerror or error}"
             )
-            return
+            return True
         self._update_marks()
         try:
             copy_to_animation(queued, self._animation.path)
@@ -774,13 +822,14 @@ class MainWindow(QMainWindow):
                 f"Queued {template.stem} for {where} as {queued.name}, but cannot write "
                 f"{ANIMATION_PROMPT_NAME} in the animation folder: {error.strerror or error}"
             )
-            return
+            return True
         self._show_info(
             f"Queued {template.stem}{detail} for {where} at {format_utc(utc_time)} UTC "
             f"as {queued.name}"
         )
+        return True
 
-    def approve_and_add_random(self) -> bool:
+    def approve_and_add_random(self) -> SOutcome:
         """S: approve the animation (never un-approve), then Add a prompt for its season.
 
         The season comes from ``weather_time`` in the frame's ``scene.json``; the prompt is
@@ -789,41 +838,166 @@ class MainWindow(QMainWindow):
         it only approves.
 
         Does nothing while the selected animation is still loading, so the prompt can
-        never go to a frame of the animation shown before. Returns ``True`` once the
-        animation is approved, also when no prompt could be added.
+        never go to a frame of the animation shown before. The outcome says whether the
+        animation is approved (also when no prompt could be added) and whether a prompt
+        went into the queue.
         """
-        if self._animation is None:
-            return False
+        if self._animation is None or self._loading:
+            return SOutcome(approved=False, queued=False)
         if self.animations.selected_animation() != self._animation.path:
-            return False
+            return SOutcome(approved=False, queued=False)
         if not self.animations.approve_selected():
-            return False
+            return SOutcome(approved=False, queued=False)
+        only_approved = SOutcome(approved=True, queued=False)
         prompts = self.master.prompts()
         if not prompts:
             folder = self._prompt_folder()
             where = f"in {folder}" if folder else "for an animation without a known airport code"
             self._show_error(f"Approved; no prompts {where}")
-            return True
+            return only_approved
         if self._prompt_source() is None:
             self._show_error(f"Approved; no {SOURCE_LAYER} in this frame to add a prompt for")
-            return True
+            return only_approved
         weather_time, why = self._weather_time()
         if weather_time is None:
             self._show_error(f"Approved; no prompt added: {why}")
-            return True
+            return only_approved
         season = season_of(weather_time.month)
         candidates = season_prompts(prompts, season)
         if not candidates:
             self._show_error(f"Approved; no prompt for {season} in {self._prompt_folder()}")
-            return True
+            return only_approved
         self.master.select_prompt(self._rng.choice(candidates))
-        self.add_prompt(f" ({season})")
-        return True
+        return SOutcome(approved=True, queued=self.add_prompt(f" ({season})"))
 
     def approve_add_and_next(self) -> None:
         """S: :meth:`approve_and_add_random`, then the next animation (as ↓)."""
-        if self.approve_and_add_random():
+        if self.approve_and_add_random().approved:
             self.animations.select_next(1)
+
+    # --- Alt+S: S over the gray rows of the page ---------------------------------------
+
+    @property
+    def is_batch_running(self) -> bool:
+        return self._batch is not None
+
+    def start_batch(self) -> None:
+        """Alt+S: S on every gray row of the page shown, top first.
+
+        One row at a time: select it, wait until it is loaded, go to a frame with
+        ``render.png`` (the frame shown when it has one, else the first such frame) and
+        do what S does. It stops on a gray row without ``render.png`` in any frame (left
+        selected and not approved) and on an error. After the last row it selects the
+        first row of the next page and stops there. Rows approved without a prompt do not
+        stop it; the final message names them. Does nothing while it runs already.
+        """
+        if self._batch is not None or self.animations.root is None:
+            return
+        self._batch = _Batch(
+            page=self.animations.current_page,
+            todo=self.animations.gray_animations(),
+        )
+        self._batch_step()
+
+    def cancel_batch(self) -> None:
+        """Stop Alt+S after the row it is on (Esc, another key, a click, a reload…)."""
+        batch = self._batch
+        if batch is None:
+            return
+        self._end_batch(f"cancelled {batch.counts()}", error=True)
+
+    def _batch_step(self) -> None:
+        batch = self._batch
+        if batch is None:
+            return
+        if self.animations.current_page != batch.page:
+            self._end_batch(f"cancelled, the page changed {batch.counts()}", error=True)
+            return
+        while batch.todo and not self.animations.is_gray(batch.todo[0]):
+            batch.todo.pop(0)  # approved or marked by hand meanwhile
+        if not batch.todo:
+            self._finish_page(batch)
+            return
+        path = batch.todo[0]
+        batch.waiting = path
+        self._show_info(f"Alt+S: {batch.done + 1} / {batch.done + len(batch.todo)} rows…")
+        self._batch_selecting = True
+        try:
+            self.animations.select_animation(path)
+        finally:
+            self._batch_selecting = False
+        if self._loading:
+            return  # its animation_loaded (or animation_failed) comes back here
+        if self._animation is not None and self._animation.path == path:
+            QTimer.singleShot(0, lambda: self._batch_process(batch))  # open already
+        else:
+            self.open_animation(path)  # selected already, but not open (a failed scan)
+
+    def _on_batch_loaded(self) -> None:
+        batch = self._batch
+        if batch is not None and self._animation is not None:
+            if self._animation.path == batch.waiting:
+                QTimer.singleShot(0, lambda: self._batch_process(batch))
+
+    def _on_batch_failed(self, message: str) -> None:
+        batch = self._batch
+        if batch is not None and batch.waiting is not None:
+            self._end_batch(f"stopped at {batch.waiting.name}: {message} {batch.counts()}")
+
+    def _batch_process(self, batch: _Batch) -> None:
+        if batch is not self._batch or batch.waiting is None:
+            return  # cancelled meanwhile
+        animation = self._animation
+        path = batch.waiting
+        if animation is None or animation.path != path or self._loading:
+            return  # another scan is on its way; its animation_loaded comes back here
+        batch.waiting = None
+        if not (
+            0 <= self._index < len(animation.frames)
+            and SOURCE_LAYER in animation.frames[self._index].files
+        ):
+            index = first_source_frame(animation)
+            if index is None:
+                self._end_batch(
+                    f"stopped at {path.name}: no frame with {SOURCE_LAYER} {batch.counts()}"
+                )
+                return
+            self.set_frame(index)
+        outcome = self.approve_and_add_random()
+        if not outcome.approved:
+            self._end_batch(f"stopped at {path.name}: cannot approve it {batch.counts()}")
+            return
+        batch.todo.pop(0)
+        batch.done += 1
+        batch.approved += 1
+        if outcome.queued:
+            batch.queued += 1
+        else:
+            batch.without_prompt.append(path.name)
+        QTimer.singleShot(0, self._batch_step)
+
+    def _finish_page(self, batch: _Batch) -> None:
+        self._batch_selecting = True
+        try:
+            moved = self.animations.select_first_of_next_page()
+        finally:
+            self._batch_selecting = False
+        where = "next page" if moved else "last page done"
+        self._end_batch(f"{where} {batch.counts()}", error=bool(batch.without_prompt))
+
+    def _end_batch(self, message: str, error: bool = True) -> None:
+        batch = self._batch
+        self._batch = None
+        text = f"Alt+S: {message}"
+        if batch is not None and batch.without_prompt:
+            text += "; without a prompt: " + ", ".join(batch.without_prompt)
+        (self._show_error if error else self._show_info)(text)
+
+    def _on_animation_selected(self, path: Path) -> None:
+        """A row was selected: a click or a key (not Alt+S itself) stops Alt+S."""
+        if not self._batch_selecting:
+            self.cancel_batch()
+        self.open_animation(path)
 
     def approve_and_next(self) -> None:
         """A: approve or un-approve the selected animation, then the next one."""
@@ -850,15 +1024,21 @@ class MainWindow(QMainWindow):
     # --- keys ----------------------------------------------------------------------------
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
-        """Window-wide keys: arrows, A, D, S and Ctrl+Space, whatever widget has the focus.
+        """Window-wide keys: arrows, A, D, S, Alt+S and Ctrl+Space, whatever widget has
+        the focus.
 
-        Text fields keep the arrows and letters; popups and dialogs are left alone.
+        Text fields keep the arrows and letters; popups and dialogs are left alone. While
+        Alt+S runs, Esc and these keys only stop it.
         """
         if event.type() != QEvent.Type.KeyPress or not isinstance(watched, QWidget):
             return False
         if watched.window() is not self or QApplication.activePopupWidget() is not None:
             return False
         assert isinstance(event, QKeyEvent)
+        if self._batch is not None and self._cancels_batch(event):
+            if not self._is_batch_key(event):
+                self.cancel_batch()
+            return True
         # The focus widget, not ``watched``: a key a text field ignores (↑ / ↓) travels on
         # to its parents and must not move the list from there.
         in_text_field = isinstance(QApplication.focusWidget(), QLineEdit)
@@ -868,11 +1048,24 @@ class MainWindow(QMainWindow):
         action()
         return True
 
+    @staticmethod
+    def _is_batch_key(event: QKeyEvent) -> bool:
+        modifiers = event.modifiers() & ~Qt.KeyboardModifier.KeypadModifier
+        return event.key() == Qt.Key.Key_S and modifiers == Qt.KeyboardModifier.AltModifier
+
+    def _cancels_batch(self, event: QKeyEvent) -> bool:
+        """While Alt+S runs: Esc and the window keys stop it (and do nothing else)."""
+        if event.key() == Qt.Key.Key_Escape:
+            return True
+        return self._key_action(event, in_text_field=False) is not None
+
     def _key_action(self, event: QKeyEvent, in_text_field: bool) -> Callable[[], None] | None:
         key = event.key()
         modifiers = event.modifiers() & ~Qt.KeyboardModifier.KeypadModifier
         if key == Qt.Key.Key_Space and modifiers == Qt.KeyboardModifier.ControlModifier:
             return self.toggle_aircraft_layer
+        if self._is_batch_key(event):
+            return self.start_batch
         if in_text_field or modifiers != Qt.KeyboardModifier.NoModifier:
             return None
         return {

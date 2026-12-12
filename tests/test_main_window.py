@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QApplication, QLineEdit
 
 from ai_mod_painter.core.prompt_queue import queue_file_name
 from ai_mod_painter.core.review import CONFIG_NAME, read_approved
+from ai_mod_painter.ui import animation_panel, main_window
 from ai_mod_painter.ui.animation_panel import thumb_rect, trash_rect
 from ai_mod_painter.ui.image_view import MAX_ZOOM, MIN_ZOOM
 from ai_mod_painter.ui.layers_panel import CUSTOM_MODE, DEFAULT_MODE, WARNING_BACKGROUND
@@ -1017,12 +1018,180 @@ def test_s_waits_until_the_selected_animation_is_loaded(qtbot, window, make_tree
     root = render_tree(make_tree)
     open_first(qtbot, window, root)
     window.animations.select_row(1)  # a2 is selected, its scan has not come back yet
-    assert window.approve_and_add_random() is False
+    assert not window.approve_and_add_random().approved
     window.approve_add_and_next()  # S: nothing done, so no move either
     assert selected_name(window) == A2
     assert not window.animations.is_approved(root / A2)
     assert not window.animations.is_approved(root / A1)
     assert queued(tmp_path) == []
+
+
+# --- Alt+S: S over every gray row of the page ---------------------------------------------
+
+
+def egll(i):
+    return f"a{i}-EGLL-approach"
+
+
+def press_alt_s(qtbot, window):
+    press(qtbot, window.layers.list_widget, Qt.Key.Key_S, Qt.KeyboardModifier.AltModifier)
+
+
+def run_alt_s(qtbot, window):
+    press_alt_s(qtbot, window)
+    qtbot.waitUntil(lambda: not window.is_batch_running, timeout=10000)
+
+
+def test_alt_s_does_s_on_the_gray_rows_then_selects_the_next_page(
+    qtbot, window, make_tree, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(animation_panel, "PAGE_SIZE", 4)
+    write_prompt(tmp_path)
+    names = [egll(i) for i in range(1, 7)]
+    root = render_tree(make_tree, names=names)
+    open_first(qtbot, window, root)
+    panel = window.animations
+    panel.toggle_approved(root / names[1])  # green
+    approved_at = config(root / names[1])["approved_changed_at"]
+    panel.toggle_marked(root / names[2])  # red
+    panel.select_row(3)  # Alt+S starts at the top of the page, not at the selection
+
+    run_alt_s(qtbot, window)
+
+    assert read_approved(root / names[0])  # page 1 is not shown any more
+    assert read_approved(root / names[3])
+    assert config(root / names[1]) == {"approved": True, "approved_changed_at": approved_at}
+    assert panel.is_marked(root / names[2])
+    assert not (root / names[2] / CONFIG_NAME).exists()
+    assert not (root / names[5] / CONFIG_NAME).exists()
+    assert len(queued(tmp_path)) == 2
+    assert [r["prompt"] for r in config(root / names[0])["prompts"]] == ["convert_summer.md"]
+    assert panel.current_page == 1  # the first row of the next page, not handled
+    assert selected_name(window) == names[4]
+    assert not (root / names[4] / CONFIG_NAME).exists()
+    assert window.message_label.text() == "Alt+S: next page (approved 2, queued 2)"
+
+
+def test_alt_s_stops_at_a_gray_row_without_render_png(qtbot, window, make_tree, tmp_path):
+    write_prompt(tmp_path)
+    root = render_tree(make_tree, names=(egll(1), egll(3)))
+    make_tree({f"{egll(2)}/frame0/other.png": {"size": (8, 4)}})
+    open_first(qtbot, window, root)
+    panel = window.animations
+
+    run_alt_s(qtbot, window)
+    assert panel.is_approved(root / egll(1))
+    assert selected_name(window) == egll(2)
+    assert window.animation.name == egll(2)
+    assert not panel.is_approved(root / egll(2))
+    assert not panel.is_approved(root / egll(3))
+    assert window.message_label.text() == (
+        f"Alt+S: stopped at {egll(2)}: no frame with render.png (approved 1, queued 1)"
+    )
+
+    press(qtbot, panel.list_widget, Qt.Key.Key_D)  # the user decides, then goes on
+    run_alt_s(qtbot, window)
+    assert panel.is_approved(root / egll(3))
+    assert panel.is_marked(root / egll(2))
+    assert len(queued(tmp_path)) == 2
+    assert window.message_label.text() == "Alt+S: last page done (approved 1, queued 1)"
+
+
+def test_alt_s_names_the_rows_approved_without_a_prompt(qtbot, window, make_tree, tmp_path):
+    write_prompt(tmp_path)
+    root = render_tree(make_tree, names=(egll(1), egll(3)))
+    render_tree(make_tree, names=(egll(2),), weather_time="")
+    open_first(qtbot, window, root)
+
+    run_alt_s(qtbot, window)
+    assert all(window.animations.is_approved(root / egll(i)) for i in (1, 2, 3))
+    assert len(queued(tmp_path)) == 2
+    assert window.message_label.text() == (
+        f"Alt+S: last page done (approved 3, queued 2); without a prompt: {egll(2)}"
+    )
+
+
+def test_alt_s_takes_the_first_frame_with_render_png(qtbot, window, make_tree, tmp_path):
+    write_prompt(tmp_path)
+    root = make_tree(
+        {
+            f"{egll(1)}/frame0/other.png": {"size": (8, 4)},
+            f"{egll(1)}/frame1/other.png": {"size": (8, 4)},
+            f"{egll(1)}/frame2/render.png": {"size": (8, 4)},
+            f"{egll(1)}/frame2/scene.json": scene_with(SUMMER_NOON),
+        }
+    )
+    open_first(qtbot, window, root)
+    assert window.frame_index == 0
+
+    run_alt_s(qtbot, window)
+    assert window.frame_index == 2
+    assert [r["frame"] for r in config(root / egll(1))["prompts"]] == ["frame2"]
+
+
+def test_esc_cancels_alt_s_and_a_second_alt_s_does_nothing(qtbot, window, make_tree, tmp_path):
+    write_prompt(tmp_path)
+    root = render_tree(make_tree, names=(egll(1), egll(2)))
+    assert window.open_root(root)
+    press_alt_s(qtbot, window)  # selects a1; its scan is on its way
+    assert window.is_batch_running
+    batch = window._batch
+    press_alt_s(qtbot, window)
+    assert window._batch is batch
+
+    press(qtbot, window.layers.list_widget, Qt.Key.Key_Escape)
+    assert not window.is_batch_running
+    assert window.message_label.text() == "Alt+S: cancelled (approved 0, queued 0)"
+    qtbot.waitUntil(lambda: window.animation is not None, timeout=5000)
+    qtbot.wait(50)
+    assert selected_name(window) == egll(1)  # Esc did nothing else
+    assert not window.animations.is_approved(root / egll(1))
+    assert queued(tmp_path) == []
+
+
+def test_a_click_on_another_row_cancels_alt_s(qtbot, window, make_tree, tmp_path):
+    write_prompt(tmp_path)
+    root = render_tree(make_tree, names=(egll(1), egll(2)))
+    assert window.open_root(root)
+    press_alt_s(qtbot, window)
+    window.animations.select_row(1)
+    assert not window.is_batch_running
+    qtbot.wait(100)
+    assert not window.animations.is_approved(root / egll(1))
+
+
+def test_alt_s_stops_when_an_animation_cannot_be_read(
+    qtbot, window, make_tree, tmp_path, monkeypatch
+):
+    write_prompt(tmp_path)
+    root = render_tree(make_tree, names=(egll(1), egll(2)))
+    scan = main_window._scan
+
+    def failing_scan(path):
+        if path.name == egll(2):
+            raise OSError("broken")
+        return scan(path)
+
+    monkeypatch.setattr(main_window, "_scan", failing_scan)
+    assert window.open_root(root)
+    run_alt_s(qtbot, window)
+    assert window.animations.is_approved(root / egll(1))
+    assert not window.animations.is_approved(root / egll(2))
+    assert window.message_label.text() == (
+        f"Alt+S: stopped at {egll(2)}: cannot read the animation: broken (approved 1, queued 1)"
+    )
+
+
+def test_gray_animations_are_neither_approved_nor_marked(window, make_tree):
+    root = make_tree({f"{name}/": None for name in ("a", "b", "c", "d")})
+    assert window.open_root(root)
+    panel = window.animations
+    panel.toggle_approved(root / "b")
+    panel.toggle_marked(root / "c")
+    assert [p.name for p in panel.gray_animations()] == ["a", "d"]
+    assert panel.is_gray(root / "a")
+    assert not panel.is_gray(root / "b")
+    assert not panel.is_gray(root / "missing")
 
 
 # --- Photo --------------------------------------------------------------------------------

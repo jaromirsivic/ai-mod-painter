@@ -25,7 +25,8 @@ into the animation folder as ``prompt.md`` (next to ``ai-mod-config.json``); eve
 replaces it, so it holds the last prompt queued for that animation.
 
 The processed image is written next to ``render.png`` as ``render-photo.png``;
-``first_photo_frame`` finds the first frame that already has one.
+``first_photo_frame`` finds the first frame that already has one, ``first_source_frame``
+the first frame with ``render.png`` (Alt+S stops on an animation without one).
 
 This module (with ``layer_presets.py``) is the only place where layer names, the airport
 codes in folder names and the season and rain words in template names matter; see
@@ -147,6 +148,15 @@ def list_prompts(folder: Path = PROMPTS_DIR) -> list[Path]:
 def destination_for(source: Path) -> Path:
     """``render.png`` -> ``render-photo.png`` in the same folder."""
     return source.with_name(f"{source.stem}{DESTINATION_SUFFIX}{source.suffix}")
+
+
+def first_source_frame(animation: Animation) -> int | None:
+    """Index of the first frame with ``render.png`` (what a prompt is queued for);
+    ``None`` when no frame has one."""
+    for index, frame in enumerate(animation.frames):
+        if SOURCE_LAYER in frame.files:
+            return index
+    return None
 
 
 def first_photo_frame(animation: Animation) -> int | None:

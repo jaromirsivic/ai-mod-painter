@@ -20,6 +20,7 @@ from ai_mod_painter.core.prompt_queue import (
     destination_for,
     enqueue,
     first_photo_frame,
+    first_source_frame,
     format_utc,
     list_prompts,
     prompt_folder,
@@ -186,6 +187,21 @@ def test_first_photo_frame(make_tree):
     )
     assert first_photo_frame(scan_animation(root / "a")) == 2
     assert first_photo_frame(scan_animation(root / "b")) is None
+
+
+def test_first_source_frame(make_tree):
+    root = make_tree(
+        {
+            "a/frame0/scene.json": "{}",
+            "a/frame1/other.png": None,
+            "a/frame2/Render.PNG": None,
+            "a/frame3/render.png": None,
+            "b/frame0/render-photo.png": None,
+        }
+    )
+    # frame0 has no image, so it is no frame: frame2 is the second one
+    assert first_source_frame(scan_animation(root / "a")) == 1
+    assert first_source_frame(scan_animation(root / "b")) is None
 
 
 def test_queue_dir_is_to_process_in_the_repository():

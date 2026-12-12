@@ -4,9 +4,10 @@ Show Keypoints, the animations, the pager.
 Animations are listed 100 per page. Each row has a thumbs-up icon (approve: the row
 turns green and ``ai-mod-config.json`` is written into the animation folder) and, as the
 last item, a trash icon (mark for deletion: the row turns red, nothing is deleted until
-Delete Selected). Rows are gray otherwise. Both icons are switches and the last one
-wins: marking an approved row takes the approval back, approving a marked row removes
-the mark. Deletion marks are kept in memory only.
+Delete Selected). Rows are gray otherwise (``gray_animations``: what Alt+S goes
+through). Both icons are switches and the last one wins: marking an approved row takes
+the approval back, approving a marked row removes the mark. Deletion marks are kept in
+memory only.
 
 Photo is a toggle (off at every start): while it is on, the main window shows the
 first frame with a processed photo of every animation it opens.
@@ -316,7 +317,7 @@ class AnimationPanel(QWidget):
         return self._list
 
     def page_total(self) -> int:
-        return page_count(len(self._animations))
+        return page_count(len(self._animations), PAGE_SIZE)
 
     def visible_animations(self) -> list[Path]:
         return [self._list.item(i).data(PATH_ROLE) for i in range(self._list.count())]
@@ -337,6 +338,22 @@ class AnimationPanel(QWidget):
 
     def is_marked(self, path: Path) -> bool:
         return Path(path) in self._marked
+
+    def is_gray(self, path: Path) -> bool:
+        """Neither approved nor marked for deletion (a row of this page only)."""
+        item = self._item_of(path)
+        return (
+            item is not None
+            and not bool(item.data(APPROVED_ROLE))
+            and not bool(item.data(MARKED_ROLE))
+        )
+
+    def gray_animations(self) -> list[Path]:
+        """The gray rows of this page, top first (what Alt+S goes through)."""
+        return [path for path in self.visible_animations() if self.is_gray(path)]
+
+    def has_next_page(self) -> bool:
+        return self._page < self.page_total() - 1
 
     def marked_animations(self) -> list[Path]:
         """The animations marked for deletion (on every page), in list order."""
@@ -429,6 +446,23 @@ class AnimationPanel(QWidget):
 
     def select_row(self, row: int) -> None:
         self._list.setCurrentRow(row)
+
+    def select_animation(self, path: Path) -> bool:
+        """Select the row of ``path`` on this page; ``False`` when it is not there."""
+        item = self._item_of(path)
+        if item is None:
+            return False
+        self._list.setCurrentItem(item)
+        self._list.scrollToItem(item)
+        return True
+
+    def select_first_of_next_page(self) -> bool:
+        """Go to the next page and select its first row; ``False`` on the last page."""
+        if not self.has_next_page():
+            return False
+        self.set_page(self._page + 1)
+        self.select_row(0)
+        return True
 
     def toggle_approved(self, path: Path) -> None:
         """Thumbs-up / A: approve or un-approve; approving removes a deletion mark."""
