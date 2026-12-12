@@ -96,22 +96,26 @@ An animation without one of these codes (e.g. PANC, Anchorage) has no prompts, s
 disabled.
 
 A template whose name has a season as a word between `_` (`convert_winter_light_snow`,
-`convert_summer`) is for that season; one without (`convert`) is for any season. **S**
-takes the month of `weather_time` from the frame's `scene.json` (`random.weather_time`,
-UTC) and picks a random template for its season: December to February is winter, March
-to May spring, June to August summer and September to November autumn. Without a
-weather time it picks a template for any season.
+`convert_summer`) is for that season. **S** takes the month of `weather_time` from the
+frame's `scene.json` (`random.weather_time`, UTC) and picks a random template for its
+season: December to February is winter, March to May spring, June to August summer and
+September to November autumn. Outside winter it leaves out the templates with `rain` in
+the name (`convert_summer_light_rain`); you can still choose them in the combo and Add
+them. Dubai has no snow templates, so its winter is `convert_winter_no_snow` or
+`convert_winter_light_rain`.
 
 **Add** is enabled when the current frame has `render.png`. It
 takes the chosen template, replaces `{SOURCE_IMAGE}` with the absolute path of that
-`render.png` and `{DESTINATION_IMAGE}` with `render-photo.png` in the same folder, and
-writes the result to `prompt_queue/to_process/<hash>.md` in this repository. The hash is the
+`render.png`, `{DESTINATION_IMAGE}` with `render-photo.png` in the same folder and
+`{UTC_TIME}` with the frame's `weather_time` as `2020-02-01 14:37` (UTC; the template
+writes "UTC" after it), and writes the result to `prompt_queue/to_process/<hash>.md` in this repository. The hash is the
 first 16 hex characters of the SHA-256 of `<absolute render.png path>,<absolute
 template path>`, so the same frame with the same prompt always gets the same file, and
 adding it again replaces it. The same file is also copied into the animation folder
 as `prompt.md`, next to `ai-mod-config.json`; each Add (or **S**) replaces it, so it
 holds the last prompt queued for that animation. Every Add is also recorded in the
-review log. Another
+review log. A frame without a `weather_time` (no `scene.json`, or a sun that was not
+drawn at random) gets no prompt: Add and S say why and queue nothing. Another
 program processes the queue and moves each finished file to `prompt_queue/processed`;
 the app only fills `to_process`.
 
@@ -171,7 +175,7 @@ entry per Add. Other keys in the file are kept.
 | ← / → or `,` / `.` | Previous / next frame (wraps around) |
 | A | Thumbs-up of the selected animation (gray or red row turns green, green turns gray), then the next animation |
 | D | Trash of the selected animation (gray or green row turns red, red turns gray), then the next animation |
-| S | Approve the selected animation (never takes an approval back), pick a random prompt for the season of the frame's `weather_time` (see [Prompt queue](#prompt-queue)) and Add it for the frame shown, then the next animation; without such a prompt or without `render.png` in the frame it only approves and moves on; while the animation is still loading it does nothing |
+| S | Approve the selected animation (never takes an approval back), pick a random prompt for the season of the frame's `weather_time` (see [Prompt queue](#prompt-queue)) and Add it for the frame shown, then the next animation; without such a prompt, without `weather_time` or without `render.png` in the frame it only approves and moves on; while the animation is still loading it does nothing |
 | Ctrl+Space | Show / hide `render_aircraft.png`, like a click on its eye; nothing when the frame shown has no such image (Watch Me Recorder also uses Ctrl+Space while it runs) |
 | F | Zoom to fit |
 | 1 | 100 % |

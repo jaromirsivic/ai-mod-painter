@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import random
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import (
@@ -34,6 +35,7 @@ from ai_mod_painter import APP_NAME
 from ai_mod_painter.core.compositor import canvas_layer, compose, needed_paths, straight_color
 from ai_mod_painter.core.image_cache import ImageCache
 from ai_mod_painter.core.keypoints import (
+    SCENE_FILE,
     KeypointError,
     KeypointLibrary,
     project,
@@ -49,9 +51,11 @@ from ai_mod_painter.core.prompt_queue import (
     PROMPTS_DIR,
     QUEUE_DIR,
     SOURCE_LAYER,
+    UTC_PLACEHOLDER,
     copy_to_animation,
     enqueue,
     first_photo_frame,
+    format_utc,
     list_prompts,
     prompt_folder,
     season_of,
@@ -720,9 +724,22 @@ class MainWindow(QMainWindow):
             source is not None and self.master.selected_prompt() is not None
         )
 
+    def _weather_time(self) -> tuple[datetime | None, str]:
+        """``weather_time`` of the current frame, or ``None`` and why there is none."""
+        if self._animation is None or not 0 <= self._index < len(self._animation.frames):
+            return None, "no frame"
+        try:
+            time = read_weather_time(self._animation.frames[self._index].path)
+        except KeypointError as error:
+            return None, str(error)
+        if time is None:
+            return None, f"no weather_time in this frame's {SCENE_FILE} for {UTC_PLACEHOLDER}"
+        return time, ""
+
     def add_prompt(self, detail: str = "") -> None:
         """Add: fill the chosen template for this frame's ``render.png`` into the queue.
 
+        ``{UTC_TIME}`` is the frame's ``weather_time``; a frame without one gets no prompt.
         The queue file is also copied into the animation folder as ``prompt.md``.
         ``detail`` is added to the message after a successful Add.
         """
@@ -731,8 +748,12 @@ class MainWindow(QMainWindow):
         if source is None or template is None or self._animation is None:
             return
         frame = self._animation.frames[self._index]
+        utc_time, why = self._weather_time()
+        if utc_time is None:
+            self._show_error(f"Cannot add the prompt {template.stem}: {why}")
+            return
         try:
-            queued = enqueue(template, source, self._queue_dir)
+            queued = enqueue(template, source, utc_time, self._queue_dir)
         except (OSError, UnicodeDecodeError) as error:
             self._show_error(f"Cannot add the prompt {template.stem}: {error}")
             return
@@ -754,14 +775,18 @@ class MainWindow(QMainWindow):
                 f"{ANIMATION_PROMPT_NAME} in the animation folder: {error.strerror or error}"
             )
             return
-        self._show_info(f"Queued {template.stem}{detail} for {where} as {queued.name}")
+        self._show_info(
+            f"Queued {template.stem}{detail} for {where} at {format_utc(utc_time)} UTC "
+            f"as {queued.name}"
+        )
 
     def approve_and_add_random(self) -> bool:
         """S: approve the animation (never un-approve), then Add a prompt for its season.
 
         The season comes from ``weather_time`` in the frame's ``scene.json``; the prompt is
-        a random one of the templates for that season (a season without templates adds
-        nothing). Without a weather time it is one of the templates for any season.
+        a random one of the templates for that season, without rain outside winter (see
+        ``season_prompts``). Without a weather time, or without a template for the season,
+        it only approves.
 
         Does nothing while the selected animation is still loading, so the prompt can
         never go to a frame of the animation shown before. Returns ``True`` once the
@@ -782,24 +807,17 @@ class MainWindow(QMainWindow):
         if self._prompt_source() is None:
             self._show_error(f"Approved; no {SOURCE_LAYER} in this frame to add a prompt for")
             return True
-        frame = self._animation.frames[self._index]
-        try:
-            weather_time = read_weather_time(frame.path)
-        except KeypointError as error:
-            self._show_error(f"Approved; no prompt added: {error}")
+        weather_time, why = self._weather_time()
+        if weather_time is None:
+            self._show_error(f"Approved; no prompt added: {why}")
             return True
-        season = None if weather_time is None else season_of(weather_time.month)
+        season = season_of(weather_time.month)
         candidates = season_prompts(prompts, season)
         if not candidates:
-            wanted = f"for {season}" if season else "for any season (no weather_time)"
-            self._show_error(f"Approved; no prompt {wanted} in {self._prompt_folder()}")
+            self._show_error(f"Approved; no prompt for {season} in {self._prompt_folder()}")
             return True
         self.master.select_prompt(self._rng.choice(candidates))
-        if weather_time is None:
-            detail = " (no weather_time)"
-        else:
-            detail = f" ({season}, weather_time {weather_time.isoformat(timespec='minutes')})"
-        self.add_prompt(detail)
+        self.add_prompt(f" ({season})")
         return True
 
     def approve_add_and_next(self) -> None:

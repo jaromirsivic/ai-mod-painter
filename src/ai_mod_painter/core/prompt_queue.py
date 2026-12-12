@@ -7,12 +7,15 @@ renderer names it ``<time stamp>[-<n>]-<ICAO code>-<operation>``, e.g.
 without a known code has no templates.
 
 A template whose name has a season as a ``_`` separated word (``convert_winter_light_snow``)
-is for that season; one without (``convert``) is for any season. ``season_of`` turns the
-month of the render's weather time into a meteorological season of the northern
-hemisphere, and ``season_prompts`` picks the templates for it.
+is for that season. ``season_of`` turns the month of the render's weather time into a
+meteorological season of the northern hemisphere, and ``season_prompts`` picks the
+templates for it (what S chooses from). It leaves out the templates with the word
+``rain`` outside ``RAIN_SEASONS`` (winter); they can still be chosen in the combo.
 
-A template names the input image ``{SOURCE_IMAGE}`` and the output image ``{DESTINATION_IMAGE}``;
-both are replaced with absolute paths, and the result is written to
+A template names the input image ``{SOURCE_IMAGE}``, the output image
+``{DESTINATION_IMAGE}`` and the render's weather time ``{UTC_TIME}``. The images are
+replaced with absolute paths and the time with ``YYYY-MM-DD HH:MM`` in UTC (the template
+writes "UTC" after it); the result is written to
 ``prompt_queue/to_process/<hash>.md`` for another program to pick up; that program
 moves a finished file to ``prompt_queue/processed`` (the app never touches it). The
 hash is the first 16 hex characters of the SHA-256 of
@@ -24,8 +27,9 @@ replaces it, so it holds the last prompt queued for that animation.
 The processed image is written next to ``render.png`` as ``render-photo.png``;
 ``first_photo_frame`` finds the first frame that already has one.
 
-This module (with ``layer_presets.py``) is the only place where layer names and the
-airport codes in folder names matter; see CLAUDE.md.
+This module (with ``layer_presets.py``) is the only place where layer names, the airport
+codes in folder names and the season and rain words in template names matter; see
+CLAUDE.md.
 """
 
 from __future__ import annotations
@@ -34,6 +38,7 @@ import hashlib
 import os
 import re
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 
 from ai_mod_painter.core.layer_presets import PHOTO_LAYER, RENDER_LAYER
@@ -47,6 +52,8 @@ QUEUE_DIR = QUEUE_ROOT / "to_process"
 
 SOURCE_PLACEHOLDER = "{SOURCE_IMAGE}"
 DESTINATION_PLACEHOLDER = "{DESTINATION_IMAGE}"
+UTC_PLACEHOLDER = "{UTC_TIME}"
+UTC_FORMAT = "%Y-%m-%d %H:%M"
 PROMPT_EXTENSION = ".md"
 SOURCE_LAYER = RENDER_LAYER
 DESTINATION_SUFFIX = "-photo"
@@ -70,6 +77,9 @@ _SEASON_OF_MONTH = {
     6: "summer", 7: "summer", 8: "summer",
     9: "autumn", 10: "autumn", 11: "autumn",
 }  # fmt: skip
+RAIN_WORD = "rain"
+RAIN_SEASONS = ("winter",)
+"""The seasons in which ``season_prompts`` keeps the templates with ``rain`` in the name."""
 _NAME_WORDS = re.compile(r"[-_ ]+")
 
 
@@ -92,15 +102,31 @@ def season_of(month: int) -> str:
     return _SEASON_OF_MONTH[month]
 
 
+def _name_words(template: Path) -> list[str]:
+    return _NAME_WORDS.split(template.stem.casefold())
+
+
 def prompt_season(template: Path) -> str | None:
-    """The season a template is for (a word of its name), ``None`` for any season."""
-    words = _NAME_WORDS.split(template.stem.casefold())
+    """The season a template is for (a word of its name), ``None`` for none."""
+    words = _name_words(template)
     return next((season for season in SEASONS if season in words), None)
 
 
-def season_prompts(prompts: Sequence[Path], season: str | None) -> list[Path]:
-    """The templates for ``season``; for ``None`` (season unknown) those for any season."""
-    return [p for p in prompts if prompt_season(p) == season]
+def season_prompts(prompts: Sequence[Path], season: str) -> list[Path]:
+    """The templates for ``season`` that S may pick: no rain outside ``RAIN_SEASONS``."""
+    return [
+        p
+        for p in prompts
+        if prompt_season(p) == season
+        and (season in RAIN_SEASONS or RAIN_WORD not in _name_words(p))
+    ]
+
+
+def format_utc(time: datetime) -> str:
+    """``YYYY-MM-DD HH:MM`` in UTC; a time without a zone is taken as UTC."""
+    if time.tzinfo is not None:
+        time = time.astimezone(UTC)
+    return time.strftime(UTC_FORMAT)
 
 
 def list_prompts(folder: Path = PROMPTS_DIR) -> list[Path]:
@@ -131,9 +157,11 @@ def first_photo_frame(animation: Animation) -> int | None:
     return None
 
 
-def fill_template(text: str, source: Path, destination: Path) -> str:
-    return text.replace(SOURCE_PLACEHOLDER, str(source)).replace(
-        DESTINATION_PLACEHOLDER, str(destination)
+def fill_template(text: str, source: Path, destination: Path, utc_time: datetime) -> str:
+    return (
+        text.replace(SOURCE_PLACEHOLDER, str(source))
+        .replace(DESTINATION_PLACEHOLDER, str(destination))
+        .replace(UTC_PLACEHOLDER, format_utc(utc_time))
     )
 
 
@@ -144,8 +172,9 @@ def queue_file_name(source: Path, template: Path) -> str:
     return f"{digest[:HASH_LENGTH]}{PROMPT_EXTENSION}"
 
 
-def enqueue(template: Path, source: Path, queue_dir: Path = QUEUE_DIR) -> Path:
-    """Fill ``template`` for the image ``source`` and write it into ``queue_dir``.
+def enqueue(template: Path, source: Path, utc_time: datetime, queue_dir: Path = QUEUE_DIR) -> Path:
+    """Fill ``template`` for the image ``source`` and its weather time ``utc_time``, then
+    write it into ``queue_dir``.
 
     The same ``source`` and ``template`` give the same file name, so a second call
     replaces the earlier file. The file appears atomically (written under a temporary
@@ -155,7 +184,7 @@ def enqueue(template: Path, source: Path, queue_dir: Path = QUEUE_DIR) -> Path:
     source = Path(os.path.abspath(source))
     template = Path(os.path.abspath(template))
     text = template.read_bytes().decode("utf-8")
-    filled = fill_template(text, source, destination_for(source))
+    filled = fill_template(text, source, destination_for(source), utc_time)
 
     queue_dir = Path(queue_dir)
     queue_dir.mkdir(parents=True, exist_ok=True)

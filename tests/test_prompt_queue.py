@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -19,6 +20,7 @@ from ai_mod_painter.core.prompt_queue import (
     destination_for,
     enqueue,
     first_photo_frame,
+    format_utc,
     list_prompts,
     prompt_folder,
     prompt_season,
@@ -26,6 +28,8 @@ from ai_mod_painter.core.prompt_queue import (
     season_of,
     season_prompts,
 )
+
+NOON = datetime(2020, 6, 1, 12, 0, tzinfo=UTC)
 
 
 def test_project_dir_is_the_repository():
@@ -71,26 +75,48 @@ def test_meteorological_seasons():
     ]  # fmt: skip
 
 
-def test_season_prompts_by_a_word_of_the_name():
-    prompts = [
-        Path(f"p/{n}.md")
-        for n in ("convert", "convert_summer", "convert_summer_light_rain", "convert_winter_x")
-    ]
-    assert prompt_season(Path("p/convert_Autumn.md")) == "autumn"
-    assert prompt_season(Path("p/convert_wintergreen.md")) is None
-    assert [p.stem for p in season_prompts(prompts, "summer")] == [
+def test_season_prompts_by_a_word_of_the_name_without_rain_outside_winter():
+    names = (
+        "convert",
         "convert_summer",
         "convert_summer_light_rain",
+        "convert_winter_no_snow",
+        "convert_winter_light_rain",
+        "convert_wintergreen",
+    )
+    prompts = [Path(f"p/{n}.md") for n in names]
+    assert prompt_season(Path("p/convert_Autumn.md")) == "autumn"
+    assert prompt_season(Path("p/convert_wintergreen.md")) is None
+    assert prompt_season(Path("p/convert_summer_light_rain.md")) == "summer"
+    assert [p.stem for p in season_prompts(prompts, "summer")] == ["convert_summer"]
+    assert [p.stem for p in season_prompts(prompts, "winter")] == [
+        "convert_winter_no_snow",
+        "convert_winter_light_rain",
     ]
-    assert [p.stem for p in season_prompts(prompts, None)] == ["convert"]
     assert season_prompts(prompts, "spring") == []
 
 
 @pytest.mark.parametrize("city", sorted(AIRPORT_PROMPT_FOLDERS.values()))
-def test_every_city_has_a_prompt_for_each_season_and_one_for_any(city):
+def test_every_city_has_a_prompt_for_each_season_with_every_placeholder(city):
     prompts = list_prompts(PROMPTS_DIR / city)
-    for season in (*SEASONS, None):
+    for season in SEASONS:
         assert season_prompts(prompts, season), (city, season)
+    for prompt in prompts:
+        text = prompt.read_text(encoding="utf-8")
+        for placeholder in ("{SOURCE_IMAGE}", "{DESTINATION_IMAGE}", "{UTC_TIME}"):
+            assert placeholder in text, (prompt.name, placeholder)
+
+
+def test_dubai_has_no_snow():
+    stems = [p.stem for p in list_prompts(PROMPTS_DIR / "dubai")]
+    assert not [s for s in stems if "light_snow" in s or "deep_snow" in s]
+
+
+def test_format_utc():
+    assert format_utc(datetime(2020, 2, 1, 14, 37, 59, tzinfo=UTC)) == "2020-02-01 14:37"
+    plus_four = timezone(timedelta(hours=4))
+    assert format_utc(datetime(2020, 2, 1, 2, 30, tzinfo=plus_four)) == "2020-01-31 22:30"
+    assert format_utc(datetime(2020, 7, 1, 6, 5)) == "2020-07-01 06:05"  # naive: UTC
 
 
 def test_destination_adds_photo_to_the_stem():
@@ -119,27 +145,29 @@ def test_enqueue_fills_every_placeholder_and_replaces_the_same_pair(tmp_path):
     template = tmp_path / "convert_summer.md"
     text = (
         "Vstup `{SOURCE_IMAGE}`, výstup `{DESTINATION_IMAGE}`.\r\n"
-        "Po uložení `{DESTINATION_IMAGE}` skonči.\n"
+        "Čas scény je {UTC_TIME} UTC. Po uložení `{DESTINATION_IMAGE}` skonči.\n"
     )
     template.write_bytes(text.encode("utf-8"))
     source = tmp_path / "anim" / "frame0" / "render.png"
     queue = tmp_path / "queue"
+    time = datetime(2020, 2, 1, 14, 37, tzinfo=UTC)
 
-    first = enqueue(template, source, queue)
-    second = enqueue(template, source, queue)
+    first = enqueue(template, source, time, queue)
+    second = enqueue(template, source, time, queue)
 
     assert first == second
     assert first.name == queue_file_name(source, template)
     destination = source.with_name("render-photo.png")
     assert first.read_bytes().decode("utf-8") == (
-        f"Vstup `{source}`, výstup `{destination}`.\r\nPo uložení `{destination}` skonči.\n"
+        f"Vstup `{source}`, výstup `{destination}`.\r\n"
+        f"Čas scény je 2020-02-01 14:37 UTC. Po uložení `{destination}` skonči.\n"
     )
     assert [p.name for p in queue.iterdir()] == [first.name]  # no temp file, no duplicate
 
 
 def test_enqueue_missing_template_raises(tmp_path):
     with pytest.raises(OSError):
-        enqueue(tmp_path / "missing.md", tmp_path / "render.png", tmp_path / "queue")
+        enqueue(tmp_path / "missing.md", tmp_path / "render.png", NOON, tmp_path / "queue")
 
 
 def test_photo_layer_is_the_destination_of_render_png():
@@ -168,7 +196,7 @@ def test_enqueue_creates_the_nested_queue_folder(tmp_path):
     template = tmp_path / "convert.md"
     template.write_text("{SOURCE_IMAGE}", encoding="utf-8")
     queue = tmp_path / "prompt_queue" / "to_process"
-    queued = enqueue(template, tmp_path / "render.png", queue)
+    queued = enqueue(template, tmp_path / "render.png", NOON, queue)
     assert queued.parent == queue
     assert [p.name for p in queue.iterdir()] == [queued.name]
 

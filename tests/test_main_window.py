@@ -334,10 +334,18 @@ def test_reload_keeps_the_custom_layer_setup(qtbot, window, make_tree):
 A1 = "a1-EGLL-approach"
 A2 = "a2-EGLL-approach"
 """Animations at London Heathrow: their prompts are in ``prompts/london``."""
+SUMMER_NOON = "2020-06-01T12:00Z"
+
+
+def scene_with(weather_time):
+    return json.dumps({"random": {"weather_time": weather_time}})
 
 
 def write_prompt(
-    tmp_path, name="convert_summer", text="in {SOURCE_IMAGE} out {DESTINATION_IMAGE}", city="london"
+    tmp_path,
+    name="convert_summer",
+    text="in {SOURCE_IMAGE} out {DESTINATION_IMAGE} at {UTC_TIME}",
+    city="london",
 ):
     folder = tmp_path / "prompts" / city
     folder.mkdir(parents=True, exist_ok=True)
@@ -352,7 +360,11 @@ def test_add_queues_the_filled_prompt_for_render_png(qtbot, window, make_tree, t
     assert combo.count() == 0  # no animation yet
     assert not window.master.add_button.isEnabled()
     root = make_tree(
-        {f"{A1}/frame0/render.png": {"size": (8, 4)}, f"{A1}/frame1/other.png": {"size": (8, 4)}}
+        {
+            f"{A1}/frame0/render.png": {"size": (8, 4)},
+            f"{A1}/frame0/scene.json": scene_with("2020-02-01T14:37Z"),
+            f"{A1}/frame1/other.png": {"size": (8, 4)},
+        }
     )
     open_first(qtbot, window, root)
     assert [combo.itemText(i) for i in range(combo.count())] == [
@@ -368,8 +380,12 @@ def test_add_queues_the_filled_prompt_for_render_png(qtbot, window, make_tree, t
     template = tmp_path / "prompts" / "london" / "convert_summer.md"
     assert [p.name for p in queued] == [queue_file_name(source, template)]
     destination = source.with_name("render-photo.png")
-    assert queued[0].read_text(encoding="utf-8") == f"in {source} out {destination}"
-    assert f"Queued convert_summer for {A1}/frame0" in window.message_label.text()
+    assert queued[0].read_text(encoding="utf-8") == (
+        f"in {source} out {destination} at 2020-02-01 14:37"
+    )
+    assert f"Queued convert_summer for {A1}/frame0 at 2020-02-01 14:37 UTC" in (
+        window.message_label.text()
+    )
     assert (root / A1 / "prompt.md").read_bytes() == queued[0].read_bytes()
 
     config = json.loads((root / A1 / CONFIG_NAME).read_text(encoding="utf-8"))
@@ -381,6 +397,18 @@ def test_add_queues_the_filled_prompt_for_render_png(qtbot, window, make_tree, t
 
     window.master.slider.setValue(1)  # frame1 has no render.png
     assert not window.master.add_button.isEnabled()
+
+
+def test_add_without_weather_time_queues_nothing(qtbot, window, make_tree, tmp_path):
+    write_prompt(tmp_path)
+    root = make_tree({f"{A1}/frame0/render.png": {"size": (8, 4)}})  # no scene.json
+    open_first(qtbot, window, root)
+    assert window.master.add_button.isEnabled()
+    window.master.add_button.click()
+    assert queued(tmp_path) == []
+    assert not (root / A1 / CONFIG_NAME).exists()
+    assert "no weather_time" in window.message_label.text()
+    assert "{UTC_TIME}" in window.message_label.text()
 
 
 def test_add_is_disabled_without_prompts(qtbot, window, make_tree):
@@ -729,13 +757,13 @@ def test_text_field_keeps_arrows_and_letters(qtbot, window, make_tree):
 # --- prompt marks above the slider ------------------------------------------------------
 
 
-def render_tree(make_tree, names=(A1, A2), frames=3, weather_time=None):
-    """``render.png`` in every frame; with ``weather_time`` also a ``scene.json``."""
+def render_tree(make_tree, names=(A1, A2), frames=3, weather_time=SUMMER_NOON):
+    """``render.png`` and ``scene.json`` in every frame; ``weather_time=None``: no scene."""
     spec: dict[str, object] = {
         f"{name}/frame{i}/render.png": {"size": (8, 4)} for name in names for i in range(frames)
     }
     if weather_time is not None:
-        scene = json.dumps({"random": {"weather_time": weather_time}})
+        scene = scene_with(weather_time)
         spec.update({f"{name}/frame{i}/scene.json": scene for name in names for i in range(frames)})
     return make_tree(spec)
 
@@ -825,7 +853,8 @@ def test_s_approves_and_adds_a_random_prompt_of_the_season_and_never_unapproves(
     first = config(a1)
     assert len(first["prompts"]) == 1
     assert first["prompts"][0]["prompt"] == window.master.selected_prompt().name
-    assert "(winter, weather_time 2020-02-01T14:37+00:00)" in window.message_label.text()
+    assert "(winter) for" in window.message_label.text()
+    assert "at 2020-02-01 14:37 UTC" in window.message_label.text()
     assert len(queued(tmp_path)) == 1
     queue_file = tmp_path / "queue" / queued(tmp_path)[0]
     assert (a1 / "prompt.md").read_bytes() == queue_file.read_bytes()
@@ -863,7 +892,7 @@ def test_s_without_render_png_only_approves(qtbot, window, make_tree, tmp_path):
 
 
 def test_s_queues_for_the_shown_frame_then_moves_down(qtbot, window, make_tree, tmp_path):
-    write_prompt(tmp_path, name="convert")
+    write_prompt(tmp_path)
     window.load_prompts()
     root = render_tree(make_tree)
     open_first(qtbot, window, root)
@@ -876,7 +905,7 @@ def test_s_queues_for_the_shown_frame_then_moves_down(qtbot, window, make_tree, 
     assert selected_name(window) == A2
     assert window.animation.name == A2
     source = root / A1 / "frame2" / "render.png"
-    template = tmp_path / "prompts" / "london" / "convert.md"
+    template = tmp_path / "prompts" / "london" / "convert_summer.md"
     assert queued(tmp_path) == [queue_file_name(source, template)]
     assert [p["frame"] for p in config(root / A1)["prompts"]] == ["frame2"]
 
@@ -888,7 +917,6 @@ def test_s_queues_for_the_shown_frame_then_moves_down(qtbot, window, make_tree, 
         ("2020-08-31T23:59Z", "convert_summer.md"),
         ("2020-11-15T12:00Z", "convert_autumn.md"),
         ("2020-12-01T08:00Z", "convert_winter.md"),
-        ("", "convert.md"),  # no weather time: the prompt for any season
     ],
 )
 def test_s_picks_the_prompt_by_the_season_of_weather_time(
@@ -902,6 +930,39 @@ def test_s_picks_the_prompt_by_the_season_of_weather_time(
     assert [p["prompt"] for p in config(root / A1)["prompts"]] == [prompt]
 
 
+@pytest.mark.parametrize(
+    ("weather_time", "picked"),
+    [
+        ("2020-04-01T12:00Z", {"convert_spring.md"}),
+        (SUMMER_NOON, {"convert_summer.md"}),
+        ("2020-10-01T12:00Z", {"convert_autumn.md"}),
+        ("2020-01-01T12:00Z", {"convert_winter_no_snow.md", "convert_winter_light_rain.md"}),
+    ],
+)
+def test_s_picks_rain_only_in_winter(qtbot, window, make_tree, tmp_path, weather_time, picked):
+    for season in ("spring", "summer", "autumn"):
+        write_prompt(tmp_path, name=f"convert_{season}")
+        write_prompt(tmp_path, name=f"convert_{season}_light_rain")
+    write_prompt(tmp_path, name="convert_winter_no_snow")
+    write_prompt(tmp_path, name="convert_winter_light_rain")
+    window._rng = random.Random(3)
+    root = render_tree(make_tree, names=(A1,), weather_time=weather_time)
+    open_first(qtbot, window, root)
+    for _ in range(8):
+        press(qtbot, window.layers.list_widget, Qt.Key.Key_S)
+    assert {p["prompt"] for p in config(root / A1)["prompts"]} == picked
+
+
+def test_s_without_weather_time_only_approves(qtbot, window, make_tree, tmp_path):
+    write_prompt(tmp_path)
+    root = render_tree(make_tree, names=(A1,), weather_time="")  # sun not drawn at random
+    open_first(qtbot, window, root)
+    press(qtbot, window.layers.list_widget, Qt.Key.Key_S)
+    assert window.animations.is_approved(root / A1)
+    assert queued(tmp_path) == []
+    assert "no weather_time" in window.message_label.text()
+
+
 def test_s_without_a_prompt_for_the_season_only_approves(qtbot, window, make_tree, tmp_path):
     write_prompt(tmp_path, name="convert_winter")
     root = render_tree(make_tree, names=(A1,), weather_time="2020-07-01T12:00Z")
@@ -913,7 +974,7 @@ def test_s_without_a_prompt_for_the_season_only_approves(qtbot, window, make_tre
 
 
 def test_s_with_a_bad_weather_time_only_approves(qtbot, window, make_tree, tmp_path):
-    write_prompt(tmp_path, name="convert")
+    write_prompt(tmp_path)
     root = render_tree(make_tree, names=(A1,), weather_time="soon")
     open_first(qtbot, window, root)
     press(qtbot, window.layers.list_widget, Qt.Key.Key_S)
