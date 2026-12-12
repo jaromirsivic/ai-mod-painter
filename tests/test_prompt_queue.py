@@ -8,15 +8,23 @@ import pytest
 
 from ai_mod_painter.core.library import scan_animation
 from ai_mod_painter.core.prompt_queue import (
+    AIRPORT_PROMPT_FOLDERS,
     PHOTO_LAYER,
     PROJECT_DIR,
+    PROMPTS_DIR,
     QUEUE_DIR,
+    SEASONS,
+    airport_code,
     copy_to_animation,
     destination_for,
     enqueue,
     first_photo_frame,
     list_prompts,
+    prompt_folder,
+    prompt_season,
     queue_file_name,
+    season_of,
+    season_prompts,
 )
 
 
@@ -30,6 +38,59 @@ def test_list_prompts_sorted_naturally_md_only(tmp_path):
     (tmp_path / "folder.md").mkdir()
     assert [p.name for p in list_prompts(tmp_path)] == ["a.MD", "b2.md", "b10.md"]
     assert list_prompts(tmp_path / "missing") == []
+
+
+@pytest.mark.parametrize(
+    ("name", "code"),
+    [
+        ("2026-12-06-07-58-45-EGLL-approach", "EGLL"),
+        ("2026-12-11-14-14-36-2-LKPR-takeoff", "LKPR"),
+        ("2026-12-11-14-14-36-LOWI-flyby", "LOWI"),
+        ("2026-12-11-14-14-36-OMDB-approach", "OMDB"),
+        ("2026-12-11-14-14-36-PANC-approach", None),  # Anchorage: no prompts
+        ("lkpr", None),
+        ("anim", None),
+    ],
+)
+def test_airport_code_from_the_animation_folder_name(name, code):
+    assert airport_code(name) == code
+
+
+def test_prompt_folder_is_the_city_of_the_airport(tmp_path):
+    assert prompt_folder("x-EGLL-approach", tmp_path) == tmp_path / "london"
+    assert prompt_folder("x-LKPR-approach", tmp_path) == tmp_path / "prague"
+    assert prompt_folder("x-LOWI-approach", tmp_path) == tmp_path / "insbruck"
+    assert prompt_folder("x-OMDB-approach", tmp_path) == tmp_path / "dubai"
+    assert prompt_folder("anim", tmp_path) is None
+
+
+def test_meteorological_seasons():
+    assert [season_of(m) for m in range(1, 13)] == [
+        "winter", "winter", "spring", "spring", "spring", "summer",
+        "summer", "summer", "autumn", "autumn", "autumn", "winter",
+    ]  # fmt: skip
+
+
+def test_season_prompts_by_a_word_of_the_name():
+    prompts = [
+        Path(f"p/{n}.md")
+        for n in ("convert", "convert_summer", "convert_summer_light_rain", "convert_winter_x")
+    ]
+    assert prompt_season(Path("p/convert_Autumn.md")) == "autumn"
+    assert prompt_season(Path("p/convert_wintergreen.md")) is None
+    assert [p.stem for p in season_prompts(prompts, "summer")] == [
+        "convert_summer",
+        "convert_summer_light_rain",
+    ]
+    assert [p.stem for p in season_prompts(prompts, None)] == ["convert"]
+    assert season_prompts(prompts, "spring") == []
+
+
+@pytest.mark.parametrize("city", sorted(AIRPORT_PROMPT_FOLDERS.values()))
+def test_every_city_has_a_prompt_for_each_season_and_one_for_any(city):
+    prompts = list_prompts(PROMPTS_DIR / city)
+    for season in (*SEASONS, None):
+        assert season_prompts(prompts, season), (city, season)
 
 
 def test_destination_adds_photo_to_the_stem():

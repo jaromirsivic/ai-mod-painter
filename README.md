@@ -80,8 +80,29 @@ Defaults and rules:
 
 ### Prompt queue
 
-The combo on the right of the bar lists the templates in `assets/prompts/*.md` (file
-names without `.md`). **Add** is enabled when the current frame has `render.png`. It
+The combo on the right of the bar lists the templates for the open animation (file names
+without `.md`). They are the `*.md` files in a city folder of `assets/prompts`, chosen by
+the airport code in the animation folder's name (the renderer names it `<time
+stamp>-<ICAO code>-<operation>`, e.g. `2026-12-06-07-58-45-EGLL-approach`):
+
+| Code | Airport | Prompt folder |
+|---|---|---|
+| EGLL | London Heathrow | `assets/prompts/london` |
+| LKPR | Praha | `assets/prompts/prague` |
+| LOWI | Innsbruck | `assets/prompts/insbruck` |
+| OMDB | Dubai International | `assets/prompts/dubai` |
+
+An animation without one of these codes (e.g. PANC, Anchorage) has no prompts, so Add is
+disabled.
+
+A template whose name has a season as a word between `_` (`convert_winter_light_snow`,
+`convert_summer`) is for that season; one without (`convert`) is for any season. **S**
+takes the month of `weather_time` from the frame's `scene.json` (`random.weather_time`,
+UTC) and picks a random template for its season: December to February is winter, March
+to May spring, June to August summer and September to November autumn. Without a
+weather time it picks a template for any season.
+
+**Add** is enabled when the current frame has `render.png`. It
 takes the chosen template, replaces `{SOURCE_IMAGE}` with the absolute path of that
 `render.png` and `{DESTINATION_IMAGE}` with `render-photo.png` in the same folder, and
 writes the result to `prompt_queue/to_process/<hash>.md` in this repository. The hash is the
@@ -101,7 +122,7 @@ Adding or removing a template shifts the colors of the ones after it. Every fram
 a queued prompt gets a short vertical line in that color above its position on the
 slider; with several prompts the last one's color wins. The marks come from the review
 log, so they are there again when you come back to the animation. A prompt that is no
-longer in `assets/prompts` is shown gray.
+longer among the templates of the animation's city is shown gray.
 
 ### Keypoints
 
@@ -150,7 +171,7 @@ entry per Add. Other keys in the file are kept.
 | ← / → or `,` / `.` | Previous / next frame (wraps around) |
 | A | Thumbs-up of the selected animation (gray or red row turns green, green turns gray), then the next animation |
 | D | Trash of the selected animation (gray or green row turns red, red turns gray), then the next animation |
-| S | Approve the selected animation (never takes an approval back), pick a random prompt in the combo and Add it for the frame shown, then the next animation; without prompts or without `render.png` in the frame it only approves and moves on; while the animation is still loading it does nothing |
+| S | Approve the selected animation (never takes an approval back), pick a random prompt for the season of the frame's `weather_time` (see [Prompt queue](#prompt-queue)) and Add it for the frame shown, then the next animation; without such a prompt or without `render.png` in the frame it only approves and moves on; while the animation is still loading it does nothing |
 | Ctrl+Space | Show / hide `render_aircraft.png`, like a click on its eye; nothing when the frame shown has no such image (Watch Me Recorder also uses Ctrl+Space while it runs) |
 | F | Zoom to fit |
 | 1 | 100 % |

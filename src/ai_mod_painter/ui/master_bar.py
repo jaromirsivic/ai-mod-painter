@@ -152,7 +152,7 @@ class MasterBar(QWidget):
         self.label.setMinimumWidth(120)
 
         self.prompt_combo = QComboBox()
-        self.prompt_combo.setToolTip("Prompt template from assets/prompts")
+        self.prompt_combo.setToolTip("Prompt template for the open animation")
         self.prompt_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
         self.prompt_combo.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         self.prompt_combo.currentIndexChanged.connect(lambda _index: self.prompt_changed.emit())

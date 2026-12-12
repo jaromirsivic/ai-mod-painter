@@ -39,9 +39,11 @@ def test_unknown_prompt_is_gray():
     assert color_of("gone.md", prompt_colors(["a.md"])) == QColor(UNKNOWN_COLOR)
 
 
-def test_the_repository_templates_get_distinct_colors():
-    from ai_mod_painter.core.prompt_queue import PROMPTS_DIR, list_prompts
+def test_the_repository_templates_of_each_city_get_distinct_colors():
+    from ai_mod_painter.core.prompt_queue import AIRPORT_PROMPT_FOLDERS, PROMPTS_DIR, list_prompts
 
-    prompts = list_prompts(PROMPTS_DIR)
-    colors = prompt_colors(prompts)
-    assert len({c.name() for c in colors.values()}) == min(len(prompts), len(PROMPT_PALETTE))
+    for city in AIRPORT_PROMPT_FOLDERS.values():
+        prompts = list_prompts(PROMPTS_DIR / city)
+        assert prompts, city
+        colors = prompt_colors(prompts)
+        assert len({c.name() for c in colors.values()}) == min(len(prompts), len(PROMPT_PALETTE))

@@ -8,7 +8,10 @@ names. A frame folder may hold ``scene.json`` (written by the renderer):
   whole render (and so the whole shown image, whatever its size);
 - ``aircraft[]``: ``model_id`` (a folder name in the models folder), ``position`` (the
   aircraft root's 4x4 world matrix) and ``rig_controls`` with the wing bend
-  (``Bend_both_deg`` or ``Wing flex``).
+  (``Bend_both_deg`` or ``Wing flex``);
+- ``random.weather_time``: the UTC time of the weather and sun (``2020-02-01T14:37Z``), or
+  an empty string when the sun was not drawn at random. ``read_weather_time`` reads it for
+  the season of the prompt (see ``prompt_queue.py``).
 
 ``<models folder>/<model_id>/keypoints-simple.json`` (from ``prepare-keypoints`` in the
 airplane-models repository) is a list of samples ``{"bend_deg", "keypoints": [{"name",
@@ -26,6 +29,7 @@ import json
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 SCENE_FILE = "scene.json"
@@ -178,6 +182,26 @@ def read_scene(frame_folder: Path) -> Scene | None:
         _scene_cache.clear()
     _scene_cache[path] = (mtime, scene)
     return scene
+
+
+def read_weather_time(frame_folder: Path) -> datetime | None:
+    """``random.weather_time`` of a frame's ``scene.json``.
+
+    ``None`` when there is no ``scene.json`` or it has no weather time. Raises
+    ``KeypointError`` for a file that cannot be read or a time that is not ISO 8601.
+    """
+    path = Path(frame_folder) / SCENE_FILE
+    if not path.is_file():
+        return None
+    data = _read_json(path)
+    options = data.get("random") if isinstance(data, dict) else None
+    value = options.get("weather_time") if isinstance(options, dict) else None
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(str(value))
+    except ValueError:
+        raise KeypointError(f"weather_time {value!r} in {SCENE_FILE} is not a time") from None
 
 
 Samples = list[tuple[float, list[Keypoint]]]

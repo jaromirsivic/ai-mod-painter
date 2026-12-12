@@ -1,9 +1,10 @@
 """A color for each prompt template, for the marks above the frame slider.
 
 The colors come from ``PROMPT_PALETTE`` in the alphabetical (natural) order of the
-templates in ``assets/prompts``; adding or removing a template shifts the colors of the
-ones after it. The first seven colors are the Watch Me drawing palette; none is white or
-black. More templates than colors start the palette again. A prompt that is no longer
+templates of the open animation's city folder in ``assets/prompts``; adding or removing a
+template shifts the colors of the ones after it. The first seven colors are the Watch Me
+drawing palette; none is white or black. More templates than colors start the palette
+again. A prompt that is no longer
 among the templates (only in an old log entry) gets ``UNKNOWN_COLOR``.
 """
 

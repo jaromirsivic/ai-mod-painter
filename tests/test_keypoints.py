@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import math
+from datetime import UTC, datetime
 
 import pytest
 
@@ -17,6 +18,7 @@ from ai_mod_painter.core.keypoints import (
     parse_samples,
     project,
     read_scene,
+    read_weather_time,
 )
 
 IDENTITY = tuple(tuple(1.0 if i == j else 0.0 for j in range(4)) for i in range(4))
@@ -203,3 +205,28 @@ def test_read_scene_rejects_bad_files(tmp_path):
     write_scene(tmp_path / "c", aircraft=[{"model_id": "x"}])
     with pytest.raises(KeypointError, match="lacks"):
         read_scene(tmp_path / "c")
+
+
+def write_weather(folder, data):
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "scene.json").write_text(json.dumps(data), encoding="utf-8")
+
+
+def test_read_weather_time(tmp_path):
+    assert read_weather_time(tmp_path / "none") is None
+    write_weather(tmp_path / "a", {"random": {"weather_time": "2020-02-01T14:37Z"}})
+    assert read_weather_time(tmp_path / "a") == datetime(2020, 2, 1, 14, 37, tzinfo=UTC)
+    write_weather(tmp_path / "b", {"random": {"weather_time": ""}})  # sun not drawn at random
+    assert read_weather_time(tmp_path / "b") is None
+    write_weather(tmp_path / "c", {"camera": {}})
+    assert read_weather_time(tmp_path / "c") is None
+
+
+def test_read_weather_time_rejects_bad_values(tmp_path):
+    write_weather(tmp_path / "a", {"random": {"weather_time": "February"}})
+    with pytest.raises(KeypointError, match="'February'"):
+        read_weather_time(tmp_path / "a")
+    (tmp_path / "b").mkdir()
+    (tmp_path / "b" / "scene.json").write_text("{", encoding="utf-8")
+    with pytest.raises(KeypointError, match="not valid JSON"):
+        read_weather_time(tmp_path / "b")

@@ -33,7 +33,13 @@ from PySide6.QtWidgets import (
 from ai_mod_painter import APP_NAME
 from ai_mod_painter.core.compositor import canvas_layer, compose, needed_paths, straight_color
 from ai_mod_painter.core.image_cache import ImageCache
-from ai_mod_painter.core.keypoints import KeypointError, KeypointLibrary, project, read_scene
+from ai_mod_painter.core.keypoints import (
+    KeypointError,
+    KeypointLibrary,
+    project,
+    read_scene,
+    read_weather_time,
+)
 from ai_mod_painter.core.layer_presets import AIRCRAFT_LAYER, default_preset, keep_states
 from ai_mod_painter.core.layer_state import LayerState
 from ai_mod_painter.core.library import Animation, scan_animation
@@ -47,6 +53,9 @@ from ai_mod_painter.core.prompt_queue import (
     enqueue,
     first_photo_frame,
     list_prompts,
+    prompt_folder,
+    season_of,
+    season_prompts,
 )
 from ai_mod_painter.core.resolution import describe_sizes, image_sizes, is_uniform
 from ai_mod_painter.core.review import append_prompt_record, delete_folder, prompt_marks
@@ -105,6 +114,8 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(APP_NAME)
         self._settings = settings if settings is not None else QSettings()
         self._prompts_dir = Path(prompts_dir)
+        self._prompt_name = ""
+        """The prompt chosen last; kept while an animation without prompts is open."""
         self._queue_dir = Path(queue_dir)
         self._rng = rng if rng is not None else random.Random()
         self.cache = cache if cache is not None else ImageCache(parent=self)
@@ -152,7 +163,7 @@ class MainWindow(QMainWindow):
         self.master = MasterBar()
         self.master.frame_changed.connect(self.set_frame)
         self.master.play_toggled.connect(self._on_play_toggled)
-        self.master.prompt_changed.connect(self._update_add_button)
+        self.master.prompt_changed.connect(self._on_prompt_changed)
         self.master.add_clicked.connect(self.add_prompt)
 
         self.view = ImageView()
@@ -322,6 +333,7 @@ class MainWindow(QMainWindow):
         self.layers.set_layers([])
         self.layers.set_size_warning(None)
         self.view.set_image(None)
+        self.load_prompts()
         self._update_keypoints()
         self._update_status()
         self._update_add_button()
@@ -416,7 +428,7 @@ class MainWindow(QMainWindow):
             self._set_layer_states(preset)
             self.layers.set_mode(DEFAULT_MODE)
         self.master.set_frames([f.name for f in animation.frames])
-        self._update_marks()
+        self.load_prompts()
         self.layers.set_size_warning(None if is_uniform(sizes) else describe_sizes(sizes))
         self._shown_index = None
 
@@ -656,9 +668,30 @@ class MainWindow(QMainWindow):
 
     # --- prompt queue ------------------------------------------------------------------
 
+    def _prompt_folder(self) -> Path | None:
+        """The city folder of the templates for the open animation (by its airport code)."""
+        if self._animation is None:
+            return None
+        return prompt_folder(self._animation.name, self._prompts_dir)
+
     def load_prompts(self) -> None:
-        self.master.set_prompts(list_prompts(self._prompts_dir))
+        """Fill the combo with the templates of the open animation's city folder."""
+        folder = self._prompt_folder()
+        self.master.set_prompts(list_prompts(folder) if folder else [], self._prompt_name)
+        if folder is not None:
+            tip = f"Prompt template from {folder}"
+        elif self._animation is not None:
+            tip = "No prompts: the animation folder's name has no known airport code"
+        else:
+            tip = "Prompt template for the open animation"
+        self.master.prompt_combo.setToolTip(tip)
         self._update_marks()
+
+    def _on_prompt_changed(self) -> None:
+        template = self.master.selected_prompt()
+        if template is not None:
+            self._prompt_name = template.stem
+        self._update_add_button()
 
     def _update_marks(self) -> None:
         """Marks above the slider: the last prompt of each frame, from the review log."""
@@ -687,10 +720,11 @@ class MainWindow(QMainWindow):
             source is not None and self.master.selected_prompt() is not None
         )
 
-    def add_prompt(self) -> None:
+    def add_prompt(self, detail: str = "") -> None:
         """Add: fill the chosen template for this frame's ``render.png`` into the queue.
 
         The queue file is also copied into the animation folder as ``prompt.md``.
+        ``detail`` is added to the message after a successful Add.
         """
         source = self._prompt_source()
         template = self.master.selected_prompt()
@@ -720,10 +754,14 @@ class MainWindow(QMainWindow):
                 f"{ANIMATION_PROMPT_NAME} in the animation folder: {error.strerror or error}"
             )
             return
-        self._show_info(f"Queued {template.stem} for {where} as {queued.name}")
+        self._show_info(f"Queued {template.stem}{detail} for {where} as {queued.name}")
 
     def approve_and_add_random(self) -> bool:
-        """S: approve the animation (never un-approve), then Add a random prompt.
+        """S: approve the animation (never un-approve), then Add a prompt for its season.
+
+        The season comes from ``weather_time`` in the frame's ``scene.json``; the prompt is
+        a random one of the templates for that season (a season without templates adds
+        nothing). Without a weather time it is one of the templates for any season.
 
         Does nothing while the selected animation is still loading, so the prompt can
         never go to a frame of the animation shown before. Returns ``True`` once the
@@ -737,13 +775,31 @@ class MainWindow(QMainWindow):
             return False
         prompts = self.master.prompts()
         if not prompts:
-            self._show_error(f"Approved; no prompts in {self._prompts_dir}")
+            folder = self._prompt_folder()
+            where = f"in {folder}" if folder else "for an animation without a known airport code"
+            self._show_error(f"Approved; no prompts {where}")
             return True
         if self._prompt_source() is None:
             self._show_error(f"Approved; no {SOURCE_LAYER} in this frame to add a prompt for")
             return True
-        self.master.select_prompt(self._rng.choice(prompts))
-        self.add_prompt()
+        frame = self._animation.frames[self._index]
+        try:
+            weather_time = read_weather_time(frame.path)
+        except KeypointError as error:
+            self._show_error(f"Approved; no prompt added: {error}")
+            return True
+        season = None if weather_time is None else season_of(weather_time.month)
+        candidates = season_prompts(prompts, season)
+        if not candidates:
+            wanted = f"for {season}" if season else "for any season (no weather_time)"
+            self._show_error(f"Approved; no prompt {wanted} in {self._prompt_folder()}")
+            return True
+        self.master.select_prompt(self._rng.choice(candidates))
+        if weather_time is None:
+            detail = " (no weather_time)"
+        else:
+            detail = f" ({season}, weather_time {weather_time.isoformat(timespec='minutes')})"
+        self.add_prompt(detail)
         return True
 
     def approve_add_and_next(self) -> None:
@@ -860,9 +916,7 @@ class MainWindow(QMainWindow):
             self._settings.value("show_animations", True, type=bool)
         )
         self.show_layers_action.setChecked(self._settings.value("show_layers", True, type=bool))
-        self.master.set_prompts(
-            list_prompts(self._prompts_dir), self._settings.value("prompt", "", type=str)
-        )
+        self._prompt_name = self._settings.value("prompt", "", type=str)
         models = self._settings.value("models_folder", "", type=str)
         if models and Path(models).is_dir():
             self.animations.set_models_folder(Path(models))
@@ -883,7 +937,7 @@ class MainWindow(QMainWindow):
         self._settings.setValue("splitter", self.splitter.saveState())
         self._settings.setValue("show_animations", self.show_animations_action.isChecked())
         self._settings.setValue("show_layers", self.show_layers_action.isChecked())
-        self._settings.setValue("prompt", self.master.prompt_combo.currentText())
+        self._settings.setValue("prompt", self._prompt_name)
         self._scan_pool.clear()
         self._scan_pool.waitForDone()
         self.cache.shutdown()
