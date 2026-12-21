@@ -13,6 +13,10 @@ names. A frame folder may hold ``scene.json`` (written by the renderer):
   an empty string when the sun was not drawn at random. ``read_weather_time`` reads it for
   the season of the prompt (see ``prompt_queue.py``).
 
+``scene_frames`` lists every frame folder of an animation that has ``scene.json``, also
+the ones without images (which are no frames of ``library.scan_animation``): the second
+slider of the master bar picks among them the frame whose keypoints are drawn.
+
 ``<models folder>/<model_id>/keypoints-simple.json`` (from ``prepare-keypoints`` in the
 airplane-models repository) is a list of samples ``{"bend_deg", "keypoints": [{"name",
 "x", "y", "z", "r"}]}`` in metres relative to the aircraft root; ``r`` is 0 for a point
@@ -27,10 +31,13 @@ from __future__ import annotations
 
 import json
 import math
+import os
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+
+from ai_mod_painter.core.library import natural_key
 
 SCENE_FILE = "scene.json"
 KEYPOINTS_FILE = "keypoints-simple.json"
@@ -138,6 +145,29 @@ def _bend(controls: object) -> float:
             if isinstance(value, int | float):
                 return float(value)
     return 0.0
+
+
+def scene_frames(animation_folder: Path) -> list[tuple[str, Path]]:
+    """``(name, folder)`` of every subfolder with ``scene.json``, sorted naturally.
+
+    Frame folders without images count too. An animation folder that cannot be listed
+    gives an empty list.
+    """
+    try:
+        with os.scandir(animation_folder) as entries:
+            folders = [(e.name, Path(e.path)) for e in entries if _is_dir(e)]
+    except OSError:
+        return []
+    found = [(name, path) for name, path in folders if (path / SCENE_FILE).is_file()]
+    found.sort(key=lambda item: natural_key(item[0]))
+    return found
+
+
+def _is_dir(entry: os.DirEntry) -> bool:
+    try:
+        return entry.is_dir()
+    except OSError:
+        return False
 
 
 _scene_cache: dict[Path, tuple[int, Scene]] = {}

@@ -19,6 +19,7 @@ from ai_mod_painter.core.keypoints import (
     project,
     read_scene,
     read_weather_time,
+    scene_frames,
 )
 
 IDENTITY = tuple(tuple(1.0 if i == j else 0.0 for j in range(4)) for i in range(4))
@@ -205,6 +206,22 @@ def test_read_scene_rejects_bad_files(tmp_path):
     write_scene(tmp_path / "c", aircraft=[{"model_id": "x"}])
     with pytest.raises(KeypointError, match="lacks"):
         read_scene(tmp_path / "c")
+
+
+def test_scene_frames_lists_folders_with_scene_json_naturally(tmp_path):
+    anim = tmp_path / "anim"
+    for name in ("frame10", "frame2", "frame1"):
+        (anim / name).mkdir(parents=True)
+        (anim / name / "scene.json").write_text("{}", encoding="utf-8")
+    (anim / "frame3").mkdir()  # images only, no scene.json
+    (anim / "frame3" / "render.png").write_bytes(b"")
+    (anim / "scene.json").write_text("{}", encoding="utf-8")  # a file, not a frame folder
+    assert scene_frames(anim) == [
+        ("frame1", anim / "frame1"),
+        ("frame2", anim / "frame2"),
+        ("frame10", anim / "frame10"),
+    ]
+    assert scene_frames(tmp_path / "missing") == []
 
 
 def write_weather(folder, data):

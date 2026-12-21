@@ -1383,6 +1383,113 @@ def test_show_keypoints_draws_and_follows_the_frame(qtbot, window, make_tree, mo
     assert window.view.keypoints() == ([], [])
 
 
+def scene_only_tree(make_tree):
+    """Like render_new: frame0 has an image and a scene, frame1 and frame2 only a scene."""
+    return make_tree(
+        {
+            "anim/frame0/base.png": {"size": (8, 4), "color": BLUE},
+            "anim/frame0/scene.json": scene_json(),
+            "anim/frame1/scene.json": scene_json(x=2.0, bend=0.3),
+            "anim/frame2/scene.json": scene_json(x=-2.0),
+        }
+    )
+
+
+def test_the_keypoint_slider_sits_under_the_frame_slider(qtbot, window, make_tree):
+    open_first(qtbot, window, keypoint_tree(make_tree))
+    master = window.master
+    frame = master.slider.mapTo(master, QPoint(0, 0))
+    keypoint = master.keypoint_slider.mapTo(master, QPoint(0, 0))
+    assert master.keypoint_slider.isVisible()
+    assert keypoint.x() == frame.x()
+    assert master.keypoint_slider.width() == master.slider.width()
+    assert keypoint.y() > frame.y() + master.slider.height() // 2
+
+
+def test_the_keypoint_slider_is_enabled_only_with_show_keypoints(
+    qtbot, window, make_tree, models_dir
+):
+    open_first(qtbot, window, scene_only_tree(make_tree))
+    window.animations.set_models_folder(models_dir)
+    slider = window.master.keypoint_slider
+    assert slider.isVisible() and not slider.isEnabled()
+    assert window.master.keypoint_label.text() == "keypoints: frame0  (1 / 3)"
+
+    window.animations.keypoints_button.click()
+    assert slider.isEnabled()
+    assert slider.maximum() == 2 and slider.value() == 0
+
+    window.animations.keypoints_button.click()
+    assert not slider.isEnabled()
+    assert window.view.keypoints() == ([], [])
+
+
+def test_the_keypoint_slider_draws_another_frame_and_keeps_the_image(
+    qtbot, window, make_tree, models_dir
+):
+    open_first(qtbot, window, scene_only_tree(make_tree))
+    window.animations.set_models_folder(models_dir)
+    window.animations.keypoints_button.click()
+    assert dots(window) == [pytest.approx((4.0, 2.0)), pytest.approx((4.0, 2.0))]
+    image = window.image
+
+    window.master.keypoint_slider.setValue(1)  # frame1: only scene.json
+    assert window.shown_index == 0 and window.image is image
+    assert window.master.label.text() == "frame0  (1 / 1)"
+    assert window.master.keypoint_label.text() == "keypoints: frame1  (2 / 3)"
+    assert dots(window) == [pytest.approx((4.8, 2.0)), pytest.approx((4.9, 2.0))]
+
+    # A layer change redraws the same frame: the keypoint frame stays.
+    window.layers.changed.emit()
+    qtbot.waitUntil(lambda: window.shown_index == 0, timeout=5000)
+    assert window.master.keypoint_slider.value() == 1
+    assert dots(window) == [pytest.approx((4.8, 2.0)), pytest.approx((4.9, 2.0))]
+
+    # Off and on again: back on the frame shown.
+    window.animations.keypoints_button.click()
+    window.animations.keypoints_button.click()
+    assert window.master.keypoint_slider.value() == 0
+
+
+def test_the_keypoint_slider_follows_the_frame_slider(qtbot, window, make_tree, models_dir):
+    open_first(qtbot, window, keypoint_tree(make_tree))
+    window.animations.set_models_folder(models_dir)
+    window.animations.keypoints_button.click()
+    window.master.keypoint_slider.setValue(1)
+    assert dots(window) == [pytest.approx((4.8, 2.0)), pytest.approx((4.9, 2.0))]
+
+    window.master.slider.setValue(1)
+    qtbot.waitUntil(lambda: window.shown_index == 1, timeout=5000)
+    window.master.slider.setValue(0)
+    qtbot.waitUntil(lambda: window.shown_index == 0, timeout=5000)
+    assert window.master.keypoint_slider.value() == 0
+    assert dots(window) == [pytest.approx((4.0, 2.0)), pytest.approx((4.0, 2.0))]
+
+    # frame2 has an image but no scene.json: the slider stays, nothing is drawn.
+    window.master.slider.setValue(2)
+    qtbot.waitUntil(lambda: window.shown_index == 2, timeout=5000)
+    assert window.master.keypoint_slider.value() == 0
+    assert window.view.keypoints() == ([], [])
+    assert "no scene.json in frame2" in window.message_label.text()
+
+    # Dragging it again draws that frame over frame2's image.
+    window.master.keypoint_slider.setValue(1)
+    assert window.shown_index == 2
+    assert dots(window) == [pytest.approx((4.8, 2.0)), pytest.approx((4.9, 2.0))]
+    assert window.message_label.text() == ""
+
+
+def test_without_scene_json_the_keypoint_slider_stays_disabled(
+    qtbot, window, make_tree, models_dir
+):
+    open_first(qtbot, window, frame_tree(make_tree))
+    window.animations.set_models_folder(models_dir)
+    window.animations.keypoints_button.click()
+    assert window.animations.is_keypoints_on()
+    assert not window.master.keypoint_slider.isEnabled()
+    assert window.master.keypoint_label.text() == "keypoints: no scene.json"
+
+
 def test_a_frame_without_scene_json_draws_nothing_and_says_why(
     qtbot, window, make_tree, models_dir
 ):

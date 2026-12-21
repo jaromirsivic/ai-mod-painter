@@ -2,6 +2,9 @@
 
 Alt+S (:meth:`MainWindow.start_batch`) does S on every gray row of the page, one row at
 a time, as the scans of the animations come back.
+
+Show Keypoints draws the scene of the keypoint slider's frame over the image shown. The
+slider follows every newly shown frame; dragging it alone changes only the keypoints.
 """
 
 from __future__ import annotations
@@ -47,6 +50,7 @@ from ai_mod_painter.core.keypoints import (
     project,
     read_scene,
     read_weather_time,
+    scene_frames,
 )
 from ai_mod_painter.core.layer_presets import AIRCRAFT_LAYER, default_preset, keep_states
 from ai_mod_painter.core.layer_state import LayerState
@@ -127,10 +131,10 @@ class _Batch:
         return f"(approved {self.approved}, queued {self.queued})"
 
 
-def _scan(path: Path) -> tuple[Animation, dict]:
-    """Worker thread: the animation and the sizes of all its images."""
+def _scan(path: Path) -> tuple[Animation, dict, list[tuple[str, Path]]]:
+    """Worker thread: the animation, the sizes of all its images, its frames with scenes."""
     animation = scan_animation(path)
-    return animation, image_sizes(animation)
+    return animation, image_sizes(animation), scene_frames(path)
 
 
 class MainWindow(QMainWindow):
@@ -164,6 +168,12 @@ class MainWindow(QMainWindow):
         self._fit_pending = False
         self._keypoint_library: KeypointLibrary | None = None
         self._keypoint_message = ""
+        self._scene_frames: list[tuple[str, Path]] = []
+        """Every frame folder of the open animation with ``scene.json``, images or not."""
+        self._keypoint_index: int | None = None
+        """The frame of ``_scene_frames`` whose keypoints are drawn (the keypoint slider)."""
+        self._keypoint_follows: Path | None = None
+        """The shown frame the keypoint slider last followed; a new one moves it again."""
         self._scan_token = 0
         self._scan_pool = QThreadPool(self)
         self._scan_pool.setMaxThreadCount(1)
@@ -204,6 +214,7 @@ class MainWindow(QMainWindow):
 
         self.master = MasterBar()
         self.master.frame_changed.connect(self.set_frame)
+        self.master.keypoint_frame_changed.connect(self._on_keypoint_frame_changed)
         self.master.play_toggled.connect(self._on_play_toggled)
         self.master.prompt_changed.connect(self._on_prompt_changed)
         self.master.add_clicked.connect(self.add_prompt)
@@ -373,7 +384,11 @@ class MainWindow(QMainWindow):
         self._index = 0
         self._shown_index = None
         self._image = None
+        self._scene_frames = []
+        self._keypoint_index = None
+        self._keypoint_follows = None
         self.master.set_frames([])
+        self.master.set_keypoint_frames([])
         self.layers.set_layers([])
         self.layers.set_size_warning(None)
         self.view.set_image(None)
@@ -461,7 +476,7 @@ class MainWindow(QMainWindow):
             self.animation_failed.emit(f"cannot read the animation: {error}")
             return
 
-        animation, sizes = result
+        animation, sizes, scenes = result
         reloading = self._animation is not None and self._animation.path == animation.path
         previous_frame = (
             self._animation.frames[self._index].name
@@ -479,6 +494,10 @@ class MainWindow(QMainWindow):
             self._set_layer_states(preset)
             self.layers.set_mode(DEFAULT_MODE)
         self.master.set_frames([f.name for f in animation.frames])
+        self._scene_frames = scenes
+        self._keypoint_index = None
+        self._keypoint_follows = None
+        self.master.set_keypoint_frames([name for name, _path in scenes])
         self.load_prompts()
         self.layers.set_size_warning(None if is_uniform(sizes) else describe_sizes(sizes))
         self._shown_index = None
@@ -554,10 +573,34 @@ class MainWindow(QMainWindow):
                 "Use the … button next to “Folder with aircraft models”.",
             )
             return
+        self.master.set_keypoints_on(on)
+        if on:
+            self._follow_shown_frame()
+        self._update_keypoints()
+
+    def _follow_shown_frame(self) -> None:
+        """Put the keypoint slider on the frame shown; without its scene, draw nothing."""
+        if self._animation is None or self._shown_index is None:
+            return
+        frame = self._animation.frames[self._shown_index]
+        self._keypoint_follows = frame.path
+        names = [name for name, _path in self._scene_frames]
+        if frame.name in names:
+            self._keypoint_index = names.index(frame.name)
+            self.master.set_keypoint_frame(self._keypoint_index)
+        else:
+            self._keypoint_index = None  # the slider stays where it was
+
+    def _on_keypoint_frame_changed(self, index: int) -> None:
+        """The keypoint slider dragged: keypoints of that frame, the image stays."""
+        self._keypoint_index = index if 0 <= index < len(self._scene_frames) else None
         self._update_keypoints()
 
     def _update_keypoints(self) -> None:
-        """Draw the keypoints of the frame shown, or clear them; problems go to the status."""
+        """Draw the keypoints of the keypoint slider's frame, or clear them.
+
+        Problems go to the status line.
+        """
         message = ""
         dots: list = []
         spheres: list = []
@@ -570,11 +613,14 @@ class MainWindow(QMainWindow):
             and self._animation is not None
             and self._shown_index is not None
         ):
-            frame = self._animation.frames[self._shown_index]
+            if self._keypoint_index is None:
+                name, path = self._animation.frames[self._shown_index].name, None
+            else:
+                name, path = self._scene_frames[self._keypoint_index]
             try:
-                scene = read_scene(frame.path)
+                scene = read_scene(path) if path is not None else None
                 if scene is None:
-                    message = f"Keypoints: no scene.json in {frame.name}"
+                    message = f"Keypoints: no scene.json in {name}"
                 else:
                     projection = project(scene, library, (image.width(), image.height()))
                     dots, spheres = projection.dots, projection.spheres
@@ -646,6 +692,8 @@ class MainWindow(QMainWindow):
             self._fit_pending = False
             self.view.fit()
         self._shown_index = self._index
+        if frame.path != self._keypoint_follows:
+            self._follow_shown_frame()
         self._update_keypoints()
         self._update_status()
         self.frame_shown.emit(self._index)

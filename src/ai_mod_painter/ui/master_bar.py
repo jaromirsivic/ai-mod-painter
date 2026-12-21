@@ -2,6 +2,10 @@
 
 The slider shows a short colored vertical line above every frame that has a prompt in
 the queue log, in the color of that prompt (see ``core/prompt_colors.py``).
+
+Right under it, with the same position and width, the keypoint slider picks the frame
+whose keypoints are drawn (any frame with ``scene.json``, see ``core/keypoints.py``). It is
+always visible and enabled only while Show Keypoints is on and there is such a frame.
 """
 
 from __future__ import annotations
@@ -12,7 +16,7 @@ from PySide6.QtCore import QPoint, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QPainter, QPaintEvent, QPen, QPixmap, QResizeEvent
 from PySide6.QtWidgets import (
     QComboBox,
-    QHBoxLayout,
+    QGridLayout,
     QLabel,
     QPushButton,
     QSizePolicy,
@@ -111,6 +115,7 @@ def _swatch(color: QColor) -> QIcon:
 
 class MasterBar(QWidget):
     frame_changed = Signal(int)
+    keypoint_frame_changed = Signal(int)
     play_toggled = Signal(bool)
     prompt_changed = Signal()
     add_clicked = Signal()
@@ -151,6 +156,19 @@ class MasterBar(QWidget):
         self.label = QLabel()
         self.label.setMinimumWidth(120)
 
+        self.keypoint_slider = QSlider(Qt.Orientation.Horizontal)
+        self.keypoint_slider.setToolTip(
+            "The frame whose keypoints are drawn (Show Keypoints); the image stays"
+        )
+        self.keypoint_slider.setPageStep(1)
+        self.keypoint_slider.setTracking(True)
+        self.keypoint_slider.setMaximumWidth(SLIDER_MAX_WIDTH)
+        self.keypoint_slider.setMinimumWidth(80)
+        self.keypoint_slider.valueChanged.connect(self._on_keypoint_value)
+        self.keypoint_label = QLabel()
+        self._keypoint_names: list[str] = []
+        self._keypoints_on = False
+
         self.prompt_combo = QComboBox()
         self.prompt_combo.setToolTip("Prompt template for the open animation")
         self.prompt_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
@@ -163,19 +181,25 @@ class MasterBar(QWidget):
         self.add_button.clicked.connect(self.add_clicked)
         self._prompt_colors: dict[str, QColor] = {}
 
-        layout = QHBoxLayout(self)
+        # Row 0 as before; row 1 holds the keypoint slider in the frame slider's column.
+        layout = QGridLayout(self)
         layout.setContentsMargins(4, 4, 4, 4)
-        layout.setSpacing(6)
-        layout.addWidget(self.left_toggle)
-        layout.addWidget(self.play_button)
-        layout.addWidget(self.slider_box, 1)
-        layout.addWidget(self.label)
-        layout.addStretch(1)
-        layout.addWidget(self.prompt_combo)
-        layout.addWidget(self.add_button)
-        layout.addWidget(self.right_toggle)
+        layout.setHorizontalSpacing(6)
+        layout.setVerticalSpacing(0)
+        layout.addWidget(self.left_toggle, 0, 0)
+        layout.addWidget(self.play_button, 0, 1)
+        layout.addWidget(self.slider_box, 0, 2)
+        layout.addWidget(self.label, 0, 3)
+        layout.addWidget(self.prompt_combo, 0, 5)
+        layout.addWidget(self.add_button, 0, 6)
+        layout.addWidget(self.right_toggle, 0, 7)
+        layout.addWidget(self.keypoint_slider, 1, 2)
+        layout.addWidget(self.keypoint_label, 1, 3)
+        layout.setColumnStretch(2, 1)
+        layout.setColumnStretch(4, 1)  # the free space between the label and the combo
         self._update_play_text(False)
         self.set_frames([])
+        self.set_keypoint_frames([])
 
     def set_prompts(self, prompts: list[Path], select: str | None = None) -> None:
         """Fill the prompt combo (file names without ``.md``), keeping or choosing ``select``."""
@@ -222,6 +246,7 @@ class MasterBar(QWidget):
         if not enabled:
             self.set_playing(False)
         self._update_label(0)
+        self._update_keypoint_label()
 
     def set_frame(self, index: int) -> None:
         """Move the slider without emitting ``frame_changed``."""
@@ -254,3 +279,48 @@ class MasterBar(QWidget):
 
     def update_label(self) -> None:
         self._update_label(self.slider.value())
+
+    # --- keypoint slider ---------------------------------------------------------------
+
+    def set_keypoint_frames(self, names: list[str]) -> None:
+        """The frames with ``scene.json``; the slider goes to the first one, silently."""
+        self._keypoint_names = list(names)
+        self.keypoint_slider.blockSignals(True)
+        self.keypoint_slider.setRange(0, max(len(names) - 1, 0))
+        self.keypoint_slider.setValue(0)
+        self.keypoint_slider.blockSignals(False)
+        self._update_keypoint_enabled()
+        self._update_keypoint_label()
+
+    def set_keypoint_frame(self, index: int) -> None:
+        """Move the keypoint slider without emitting ``keypoint_frame_changed``."""
+        self.keypoint_slider.blockSignals(True)
+        self.keypoint_slider.setValue(index)
+        self.keypoint_slider.blockSignals(False)
+        self._update_keypoint_label()
+
+    def keypoint_frame(self) -> int:
+        return self.keypoint_slider.value()
+
+    def set_keypoints_on(self, on: bool) -> None:
+        """Show Keypoints on or off: enables the keypoint slider when it has frames."""
+        self._keypoints_on = on
+        self._update_keypoint_enabled()
+
+    def _update_keypoint_enabled(self) -> None:
+        self.keypoint_slider.setEnabled(self._keypoints_on and bool(self._keypoint_names))
+
+    def _on_keypoint_value(self, index: int) -> None:
+        self._update_keypoint_label()
+        self.keypoint_frame_changed.emit(index)
+
+    def _update_keypoint_label(self) -> None:
+        if not self._names:
+            text = ""
+        elif not self._keypoint_names:
+            text = "keypoints: no scene.json"
+        else:
+            index = self.keypoint_slider.value()
+            count = len(self._keypoint_names)
+            text = f"keypoints: {self._keypoint_names[index]}  ({index + 1} / {count})"
+        self.keypoint_label.setText(text)

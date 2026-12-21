@@ -55,7 +55,7 @@ command.
 | Where | What |
 |---|---|
 | Left panel | A path box and a **…** button to choose the folder. Animations are listed 100 per page, with **‹ ›** to change pages. Rows are gray; the **thumbs-up** near the end of a row approves the animation (green row, `ai-mod-config.json` is written; click again to take it back), the **trash**, the last icon, marks it for deletion (red row, nothing is deleted yet). The last one wins: marking an approved row takes the approval back, approving a marked row removes the mark. **Reload** lists the folder again, clears the deletion marks and goes to page 1. **Photo** is a toggle, off at every start: while it is pressed, every animation you open (click or ↑ / ↓) starts at its first frame with `render-photo.png`, and pressing it jumps there in the open animation too. **Delete Selected** asks once more and then deletes the marked animation folders **permanently** (no Recycle Bin). Below them, a second path box with **…** holds the folder with the aircraft models (remembered), and **Show Keypoints** draws the keypoints of the aircraft in the frame (see [Keypoints](#keypoints)). |
-| Bar above the image | **◧ / ◨** show or hide the side panels. **▶ / ■** plays the frames in a loop at 10 fps until Stop. The slider (up to 400 px wide) and its label show the current frame; a short colored line above a frame means a prompt was queued for it. On the right, the prompt combo and **Add** put a prompt into the queue (see below). |
+| Bar above the image | **◧ / ◨** show or hide the side panels. **▶ / ■** plays the frames in a loop at 10 fps until Stop. The slider (up to 400 px wide) and its label show the current frame; a short colored line above a frame means a prompt was queued for it. The keypoint slider under it picks the frame whose keypoints are drawn (see Keypoints). On the right, the prompt combo and **Add** put a prompt into the queue (see below). |
 | Image | Mouse wheel zooms (1/64×–64×) around the cursor. Drag with the left or middle button to pan. |
 | Right panel | Layers, with the top row drawn on top. The combo next to the title shows **Default** or **Custom** (see below). Drag a row to reorder. The **eye** shows or hides a layer, and **R** draws its opaque pixels red with their alpha kept, which works as a mask. Rows dim when the layer is missing from the current frame. When the images of the animation are not all the same size (every image of every frame is compared), the whole panel turns dark red and its bottom line lists the sizes. |
 | Status line | The canvas size (from the bottom-most layer), the zoom, and the pixel under the cursor (`x,y #RRGGBBAA`). |
@@ -147,6 +147,17 @@ keeps its size on screen at every zoom; a sphere (`r > 0`) is the outline of the
 sphere, filled cyan at 10 % with a cyan rim, and grows with the zoom. Points behind the
 camera are left out. When nothing can be drawn (no `scene.json` in the frame, no
 `keypoints-simple.json` for a model) the status line says why.
+
+The **keypoint slider** right under the frame slider picks the frame whose keypoints are
+drawn. It offers every frame folder with a `scene.json`, also the ones without images
+(which the frame slider does not show), and it is enabled only while Show Keypoints is on.
+Its label names the frame, for example `keypoints: frame7  (8 / 40)`.
+
+- It starts on the frame shown, and follows the frame slider: whenever another frame is
+  shown (dragging, arrow keys, playback, another animation), it moves to the same frame.
+  When the frame shown has no `scene.json`, it stays where it is, nothing is drawn and
+  the status line says why.
+- Dragging it alone keeps the image and draws the keypoints of the other frame over it.
 
 ### Review log
 
