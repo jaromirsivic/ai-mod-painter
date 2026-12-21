@@ -308,9 +308,9 @@ def test_the_status_shows_the_distance_from_render_z_png(qtbot, window, make_tre
     open_first(qtbot, window, root)
     qtbot.waitUntil(lambda: window.animation.frames[0].files["render.z.png"] in window.cache)
     hover(window, 0, 0)
-    assert window.pixel_label.text() == "0,0  #0000FFFF  2177.29 m"
+    assert window.pixel_label.text() == "0,0  #0000FFFF  distance 2177.29 m from camera"
     hover(window, 1, 0)
-    assert window.pixel_label.text() == "1,0  #0000FFFF  ∞"
+    assert window.pixel_label.text() == "1,0  #0000FFFF  distance ∞ from camera"
     # The layer stays hidden: the image is the blue base.
     assert pixel(window, 0, 0) == BLUE
     assert not next(s for s in window.layers.states() if s.key == "render.z.png").visible
@@ -328,9 +328,9 @@ def test_a_smaller_render_z_png_is_scaled_to_the_image(qtbot, window, make_tree)
     open_first(qtbot, window, root)
     qtbot.waitUntil(lambda: window.animation.frames[0].files["render.z.png"] in window.cache)
     hover(window, 5, 2)
-    assert window.pixel_label.text().endswith("  2177.29 m")
+    assert window.pixel_label.text().endswith("  distance 2177.29 m from camera")
     hover(window, 7, 3)
-    assert window.pixel_label.text().endswith("  ∞")
+    assert window.pixel_label.text().endswith("  distance ∞ from camera")
 
 
 def test_without_render_z_png_the_status_shows_no_distance(qtbot, window, make_tree):

@@ -1174,7 +1174,7 @@ class MainWindow(QMainWindow):
         return self._animation.frames[self._shown_index].files.get(DEPTH_LAYER)
 
     def _distance_at(self, x: int, y: int) -> str:
-        """The distance from the camera at a point of the shown image, or ``""``.
+        """``distance 2177.29 m from camera`` at a point of the shown image, or ``""``.
 
         The depth image is scaled to the shown image when the sizes differ.
         """
@@ -1185,7 +1185,7 @@ class MainWindow(QMainWindow):
             return ""
         dx = min(x * depth.width() // image.width(), depth.width() - 1)
         dy = min(y * depth.height() // image.height(), depth.height() - 1)
-        return format_distance(distance_cm(depth, dx, dy))
+        return f"distance {format_distance(distance_cm(depth, dx, dy))} from camera"
 
     def _show_error(self, message: str) -> None:
         self.message_label.setStyleSheet(f"color: {ERROR_COLOR};")

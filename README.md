@@ -79,10 +79,11 @@ Defaults and rules:
   else it starts at the first frame. F5 and Reload keep the current frame.
 - **Distance from the camera:** when the frame shown has `render.z.png`, the status line
   adds the distance of the point under the cursor from the camera centre, in metres with
-  two decimals (`0,0  #6E8FB4FF  2177.29 m`), whether the layer is shown or not. The
-  renderer stores whole centimetres in RGB, highest byte first; a transparent pixel is
-  infinity (`∞`, the sky), and `FF FF FF` also stands for every larger distance
-  (`≥ 167772.15 m`). A `render.z.png` of another size than the canvas is scaled to it.
+  two decimals (`0,0  #6E8FB4FF  distance 2177.29 m from camera`), whether the layer is
+  shown or not. The renderer stores whole centimetres in RGB, highest byte first; a
+  transparent pixel is infinity (`distance ∞ from camera`, the sky), and `FF FF FF` also
+  stands for every larger distance (`distance ≥ 167772.15 m from camera`). A
+  `render.z.png` of another size than the canvas is scaled to it.
 
 ### Prompt queue
 
