@@ -15,6 +15,10 @@ first frame with a processed photo of every animation it opens.
 The models folder (the aircraft models with their keypoint files) has its own path box
 and **…** button. Show Keypoints is a toggle (off at every start): while it is on, the
 main window draws the keypoints of the aircraft in the frame.
+
+The pager under the list shows ``‹ [2] / 151 · 15007 animations ›``: the page number is a
+field. A number and Enter jump to that page; Esc, a number outside the pages or leaving
+the field put the current page back. Afterwards the focus goes to the list.
 """
 
 from __future__ import annotations
@@ -22,7 +26,16 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QModelIndex, QPointF, QRect, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QMouseEvent, QPainter, QPainterPath, QPen
+from PySide6.QtGui import (
+    QColor,
+    QFocusEvent,
+    QIntValidator,
+    QKeyEvent,
+    QMouseEvent,
+    QPainter,
+    QPainterPath,
+    QPen,
+)
 from PySide6.QtWidgets import (
     QFileDialog,
     QHBoxLayout,
@@ -183,6 +196,25 @@ class _AnimationDelegate(QStyledItemDelegate):
         return super().editorEvent(event, model, option, index)
 
 
+class PageEdit(QLineEdit):
+    """The page number field: Enter submits, Esc and leaving the field cancel."""
+
+    submitted = Signal()
+    cancelled = Signal()
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self.submitted.emit()
+        elif event.key() == Qt.Key.Key_Escape:
+            self.cancelled.emit()
+        else:
+            super().keyPressEvent(event)
+
+    def focusOutEvent(self, event: QFocusEvent) -> None:  # noqa: N802
+        super().focusOutEvent(event)
+        self.cancelled.emit()
+
+
 class AnimationPanel(QWidget):
     root_opened = Signal(object)  # Path
     error = Signal(str)  # message for the status line
@@ -277,13 +309,24 @@ class AnimationPanel(QWidget):
         self._next.setText("›")
         self._next.setToolTip("Next page")
         self._next.clicked.connect(lambda: self.set_page(self._page + 1))
+        self.page_edit = PageEdit()
+        self.page_edit.setToolTip("Type a page number and press Enter")
+        self.page_edit.setAlignment(Qt.AlignmentFlag.AlignRight)
+        self.page_edit.setFixedWidth(self.page_edit.fontMetrics().horizontalAdvance("0") * 5 + 12)
+        self._page_validator = QIntValidator(1, 1, self.page_edit)
+        self.page_edit.setValidator(self._page_validator)
+        self.page_edit.submitted.connect(self._on_page_submitted)
+        self.page_edit.cancelled.connect(self._on_page_cancelled)
         self._page_label = QLabel()
-        self._page_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         pager = QHBoxLayout()
         pager.setSpacing(4)
         pager.addWidget(self._prev)
-        pager.addWidget(self._page_label, 1)
+        pager.addStretch(1)
+        pager.addWidget(QLabel("page"))
+        pager.addWidget(self.page_edit)
+        pager.addWidget(self._page_label)
+        pager.addStretch(1)
         pager.addWidget(self._next)
 
         layout = QVBoxLayout(self)
@@ -609,11 +652,26 @@ class AnimationPanel(QWidget):
     def _update_pager(self) -> None:
         total = len(self._animations)
         pages = self.page_total()
-        self._page_label.setText(
-            f"page {self._page + 1} / {pages} · {total} animation{'s' if total != 1 else ''}"
-        )
+        self._page_validator.setTop(pages)
+        self.page_edit.setText(str(self._page + 1))
+        self.page_edit.setEnabled(self._root is not None)
+        self._page_label.setText(f"/ {pages} · {total} animation{'s' if total != 1 else ''}")
         self._prev.setEnabled(self._page > 0)
         self._next.setEnabled(self._page < pages - 1)
+
+    def _on_page_submitted(self) -> None:
+        """Enter in the page field: jump to that page (a number outside the pages: none)."""
+        text = self.page_edit.text().strip()
+        number = int(text) if text.isdigit() else 0
+        if 1 <= number <= self.page_total():
+            self.set_page(number - 1)
+        self._update_pager()
+        self._list.setFocus()
+
+    def _on_page_cancelled(self) -> None:
+        self._update_pager()
+        if self.page_edit.hasFocus():
+            self._list.setFocus()
 
     def _update_buttons(self) -> None:
         self.reload_button.setEnabled(self._root is not None)

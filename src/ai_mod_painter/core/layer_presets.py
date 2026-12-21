@@ -16,6 +16,9 @@ Default, bottom first:
 
 Ctrl+Space shows or hides ``render_aircraft.png`` (:data:`AIRCRAFT_LAYER`).
 
+The status line reads the distance from the camera under the cursor from
+``render.z.png`` (:data:`DEPTH_LAYER`, decoded by ``depth.py``), shown or hidden.
+
 Names are compared without regard to letter case (layer keys are case-folded).
 """
 
@@ -31,6 +34,8 @@ RENDER_LAYER = layer_key("render.png")
 PHOTO_LAYER = layer_key("render-photo.png")
 """What the prompt queue makes of ``render.png`` (see ``prompt_queue.py``)."""
 AIRCRAFT_LAYER = layer_key("render_aircraft.png")
+DEPTH_LAYER = layer_key("render.z.png")
+"""The distance from the camera of every pixel of ``render.png`` (see ``depth.py``)."""
 MASK_WORD = "aircraft"
 HIDDEN_SUFFIX = ".z.png"
 """Layers ending with this go below ``render_scene.png``, hidden."""

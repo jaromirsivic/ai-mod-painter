@@ -5,6 +5,9 @@ a time, as the scans of the animations come back.
 
 Show Keypoints draws the scene of the keypoint slider's frame over the image shown. The
 slider follows every newly shown frame; dragging it alone changes only the keypoints.
+
+The status line names the pixel under the cursor and, when the frame shown has
+``render.z.png`` (loaded even while hidden), its distance from the camera.
 """
 
 from __future__ import annotations
@@ -42,6 +45,7 @@ from PySide6.QtWidgets import (
 
 from ai_mod_painter import APP_NAME
 from ai_mod_painter.core.compositor import canvas_layer, compose, needed_paths, straight_color
+from ai_mod_painter.core.depth import distance_cm, format_distance
 from ai_mod_painter.core.image_cache import ImageCache
 from ai_mod_painter.core.keypoints import (
     SCENE_FILE,
@@ -52,7 +56,12 @@ from ai_mod_painter.core.keypoints import (
     read_weather_time,
     scene_frames,
 )
-from ai_mod_painter.core.layer_presets import AIRCRAFT_LAYER, default_preset, keep_states
+from ai_mod_painter.core.layer_presets import (
+    AIRCRAFT_LAYER,
+    DEPTH_LAYER,
+    default_preset,
+    keep_states,
+)
 from ai_mod_painter.core.layer_state import LayerState
 from ai_mod_painter.core.library import Animation, scan_animation
 from ai_mod_painter.core.prompt_colors import color_of
@@ -681,7 +690,9 @@ class MainWindow(QMainWindow):
         states = self.layers.states()
         self.layers.set_present(frame.files.keys())
         needed = needed_paths(frame, states)
-        self.cache.request(needed + self._prefetch_paths(states))
+        depth = frame.files.get(DEPTH_LAYER)  # for the status line, even when hidden
+        extra = [depth] if depth is not None and depth not in needed else []
+        self.cache.request(needed + extra + self._prefetch_paths(states))
         if any(not self.cache.is_ready(path) for path in needed):
             return
 
@@ -721,6 +732,8 @@ class MainWindow(QMainWindow):
     def _on_image_loaded(self, path: Path) -> None:
         if self._animation is None or not self._animation.frames:
             return
+        if path == self._depth_path():
+            self._on_hover_changed(self.view.hover_point())
         if self._shown_index == self._index:
             return  # current frame already shown; this was a prefetch
         frame = self._animation.frames[self._index]
@@ -1147,10 +1160,32 @@ class MainWindow(QMainWindow):
             self.pixel_label.setText("")
             return
         color = straight_color(image, point.x(), point.y())
-        self.pixel_label.setText(
+        text = (
             f"{point.x()},{point.y()}  #{color.red():02X}{color.green():02X}"
             f"{color.blue():02X}{color.alpha():02X}"
         )
+        distance = self._distance_at(point.x(), point.y())
+        self.pixel_label.setText(f"{text}  {distance}" if distance else text)
+
+    def _depth_path(self) -> Path | None:
+        """``render.z.png`` of the frame shown, when it has one."""
+        if self._animation is None or self._shown_index is None:
+            return None
+        return self._animation.frames[self._shown_index].files.get(DEPTH_LAYER)
+
+    def _distance_at(self, x: int, y: int) -> str:
+        """The distance from the camera at a point of the shown image, or ``""``.
+
+        The depth image is scaled to the shown image when the sizes differ.
+        """
+        path = self._depth_path()
+        depth = self.cache.get(path) if path is not None else None
+        image = self._image
+        if depth is None or depth.isNull() or image is None:
+            return ""
+        dx = min(x * depth.width() // image.width(), depth.width() - 1)
+        dy = min(y * depth.height() // image.height(), depth.height() - 1)
+        return format_distance(distance_cm(depth, dx, dy))
 
     def _show_error(self, message: str) -> None:
         self.message_label.setStyleSheet(f"color: {ERROR_COLOR};")

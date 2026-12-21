@@ -94,6 +94,60 @@ def test_pagination_of_many_animations(qtbot, window, make_tree):
     assert panel.current_page == 2
 
 
+def test_the_page_field_jumps_to_a_typed_page(qtbot, window, make_tree):
+    root = make_tree({f"anim{i}/": None for i in range(250)})
+    assert window.open_root(root)
+    panel = window.animations
+    field = panel.page_edit
+    assert field.isEnabled() and field.text() == "1"
+
+    field.setFocus()
+    field.selectAll()
+    qtbot.keyClicks(field, "3")
+    qtbot.keyClick(field, Qt.Key.Key_Return)
+    assert panel.current_page == 2
+    assert panel.visible_animations()[0].name == "anim200"
+    assert field.text() == "3"
+    assert not field.hasFocus()
+
+    panel.set_page(0)  # ‹ › and Reload update the field too
+    assert field.text() == "1"
+
+
+def test_the_page_field_takes_no_page_outside_the_list(qtbot, window, make_tree):
+    root = make_tree({f"anim{i}/": None for i in range(250)})
+    assert window.open_root(root)
+    panel = window.animations
+    field = panel.page_edit
+    field.setFocus()
+    field.selectAll()
+    qtbot.keyClicks(field, "x")  # letters cannot be typed
+    assert field.text() == "1"
+    for typed in ("4", "0"):  # 3 pages: Enter does not jump, the field shows page 1 again
+        field.setFocus()
+        field.selectAll()
+        qtbot.keyClicks(field, typed)
+        qtbot.keyClick(field, Qt.Key.Key_Return)
+        assert panel.current_page == 0 and field.text() == "1"
+
+    field.setFocus()
+    field.selectAll()
+    qtbot.keyClicks(field, "2")
+    qtbot.keyClick(field, Qt.Key.Key_Escape)
+    assert panel.current_page == 0 and field.text() == "1"
+
+
+def test_window_keys_do_nothing_in_the_page_field(qtbot, window, make_tree):
+    open_first(qtbot, window, frame_tree(make_tree))
+    field = window.animations.page_edit
+    field.setFocus()
+    for key in (Qt.Key.Key_Right, Qt.Key.Key_A, Qt.Key.Key_D, Qt.Key.Key_S):
+        qtbot.keyClick(field, key)
+    assert window.frame_index == 0
+    assert not window.animations.marked_animations()
+    assert read_approved(window.animation.path) is False
+
+
 def test_open_root_error_is_shown(window, tmp_path):
     assert not window.open_root(tmp_path / "missing")
     assert "Cannot open" in window.message_label.text()
@@ -219,6 +273,70 @@ def test_status_shows_pixel_under_cursor_and_zoom(qtbot, window, make_tree):
         assert window.zoom_label.text() == f"{zoom * 100:.0f} %"
     QApplication.sendEvent(view.viewport(), QEvent(QEvent.Type.Leave))
     assert window.pixel_label.text() == ""
+
+
+def hover(window, x, y):
+    """Move the mouse over pixel x, y of the image (at 8x, safely inside it)."""
+    view = window.view
+    view.set_zoom(8.0)
+    view.centerOn(x, y)
+    target = view.mapFromScene(x + 0.5, y + 0.5)
+    move = QMouseEvent(
+        QMouseEvent.Type.MouseMove,
+        target.toPointF(),
+        view.viewport().mapToGlobal(target).toPointF(),
+        Qt.MouseButton.NoButton,
+        Qt.MouseButton.NoButton,
+        Qt.KeyboardModifier.NoModifier,
+    )
+    QApplication.sendEvent(view.viewport(), move)
+    point = view.image_point_at(target)
+    assert (point.x(), point.y()) == (x, y)
+
+
+DEPTH = (0x03, 0x52, 0x81, 0xFF)  # 217 729 cm
+SKY = (0xFF, 0xFF, 0xFF, 0x00)
+
+
+def test_the_status_shows_the_distance_from_render_z_png(qtbot, window, make_tree):
+    root = make_tree(
+        {
+            "anim/frame0/base.png": {"size": (8, 4), "color": BLUE},
+            "anim/frame0/render.z.png": {"size": (8, 4), "color": DEPTH, "pixels": {(1, 0): SKY}},
+        }
+    )
+    open_first(qtbot, window, root)
+    qtbot.waitUntil(lambda: window.animation.frames[0].files["render.z.png"] in window.cache)
+    hover(window, 0, 0)
+    assert window.pixel_label.text() == "0,0  #0000FFFF  2177.29 m"
+    hover(window, 1, 0)
+    assert window.pixel_label.text() == "1,0  #0000FFFF  ∞"
+    # The layer stays hidden: the image is the blue base.
+    assert pixel(window, 0, 0) == BLUE
+    assert not next(s for s in window.layers.states() if s.key == "render.z.png").visible
+
+
+def test_a_smaller_render_z_png_is_scaled_to_the_image(qtbot, window, make_tree):
+    # The canvas is the bottom layer: a.z.png (8 x 4) sorts below render.z.png (4 x 2).
+    root = make_tree(
+        {
+            "anim/frame0/base.png": {"size": (8, 4), "color": BLUE},
+            "anim/frame0/a.z.png": {"size": (8, 4), "color": DEPTH},
+            "anim/frame0/render.z.png": {"size": (4, 2), "color": DEPTH, "pixels": {(3, 1): SKY}},
+        }
+    )
+    open_first(qtbot, window, root)
+    qtbot.waitUntil(lambda: window.animation.frames[0].files["render.z.png"] in window.cache)
+    hover(window, 5, 2)
+    assert window.pixel_label.text().endswith("  2177.29 m")
+    hover(window, 7, 3)
+    assert window.pixel_label.text().endswith("  ∞")
+
+
+def test_without_render_z_png_the_status_shows_no_distance(qtbot, window, make_tree):
+    open_first(qtbot, window, frame_tree(make_tree))
+    hover(window, 0, 0)
+    assert window.pixel_label.text() == "0,0  #00FF00FF"
 
 
 def test_zoom_is_clamped(window):
