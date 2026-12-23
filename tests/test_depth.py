@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import math
+
+import pytest
 from PySide6.QtGui import QColor, QImage
 
-from ai_mod_painter.core.depth import MAX_CM, distance_cm, format_distance
+from ai_mod_painter.core.depth import MAX_CM, distance_cm, distances_m, format_distance
 from ai_mod_painter.core.image_cache import decode
 from tests.conftest import make_image
 
@@ -41,3 +44,19 @@ def test_a_png_decoded_by_the_image_cache_keeps_the_values(tmp_path):
     image = decode(path)
     assert distance_cm(image, 0, 0) == 217729
     assert distance_cm(image, 1, 0) is None
+
+
+def test_distances_of_the_whole_image_match_the_single_pixels(tmp_path):
+    path = make_image(
+        tmp_path / "render.z.png",
+        size=(3, 2),
+        color=(0x03, 0x52, 0x81, 0xFF),
+        pixels={(1, 0): (0xFF, 0xFF, 0xFF, 0x00), (2, 1): (0xFF, 0xFF, 0xFF, 0xFF)},
+    )
+    image = decode(path)
+    metres = distances_m(image)
+    assert metres.shape == (2, 3)
+    for y in range(2):
+        for x in range(3):
+            cm = distance_cm(image, x, y)
+            assert metres[y, x] == (math.inf if cm is None else pytest.approx(cm / 100))

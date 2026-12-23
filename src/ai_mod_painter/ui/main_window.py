@@ -9,6 +9,12 @@ changes only them.
 
 The status line names the pixel under the cursor and, when the frame shown has
 ``render.z.png`` (loaded even while hidden), its distance from the camera.
+
+With the camera focus on (the checkbox in the bar) the composed image is refocused by the
+same distances (``core/focus.py``) on a worker thread, one job at a time: first a quick
+preview, then the full quality; only previews while a focus slider is dragged. A new frame
+is shown once its first result is there, and playback waits for the full one. Keypoints
+are drawn over it and stay sharp.
 """
 
 from __future__ import annotations
@@ -20,6 +26,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import NamedTuple
 
+import numpy as np
 from PySide6.QtCore import (
     QEvent,
     QObject,
@@ -47,7 +54,8 @@ from PySide6.QtWidgets import (
 
 from ai_mod_painter import APP_NAME
 from ai_mod_painter.core.compositor import canvas_layer, compose, needed_paths, straight_color
-from ai_mod_painter.core.depth import distance_cm, format_distance
+from ai_mod_painter.core.depth import distance_cm, distances_m, format_distance
+from ai_mod_painter.core.focus import refocus
 from ai_mod_painter.core.image_cache import ImageCache
 from ai_mod_painter.core.keypoints import (
     SCENE_FILE,
@@ -148,6 +156,14 @@ def _scan(path: Path) -> tuple[Animation, dict, list[tuple[str, Path]]]:
     return animation, image_sizes(animation), scene_frames(path)
 
 
+class _Focused(NamedTuple):
+    """What a focus job made: the image, and the distances to use again for the next one."""
+
+    image: QImage
+    depth_key: int
+    distances: np.ndarray
+
+
 class MainWindow(QMainWindow):
     animation_loaded = Signal()
     animation_failed = Signal(str)
@@ -176,6 +192,22 @@ class MainWindow(QMainWindow):
         self._index = 0
         self._shown_index: int | None = None
         self._image: QImage | None = None
+        self._composed: QImage | None = None
+        """The layers of the current frame drawn together, before the camera focus."""
+        self._focus_token = 0
+        """Changes with every composed image; results of earlier ones are dropped."""
+        self._focus_running = False
+        self._focus_preview = False
+        """The running job is a preview."""
+        self._focus_next: bool | None = None
+        """Start another job after the running one: a preview (True) or the full quality."""
+        self._focus_distances: tuple[int, np.ndarray] | None = None
+        """The distances computed last, with the ``cacheKey`` of their depth image."""
+        self._focus_message = ""
+        self._focus_pool = QThreadPool(self)
+        self._focus_pool.setMaxThreadCount(1)
+        self._focus_signals = _TaskSignals(self)
+        self._focus_signals.done.connect(self._on_focused)
         self._fit_pending = False
         self._keypoint_library: KeypointLibrary | None = None
         self._keypoint_message = ""
@@ -230,6 +262,8 @@ class MainWindow(QMainWindow):
         self.master.play_toggled.connect(self._on_play_toggled)
         self.master.prompt_changed.connect(self._on_prompt_changed)
         self.master.add_clicked.connect(self.add_prompt)
+        self.master.focus_toggled.connect(self._on_focus_toggled)
+        self.master.focus_changed.connect(self._on_focus_changed)
 
         self.view = ImageView()
         self.view.zoom_changed.connect(self._on_zoom_changed)
@@ -396,6 +430,7 @@ class MainWindow(QMainWindow):
         self._index = 0
         self._shown_index = None
         self._image = None
+        self._drop_focus()
         self._scene_frames = []
         self._keypoint_index = None
         self._keypoint_follows = None
@@ -407,6 +442,7 @@ class MainWindow(QMainWindow):
         self.load_prompts()
         self._update_keypoints()
         self._update_status()
+        self.master.set_focus_available(False)
         self._update_add_button()
 
     def open_animation(self, path: Path) -> None:
@@ -517,10 +553,12 @@ class MainWindow(QMainWindow):
         if not animation.frames:
             self.stop()
             self._image = None
+            self._drop_focus()
             self.view.set_image(None)
             self._update_keypoints()
             self.view.set_message("No images in this animation")
             self._update_status()
+            self.master.set_focus_available(False)
             self._update_add_button()
             self.animation_loaded.emit()
             return
@@ -696,6 +734,7 @@ class MainWindow(QMainWindow):
             return
         self._index = index
         self.master.set_frame(index)
+        self.master.set_focus_available(self._current_depth() is not None)
         self._update_add_button()
         self._refresh()
 
@@ -711,14 +750,28 @@ class MainWindow(QMainWindow):
         frame = self._animation.frames[self._index]
         states = self.layers.states()
         self.layers.set_present(frame.files.keys())
+        self._drop_focus()
         needed = needed_paths(frame, states)
         depth = frame.files.get(DEPTH_LAYER)  # for the status line, even when hidden
         extra = [depth] if depth is not None and depth not in needed else []
         self.cache.request(needed + extra + self._prefetch_paths(states))
-        if any(not self.cache.is_ready(path) for path in needed):
+        wanted = needed + extra if self.master.is_focus_on() else needed
+        if any(not self.cache.is_ready(path) for path in wanted):
             return
 
-        image = compose(frame, states, self.cache.get, self.cache.size_of)
+        self._composed = compose(frame, states, self.cache.get, self.cache.size_of)
+        if self._composed is not None and self.master.is_focus_on():
+            if self.cache.get(depth) is not None:
+                self._start_focus(preview=not self.is_playing())
+                return  # shown when the result comes
+            self._show_frame(self._composed)
+            self._set_focus_message(f"Focus: cannot read {depth.name}")
+            return
+        self._show_frame(self._composed)
+
+    def _show_frame(self, image: QImage | None) -> None:
+        """Put the current frame on screen."""
+        frame = self._animation.frames[self._index]
         self._image = image
         self.view.set_image(image)
         if self._fit_pending and image is not None:
@@ -749,6 +802,9 @@ class MainWindow(QMainWindow):
                 continue
             seen.add(i)
             paths += needed_paths(frames[i], states)
+            depth = frames[i].files.get(DEPTH_LAYER)
+            if depth is not None and self.master.focus_check.isChecked():
+                paths.append(depth)
         return paths
 
     def _on_image_loaded(self, path: Path) -> None:
@@ -767,6 +823,79 @@ class MainWindow(QMainWindow):
             return
         self._shown_index = None
         self._refresh()
+
+    # --- camera focus ------------------------------------------------------------------
+
+    def _on_focus_toggled(self, _on: bool) -> None:
+        self._on_layers_changed()
+
+    def _on_focus_changed(self) -> None:
+        """A focus slider moved or was released: the composed image again, refocused."""
+        if self._composed is not None and self.master.is_focus_on():
+            self._start_focus(preview=True)
+
+    def _drop_focus(self) -> None:
+        """Forget the composed image; the result of a job still running is not shown."""
+        self._composed = None
+        self._focus_token += 1
+        self._focus_next = None
+        self._set_focus_message("")
+
+    def _start_focus(self, preview: bool) -> None:
+        """Refocus the composed image with the slider values of this moment.
+
+        While a job runs, only the last request waits for it.
+        """
+        if self._focus_running:
+            self._focus_next = preview
+            return
+        path = self._current_depth()
+        depth = self.cache.get(path) if path is not None else None
+        composed = self._composed
+        if composed is None:
+            return
+        if depth is None:  # dropped from the cache meanwhile: load it again
+            self._on_layers_changed()
+            return
+        key = depth.cacheKey()
+        known = self._focus_distances
+        distances = known[1] if known is not None and known[0] == key else None
+        focus, spread = self.master.focus_values()
+
+        def job() -> _Focused:
+            metres = distances if distances is not None else distances_m(depth)
+            return _Focused(refocus(composed, metres, focus, spread, preview), key, metres)
+
+        self._focus_running = True
+        self._focus_preview = preview
+        self._focus_pool.start(_Task(self._focus_token, job, self._focus_signals))
+
+    def _on_focused(self, token: int, result: _Focused | None, error: Exception | None) -> None:
+        self._focus_running = False
+        waiting, self._focus_next = self._focus_next, None
+        if token == self._focus_token and self._composed is not None:
+            image = result.image if result is not None else self._composed
+            if self._shown_index == self._index:
+                self._image = image
+                self.view.set_image(image)
+            else:
+                self._show_frame(image)
+            if result is not None:
+                self._focus_distances = (result.depth_key, result.distances)
+            self._set_focus_message(f"Focus: {error}" if error is not None else "")
+            if waiting is None and error is None and self._focus_preview:
+                if not self.master.is_focus_dragged():
+                    waiting = False
+        if waiting is not None and self._composed is not None and self.master.is_focus_on():
+            self._start_focus(waiting)
+
+    def _set_focus_message(self, message: str) -> None:
+        """Show a focus problem, and take an earlier one away (never other messages)."""
+        if message:
+            self._show_error(message)
+        elif self._focus_message and self.message_label.text() == self._focus_message:
+            self.message_label.setText("")
+        self._focus_message = message
 
     # --- playback ----------------------------------------------------------------------
 
@@ -847,6 +976,12 @@ class MainWindow(QMainWindow):
         if self._animation is None or not 0 <= self._index < len(self._animation.frames):
             return None
         return self._animation.frames[self._index].files.get(SOURCE_LAYER)
+
+    def _current_depth(self) -> Path | None:
+        """``render.z.png`` of the current frame (shown or still loading), if it has one."""
+        if self._animation is None or not 0 <= self._index < len(self._animation.frames):
+            return None
+        return self._animation.frames[self._index].files.get(DEPTH_LAYER)
 
     def _update_add_button(self) -> None:
         source = self._prompt_source()
@@ -1256,5 +1391,6 @@ class MainWindow(QMainWindow):
         self._settings.setValue("prompt", self._prompt_name)
         self._scan_pool.clear()
         self._scan_pool.waitForDone()
+        self._focus_pool.waitForDone()
         self.cache.shutdown()
         super().closeEvent(event)

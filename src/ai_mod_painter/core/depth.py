@@ -14,6 +14,7 @@ and alpha 0 only needs to be recognised.
 
 from __future__ import annotations
 
+import numpy as np
 from PySide6.QtGui import QImage
 
 MAX_CM = 0xFFFFFF
@@ -26,6 +27,16 @@ def distance_cm(image: QImage, x: int, y: int) -> int | None:
     if rgba >> 24 == 0:
         return None
     return rgba & 0xFFFFFF
+
+
+def distances_m(image: QImage) -> np.ndarray:
+    """The distance of every pixel in metres (rows x columns, float32); ``inf`` for infinity."""
+    image = image.convertToFormat(QImage.Format.Format_ARGB32)
+    width, height = image.width(), image.height()
+    rows = np.frombuffer(image.constBits(), np.uint32).reshape(height, -1)[:, :width]
+    metres = (rows & 0xFFFFFF).astype(np.float32) / 100
+    metres[rows >> 24 == 0] = np.inf
+    return metres
 
 
 def format_distance(cm: int | None) -> str:

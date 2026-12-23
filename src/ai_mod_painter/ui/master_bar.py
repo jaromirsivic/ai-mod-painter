@@ -7,6 +7,11 @@ Right under it, with the same position and width, the keypoint slider picks the 
 whose keypoints are drawn (any frame with ``scene.json``, see ``core/keypoints.py``). It is
 always visible and enabled only while Show Keypoints or Show rectangle is on and there is
 such a frame.
+
+Between the labels and the prompt combo are the controls of the simulated camera focus
+(``core/focus.py``): a checkbox and, one above the other, the slider of the distance in
+focus and the slider of how much around it is sharp. They are always visible; the
+checkbox is enabled when the frame has distances, the sliders when it is also checked.
 """
 
 from __future__ import annotations
@@ -16,6 +21,7 @@ from pathlib import Path
 from PySide6.QtCore import QPoint, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QPainter, QPaintEvent, QPen, QPixmap, QResizeEvent
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QGridLayout,
     QLabel,
@@ -29,9 +35,21 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ai_mod_painter.core.focus import (
+    DEFAULT_FOCUS_STEP,
+    DEFAULT_SPREAD_STEP,
+    INFINITY_STEP,
+    SPREAD_STEPS,
+    focus_distance,
+    format_metres,
+    format_range,
+    sharp_range,
+    spread_factor,
+)
 from ai_mod_painter.core.prompt_colors import prompt_colors
 
 SLIDER_MAX_WIDTH = 400
+FOCUS_SLIDER_MAX_WIDTH = 310
 MARK_WIDTH = 3
 MARK_HEIGHT = 8
 MARK_GAP = 2  # between the mark and the slider
@@ -120,6 +138,9 @@ class MasterBar(QWidget):
     play_toggled = Signal(bool)
     prompt_changed = Signal()
     add_clicked = Signal()
+    focus_toggled = Signal(bool)
+    focus_changed = Signal()
+    """A focus slider moved, or was released after dragging (see ``is_focus_dragged``)."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -170,6 +191,25 @@ class MasterBar(QWidget):
         self._keypoint_names: list[str] = []
         self._keypoints_on = False
 
+        self.focus_check = QCheckBox()
+        self.focus_check.setToolTip(
+            "Simulate a camera focused at one distance (needs render.z.png in the frame)"
+        )
+        self.focus_check.setAccessibleName("Focus")
+        self.focus_check.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # Space plays the frames
+        self.focus_check.toggled.connect(self._on_focus_toggled)
+        self.focus_slider = self._focus_slider(
+            INFINITY_STEP, DEFAULT_FOCUS_STEP, "The distance in focus, from 1 m to infinity"
+        )
+        self.spread_slider = self._focus_slider(
+            SPREAD_STEPS, DEFAULT_SPREAD_STEP, "How much around the distance in focus is sharp"
+        )
+        self.focus_label = QLabel()
+        self.spread_label = QLabel()
+        width = self.spread_label.fontMetrics().horizontalAdvance("999 m – 9.9 km")
+        self.spread_label.setMinimumWidth(width)  # the sliders do not move with the text
+        self._focus_available = False
+
         self.prompt_combo = QComboBox()
         self.prompt_combo.setToolTip("Prompt template for the open animation")
         self.prompt_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
@@ -191,16 +231,23 @@ class MasterBar(QWidget):
         layout.addWidget(self.play_button, 0, 1)
         layout.addWidget(self.slider_box, 0, 2)
         layout.addWidget(self.label, 0, 3)
-        layout.addWidget(self.prompt_combo, 0, 5)
-        layout.addWidget(self.add_button, 0, 6)
-        layout.addWidget(self.right_toggle, 0, 7)
+        layout.addWidget(self.focus_check, 0, 4)
+        layout.addWidget(self.focus_slider, 0, 5)
+        layout.addWidget(self.focus_label, 0, 6)
+        layout.addWidget(self.prompt_combo, 0, 8)
+        layout.addWidget(self.add_button, 0, 9)
+        layout.addWidget(self.right_toggle, 0, 10)
         layout.addWidget(self.keypoint_slider, 1, 2)
         layout.addWidget(self.keypoint_label, 1, 3)
+        layout.addWidget(self.spread_slider, 1, 5)
+        layout.addWidget(self.spread_label, 1, 6)
         layout.setColumnStretch(2, 1)
-        layout.setColumnStretch(4, 1)  # the free space between the label and the combo
+        layout.setColumnStretch(5, 1)
+        layout.setColumnStretch(7, 1)  # the free space before the combo
         self._update_play_text(False)
         self.set_frames([])
         self.set_keypoint_frames([])
+        self._update_focus()
 
     def set_prompts(self, prompts: list[Path], select: str | None = None) -> None:
         """Fill the prompt combo (file names without ``.md``), keeping or choosing ``select``."""
@@ -325,3 +372,51 @@ class MasterBar(QWidget):
             count = len(self._keypoint_names)
             text = f"keypoints: {self._keypoint_names[index]}  ({index + 1} / {count})"
         self.keypoint_label.setText(text)
+
+    # --- camera focus ------------------------------------------------------------------
+
+    def _focus_slider(self, last: int, value: int, tip: str) -> QSlider:
+        slider = QSlider(Qt.Orientation.Horizontal)
+        slider.setToolTip(tip)
+        slider.setRange(0, last)
+        slider.setValue(value)
+        slider.setPageStep(10)
+        slider.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        slider.setMaximumWidth(FOCUS_SLIDER_MAX_WIDTH)
+        slider.setMinimumWidth(60)
+        slider.valueChanged.connect(self._on_focus_value)
+        slider.sliderReleased.connect(self.focus_changed)
+        return slider
+
+    def set_focus_available(self, available: bool) -> None:
+        """Whether the current frame has distances; the checkbox keeps its state."""
+        self._focus_available = available
+        self._update_focus()
+
+    def is_focus_on(self) -> bool:
+        """Checked, and the current frame has distances."""
+        return self._focus_available and self.focus_check.isChecked()
+
+    def is_focus_dragged(self) -> bool:
+        return self.focus_slider.isSliderDown() or self.spread_slider.isSliderDown()
+
+    def focus_values(self) -> tuple[float, float]:
+        """The distance in focus in metres (``inf`` at the end) and the spread around it."""
+        return focus_distance(self.focus_slider.value()), spread_factor(self.spread_slider.value())
+
+    def _on_focus_toggled(self, on: bool) -> None:
+        self._update_focus()
+        self.focus_toggled.emit(on)
+
+    def _on_focus_value(self, _value: int) -> None:
+        self._update_focus()
+        self.focus_changed.emit()
+
+    def _update_focus(self) -> None:
+        focus, spread = self.focus_values()
+        self.focus_label.setText(format_metres(focus))
+        self.spread_label.setText(format_range(*sharp_range(focus, spread)))
+        self.focus_check.setEnabled(self._focus_available)
+        on = self.is_focus_on()
+        for widget in (self.focus_slider, self.spread_slider, self.focus_label, self.spread_label):
+            widget.setEnabled(on)

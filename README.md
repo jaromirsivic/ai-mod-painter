@@ -5,7 +5,7 @@ Pick a folder of animations, choose an animation, and scrub or play its frames. 
 layers can be reordered, hidden or turned into a red mask, and the image zooms from
 1/64× to 64×.
 
-Python 3.12–3.13 and PySide6 (Qt 6). It runs on Windows, macOS and Linux.
+Python 3.12–3.13, PySide6 (Qt 6), NumPy and OpenCV. It runs on Windows, macOS and Linux.
 
 ## Run
 
@@ -55,7 +55,7 @@ command.
 | Where | What |
 |---|---|
 | Left panel | A path box and a **…** button to choose the folder. Animations are listed 100 per page, with **‹ ›** to change pages; the page number between them is a field: type a page and press Enter to jump there (Esc puts the current page back). Rows are gray; the **thumbs-up** near the end of a row approves the animation (green row, `ai-mod-config.json` is written; click again to take it back), the **trash**, the last icon, marks it for deletion (red row, nothing is deleted yet). The last one wins: marking an approved row takes the approval back, approving a marked row removes the mark. **Reload** lists the folder again, clears the deletion marks and goes to page 1. **Photo** is a toggle, off at every start: while it is pressed, every animation you open (click or ↑ / ↓) starts at its first frame with `render-photo.png`, and pressing it jumps there in the open animation too. **Delete Selected** asks once more and then deletes the marked animation folders **permanently** (no Recycle Bin). Below them, a second path box with **…** holds the folder with the aircraft models (remembered), and **Show Keypoints** draws the keypoints of the aircraft in the frame, and **Show rectangle** a rectangle around each aircraft (see [Keypoints](#keypoints)). |
-| Bar above the image | **◧ / ◨** show or hide the side panels. **▶ / ■** plays the frames in a loop at 10 fps until Stop. The slider (up to 400 px wide) and its label show the current frame; a short colored line above a frame means a prompt was queued for it. The keypoint slider under it picks the frame whose keypoints are drawn (see Keypoints). On the right, the prompt combo and **Add** put a prompt into the queue (see below). |
+| Bar above the image | **◧ / ◨** show or hide the side panels. **▶ / ■** plays the frames in a loop at 10 fps until Stop. The slider (up to 400 px wide) and its label show the current frame; a short colored line above a frame means a prompt was queued for it. The keypoint slider under it picks the frame whose keypoints are drawn (see Keypoints). The checkbox with two sliders simulates a focused camera (see [Camera focus](#camera-focus)). On the right, the prompt combo and **Add** put a prompt into the queue (see below). |
 | Image | Mouse wheel zooms (1/64×–64×) around the cursor. Drag with the left or middle button to pan. |
 | Right panel | Layers, with the top row drawn on top. The combo next to the title shows **Default** or **Custom** (see below). Drag a row to reorder. The **eye** shows or hides a layer, and **R** draws its opaque pixels red with their alpha kept, which works as a mask. Rows dim when the layer is missing from the current frame. When the images of the animation are not all the same size (every image of every frame is compared), the whole panel turns dark red and its bottom line lists the sizes. |
 | Status line | The canvas size (from the bottom-most layer), the zoom, and the pixel under the cursor (`x,y #RRGGBBAA`), followed by its distance from the camera when the frame has `render.z.png` (see below). |
@@ -187,6 +187,31 @@ Its label names the frame, for example `keypoints: frame7  (8 / 40)`.
   the status line says why.
 - Dragging it alone keeps the image and draws the keypoints of the other frame over it.
 
+### Camera focus
+
+The checkbox in the bar above the image, off at every start, shows the image as if a camera
+had focused at one distance: that part is sharp, and everything in front of it and behind
+it gets more and more blurred. It needs `render.z.png` in the frame; without it the checkbox
+is disabled and the image stays as it is. Nothing is written to the disk.
+
+- The **upper slider** is the distance in focus, logarithmic from 1 m to 10 km, with infinity
+  at its right end. The status line shows the distance of the point under the cursor, so you
+  can read there what to set.
+- The **lower slider** is how much around that distance is sharp. The label shows it, for
+  example `80 – 125 m` at 100 m. It grows with the distance: the same position gives
+  `800 m – 1.2 km` at 1 km.
+
+The blur starts at zero at the edges of the sharp part and grows with the distance like in a
+lens, up to a radius of 0.84 % of the image width (14 px at 1672 px). A real lens has nearly
+everything sharp at hundreds of metres, so the blur is stronger here on purpose.
+
+- All visible layers are blurred together. Keypoints and rectangles stay sharp.
+- While a slider is dragged, the blurred part is computed at half the size; the full quality
+  follows when it is released. Playback waits for every frame, so it can be slower than 10 fps.
+- `render-photo.png` is made from the render by an AI. Where its outlines moved, a thin sharp
+  or blurred edge can appear around an object. Propellers and light beams are blurred by the
+  distance of what is behind them.
+
 ### Review log
 
 `ai-mod-config.json` in the animation folder (times are local, with the UTC offset):
@@ -253,8 +278,9 @@ The source is in `src/ai_mod_painter`:
 
 - `core/` holds the folder model, the layer state, the Default layer preset, the
   review file and deletion, the prompt queue, the image size check, the keypoint
-  projection and which keypoints are hidden, the compositor and the image cache.
+  projection and which keypoints are hidden, the camera focus, the compositor and the image
+  cache.
 - `ui/` holds the widgets.
 
 The design and the decisions behind it are in `implementation-plan.md` and
-`implementation-plan-2.md` to `implementation-plan-13.md`.
+`implementation-plan-2.md` to `implementation-plan-14.md`.

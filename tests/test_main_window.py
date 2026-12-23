@@ -10,6 +10,7 @@ from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtGui import QColor, QMouseEvent
 from PySide6.QtWidgets import QApplication, QLineEdit
 
+from ai_mod_painter.core.focus import INFINITY_STEP
 from ai_mod_painter.core.keypoints import Box, Dot
 from ai_mod_painter.core.prompt_queue import queue_file_name
 from ai_mod_painter.core.review import CONFIG_NAME, read_approved
@@ -1749,3 +1750,213 @@ def test_a_frame_without_scene_json_draws_nothing_and_says_why(
     assert "no scene.json in frame0" in window.message_label.text()
     window.animations.keypoints_button.click()
     assert window.message_label.text() == ""
+
+
+# --- camera focus ------------------------------------------------------------------------
+
+AT_100_M = (0x00, 0x27, 0x10, 0xFF)  # 10 000 cm
+
+
+def focus_tree(make_tree, frames=1, extra=None):
+    """A white dot on blue; the left half at 100 m, the right half in the sky."""
+    sky = {(x, y): SKY for x in range(20, 40) for y in range(10)}
+    spec: dict[str, object] = {}
+    for i in range(frames):
+        spec[f"anim/frame{i}/base.png"] = {
+            "size": (40, 10),
+            "color": BLUE,
+            "pixels": {(5, 5): (255, 255, 255, 255), (30, 5): (255, 255, 255, 255)},
+        }
+        spec[f"anim/frame{i}/render.z.png"] = {
+            "size": (40, 10),
+            "color": AT_100_M,
+            "pixels": sky,
+        }
+    spec.update(extra or {})
+    return make_tree(spec)
+
+
+def focus_done(qtbot, window):
+    qtbot.waitUntil(
+        lambda: not window._focus_running and window.shown_index == window.frame_index,
+        timeout=5000,
+    )
+
+
+def is_sharp(window, x):
+    return pixel(window, x, 5) == (255, 255, 255, 255)
+
+
+def test_the_focus_controls_sit_between_the_labels_and_the_prompts(qtbot, window, make_tree):
+    window.resize(1900, 900)
+    open_first(qtbot, window, focus_tree(make_tree))
+    master = window.master
+    left = [
+        w.mapTo(master, QPoint(0, 0)).x()
+        for w in (master.label, master.focus_check, master.focus_slider, master.prompt_combo)
+    ]
+    assert left == sorted(left)
+    focus = master.focus_slider.mapTo(master, QPoint(0, 0))
+    spread = master.spread_slider.mapTo(master, QPoint(0, 0))
+    assert spread.x() == focus.x() and spread.y() > focus.y()
+    assert master.spread_slider.width() == master.focus_slider.width()
+
+
+def test_the_focus_controls_need_render_z_png(qtbot, window, make_tree):
+    master = window.master
+    assert not master.focus_check.isEnabled()
+    extra = {"anim/frame1/base.png": {"size": (40, 10), "color": BLUE}}
+    open_first(qtbot, window, focus_tree(make_tree, extra=extra))
+    assert master.focus_check.isEnabled() and not master.focus_check.isChecked()
+    assert master.focus_slider.isVisible() and not master.focus_slider.isEnabled()
+
+    master.focus_check.click()
+    assert master.focus_slider.isEnabled() and master.spread_slider.isEnabled()
+    focus_done(qtbot, window)
+    assert not is_sharp(window, 30)
+
+    window.set_frame(1)  # no distances: the plain image, the checkbox stays checked
+    qtbot.waitUntil(lambda: window.shown_index == 1, timeout=5000)
+    assert not master.focus_check.isEnabled() and master.focus_check.isChecked()
+    assert not master.focus_slider.isEnabled()
+    assert pixel(window, 30, 5) == BLUE
+
+    window.set_frame(0)
+    focus_done(qtbot, window)
+    assert not is_sharp(window, 30)
+
+
+def test_the_focus_blurs_the_image_and_switching_it_off_restores_it(qtbot, window, make_tree):
+    open_first(qtbot, window, focus_tree(make_tree))
+    before = window.image.copy()
+    window.master.focus_check.click()
+    focus_done(qtbot, window)
+    assert is_sharp(window, 5) and not is_sharp(window, 30)
+    window.master.focus_check.click()
+    focus_done(qtbot, window)
+    assert window.image == before
+
+
+def test_the_focus_sliders_change_the_image_and_the_labels(qtbot, window, make_tree):
+    open_first(qtbot, window, focus_tree(make_tree))
+    master = window.master
+    assert master.focus_label.text() == "100 m"
+    assert master.spread_label.text() == "80 – 125 m"
+    master.focus_check.click()
+    focus_done(qtbot, window)
+    master.focus_slider.setValue(INFINITY_STEP)
+    assert master.focus_label.text() == "∞"
+    assert master.spread_label.text() == "8.0 km – ∞"
+    focus_done(qtbot, window)
+    assert not is_sharp(window, 5) and is_sharp(window, 30)
+
+
+def test_dragging_a_focus_slider_shows_previews_and_the_release_the_full_quality(
+    qtbot, window, make_tree, monkeypatch
+):
+    made = []
+    real = main_window.refocus
+
+    def refocus(image, distances, focus, spread, preview):
+        made.append((round(focus), preview))
+        return real(image, distances, focus, spread, preview)
+
+    monkeypatch.setattr(main_window, "refocus", refocus)
+    open_first(qtbot, window, focus_tree(make_tree))
+    slider = window.master.focus_slider
+    window.master.focus_check.click()
+    focus_done(qtbot, window)
+    assert made == [(100, True), (100, False)]
+
+    made.clear()
+    slider.setSliderDown(True)
+    for value in (0, 50, 200):  # the first one starts at once, only the last one waits
+        slider.setValue(value)
+    focus_done(qtbot, window)
+    assert made == [(1, True), (10_000, True)]
+    slider.setSliderDown(False)
+    focus_done(qtbot, window)
+    assert made[2:] == [(10_000, True), (10_000, False)]
+
+
+def test_a_focus_result_of_an_earlier_frame_is_dropped(qtbot, window, make_tree):
+    extra = {"anim/frame1/base.png": {"size": (40, 10), "color": GREEN}}
+    open_first(qtbot, window, focus_tree(make_tree, extra=extra))
+    window.master.focus_check.click()
+    assert window._focus_running
+    window.set_frame(1)
+    qtbot.waitUntil(lambda: window.shown_index == 1 and not window._focus_running, timeout=5000)
+    qtbot.wait(50)
+    assert pixel(window, 30, 5) == GREEN
+
+
+def test_closing_the_animation_drops_the_focus_result(qtbot, window, make_tree, tmp_path):
+    open_first(qtbot, window, focus_tree(make_tree))
+    window.master.focus_check.click()
+    assert window._focus_running
+    (tmp_path / "empty").mkdir()
+    window.open_root(tmp_path / "empty")
+    qtbot.waitUntil(lambda: not window._focus_running, timeout=5000)
+    assert window.image is None and not window.view.has_image()
+    assert not window.master.focus_check.isEnabled()
+
+
+def test_an_unreadable_render_z_png_shows_the_plain_image_and_says_why(qtbot, window, make_tree):
+    # a.z.png is the bottom layer, which gives the size of the canvas.
+    canvas = {"anim/frame0/a.z.png": {"size": (40, 10), "color": AT_100_M}}
+    root = focus_tree(make_tree, extra=canvas)
+    (root / "anim/frame0/render.z.png").write_bytes(b"not an image")
+    open_first(qtbot, window, root)
+    window.master.focus_check.click()
+    focus_done(qtbot, window)
+    assert is_sharp(window, 30)
+    assert window.message_label.text() == "Focus: cannot read render.z.png"
+    window.master.focus_check.click()
+    assert window.message_label.text() == ""
+
+
+def test_a_failed_focus_shows_the_plain_image_and_says_why(qtbot, window, make_tree, monkeypatch):
+    def refocus(*_args):
+        raise ValueError("broken")
+
+    monkeypatch.setattr(main_window, "refocus", refocus)
+    open_first(qtbot, window, focus_tree(make_tree))
+    window.master.focus_check.click()
+    focus_done(qtbot, window)
+    assert is_sharp(window, 30)
+    assert window.message_label.text() == "Focus: broken"
+
+
+def test_distances_dropped_from_the_cache_are_loaded_again(qtbot, window, make_tree):
+    open_first(qtbot, window, focus_tree(make_tree))
+    window.master.focus_check.click()
+    focus_done(qtbot, window)
+    window.cache.clear()
+    window.master.focus_slider.setValue(INFINITY_STEP)
+    qtbot.waitUntil(lambda: is_sharp(window, 30), timeout=5000)
+    focus_done(qtbot, window)
+    assert not is_sharp(window, 5)
+
+
+def test_playback_with_the_focus_shows_every_frame(qtbot, window, make_tree):
+    open_first(qtbot, window, focus_tree(make_tree, frames=3))
+    window.master.focus_check.click()
+    focus_done(qtbot, window)
+    shown = []
+    window.frame_shown.connect(lambda index: shown.append((index, is_sharp(window, 30))))
+    window.play()
+    qtbot.waitUntil(lambda: len(shown) >= 4, timeout=5000)
+    window.stop()
+    assert shown[:4] == [(1, False), (2, False), (0, False), (1, False)]
+
+
+def test_space_plays_after_a_click_on_the_focus_checkbox(qtbot, window, make_tree):
+    open_first(qtbot, window, focus_tree(make_tree, frames=2))
+    check = window.master.focus_check
+    qtbot.mouseClick(check, Qt.MouseButton.LeftButton, pos=QPoint(8, check.height() // 2))
+    assert check.isChecked() and not check.hasFocus()
+    focus_done(qtbot, window)
+    window.activateWindow()
+    qtbot.keyClick(window, Qt.Key.Key_Space)
+    assert window.is_playing() and check.isChecked()
+    window.stop()
