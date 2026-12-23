@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import json
 import math
+import os
 from datetime import UTC, datetime
 
 import pytest
 
 from ai_mod_painter.core.keypoints import (
+    MAX_OCCLUDERS,
     SPHERE_SEGMENTS,
+    Box,
     KeypointError,
     KeypointLibrary,
     Scene,
@@ -15,6 +18,7 @@ from ai_mod_painter.core.keypoints import (
     invert,
     multiply,
     nearest_sample,
+    parse_mesh,
     parse_samples,
     project,
     read_scene,
@@ -51,8 +55,33 @@ def models(tmp_path):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(samples), encoding="utf-8")
 
+    def add_mesh(model_id, data):
+        path = folder / model_id / "mesh-simple.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data), encoding="utf-8")
+        return path
+
     add.folder = folder
+    add.mesh = add_mesh
     return add
+
+
+def wall(z, x=0.0):
+    """A 2 x 2 m wall across the camera axis; the camera is on its +Z side."""
+    return {
+        "triangles": [[0, 1, 2], [0, 2, 3]],
+        "vertices": [[x - 1, -1, z], [x + 1, -1, z], [x + 1, 1, z], [x - 1, 1, z]],
+        "moving": [],
+        "samples": [],
+    }
+
+
+def positions(result):
+    return [(dot.x, dot.y) for dot in result.dots]
+
+
+def hidden(result):
+    return [dot.hidden for dot in result.dots]
 
 
 def scene_of(*aircraft):
@@ -82,18 +111,19 @@ def test_invert_and_multiply_give_the_identity():
 def test_a_point_ahead_lands_in_the_centre_and_right_is_right(models):
     models("jet", [sample(0.0, ("C", 0, 0, 0, 0), ("R", 1, 0, 0, 0), ("U", 0, 1, 0, 0))])
     result = project(scene_of(plane()), KeypointLibrary(models.folder), SIZE)
-    (cx, cy), (rx, ry), (ux, uy) = result.dots
+    (cx, cy), (rx, ry), (ux, uy) = positions(result)
     assert (cx, cy) == pytest.approx((SIZE[0] / 2, SIZE[1] / 2))
     assert rx == pytest.approx(SIZE[0] / 2 * (1 + A / 50)) and ry == pytest.approx(cy)
     assert uy == pytest.approx(SIZE[1] / 2 * (1 - B / 50)) and ux == pytest.approx(cx)
-    assert result.notes == []
+    assert hidden(result) == [None] * 3
+    assert result.notes == ["no mesh-simple.json for jet"]
 
 
 def test_positions_stay_fractional_and_scale_with_the_image(models):
     models("jet", [sample(0.0, ("P", 0.37, 0.11, 0, 0))])
     library = KeypointLibrary(models.folder)
-    ((x1, y1),) = project(scene_of(plane()), library, SIZE).dots
-    ((x2, y2),) = project(scene_of(plane()), library, (SIZE[0] * 2, SIZE[1] * 2)).dots
+    ((x1, y1),) = positions(project(scene_of(plane()), library, SIZE))
+    ((x2, y2),) = positions(project(scene_of(plane()), library, (SIZE[0] * 2, SIZE[1] * 2)))
     assert x1 != round(x1) and (x2, y2) == pytest.approx((2 * x1, 2 * y1))
 
 
@@ -137,13 +167,14 @@ def test_the_bend_picks_the_nearest_quarter_degree_sample(models):
     assert nearest_sample(parsed, -8)[0].x == -1.0
     models("jet", samples)
     library = KeypointLibrary(models.folder)
-    ((x_low, _),) = project(scene_of(plane(bend=-0.8)), library, SIZE).dots
-    ((x_high, _),) = project(scene_of(plane(bend=4.1)), library, SIZE).dots
+    ((x_low, _),) = positions(project(scene_of(plane(bend=-0.8)), library, SIZE))
+    ((x_high, _),) = positions(project(scene_of(plane(bend=4.1)), library, SIZE))
     assert x_low < SIZE[0] / 2 < x_high
 
 
 def test_a_missing_model_is_a_note_once(models):
     models("jet", [sample(0.0, ("P", 0, 0, 0, 0))])
+    models.mesh("jet", wall(-1))
     result = project(
         scene_of(plane(), plane("ghost"), plane("ghost")), KeypointLibrary(models.folder), SIZE
     )
@@ -155,6 +186,177 @@ def test_an_invalid_keypoint_file_is_a_note(models):
     models("jet", {"keypoints": []})
     result = project(scene_of(plane()), KeypointLibrary(models.folder), SIZE)
     assert result.dots == [] and "jet" in result.notes[0]
+
+
+# --- hidden points ------------------------------------------------------------------------
+
+
+def test_the_aircraft_hides_the_points_behind_its_surface(models):
+    models(
+        "jet",
+        [
+            sample(
+                0.0,
+                ("FRONT", 0, 0, 1, 0),
+                ("UNDER", 0, 0, -0.2, 0),
+                ("BEHIND", 0, 0, -1, 0),
+                ("BESIDE", 3, 0, -1, 0),
+            )
+        ],
+    )
+    models.mesh("jet", wall(0))
+    result = project(scene_of(plane()), KeypointLibrary(models.folder), SIZE)
+    assert hidden(result) == [False, False, True, False]
+    assert result.notes == []
+
+
+def test_the_surface_moves_turns_and_scales_with_the_aircraft(models):
+    models("jet", [sample(0.0, ("A", 0, 0, 1, 0), ("B", 0, 0, -1, 0), ("C", 0, 0, -0.2, 0))])
+    models.mesh("jet", wall(0))
+    library = KeypointLibrary(models.folder)
+
+    def at(matrix):
+        aircraft = SceneAircraft(id="a", model_id="jet", matrix=matrix, bend=0.0)
+        return hidden(project(scene_of(aircraft), library, SIZE))
+
+    assert at(translation(4, 2, -80)) == [False, True, False]
+    # Half a turn about Y: the other side faces the camera.
+    assert at(((-1, 0, 0, 4), (0, 1, 0, 2), (0, 0, -1, -80), (0, 0, 0, 1))) == [True, False, False]
+    # Twice the size: 0.2 m under the surface becomes 0.4 m, more than the tolerance.
+    assert at(((2, 0, 0, 0), (0, 2, 0, 0), (0, 0, 2, -80), (0, 0, 0, 1))) == [False, True, True]
+
+
+def test_only_the_own_aircraft_hides_a_point(models):
+    models("jet", [sample(0.0, ("P", 0, 0, 1, 0))])
+    models.mesh("jet", wall(0))
+    result = project(
+        scene_of(plane(at=(0, 0, -80)), plane(at=(0, 0, -40))),
+        KeypointLibrary(models.folder),
+        SIZE,
+    )
+    assert hidden(result) == [False, False]
+
+
+# --- points beside the image and the rectangle --------------------------------------------
+
+
+def test_the_box_is_the_smallest_one_and_complete_inside_the_image(models):
+    models("jet", [sample(0.0, ("A", -3, 1, 0, 0), ("B", 5, -2, 0, 0), ("C", 0, 0, 0, 0))])
+    models.mesh("jet", wall(1))  # hides C, which still counts as inside the image
+    result = project(scene_of(plane()), KeypointLibrary(models.folder), SIZE)
+    (a, b, c), (box,) = positions(result), result.boxes
+    assert hidden(result) == [False, False, True]
+    assert box == Box(a[0], a[1], b[0], b[1], True)
+    assert box.left < c[0] < box.right and box.top < c[1] < box.bottom
+    assert [dot.outside for dot in result.dots] == [False] * 3
+
+
+@pytest.mark.parametrize("away", [(-90, 0), (90, 0), (0, -90), (0, 90)])
+def test_a_point_beside_the_image_is_kept_in_an_incomplete_box(models, away):
+    models("jet", [sample(0.0, ("IN", 0, 0, 0, 0), ("OUT", *away, 0, 0))])
+    result = project(scene_of(plane()), KeypointLibrary(models.folder), SIZE)
+    assert [dot.outside for dot in result.dots] == [False, True]
+    (box,) = result.boxes
+    out = result.dots[1]
+    assert not box.complete
+    assert (out.x in (box.left, box.right)) and (out.y in (box.top, box.bottom))
+
+
+def test_a_point_behind_the_camera_makes_the_box_incomplete(models):
+    models("jet", [sample(0.0, ("IN", 0, 0, 0, 0), ("BACK", 0, 0, 60, 0))])
+    library = KeypointLibrary(models.folder)
+    result = project(scene_of(plane()), library, SIZE)
+    assert len(result.dots) == 1 and [box.complete for box in result.boxes] == [False]
+    assert project(scene_of(plane(at=(0, 0, 90))), library, SIZE).boxes == []
+
+
+def test_every_aircraft_has_its_own_box(models):
+    models("jet", [sample(0.0, ("A", 0, 0, 0, 0), ("B", 1, 1, 0, 0))])
+    result = project(
+        scene_of(plane(), plane(at=(500, 0, -50))), KeypointLibrary(models.folder), SIZE
+    )
+    assert [box.complete for box in result.boxes] == [True, False]
+
+
+def bending_wall():
+    """At bend 0 before the point; every degree lifts it by 1 m."""
+    data = wall(0)
+    data["moving"] = [0, 1, 2, 3]
+    data["samples"] = [
+        {"bend_deg": bend, "vertices": [[x, y + bend, z] for x, y, z in data["vertices"]]}
+        for bend in (4.0, 0.0)
+    ]
+    return data
+
+
+def test_the_surface_bends_between_the_samples(models):
+    mesh = parse_mesh(bending_wall())
+    assert mesh.vertices_at(1.0)[0] == pytest.approx((-1, 0, 0))
+    assert mesh.vertices_at(0.0)[2] == pytest.approx((1, 1, 0))
+    assert mesh.vertices_at(9.0) == mesh.vertices_at(4.0)
+    assert mesh.vertices_at(-3.0) == mesh.vertices_at(0.0)
+
+    models("jet", [sample(b, ("P", 0, 0, -1, 0)) for b in (0.0, 0.5, 2.0)])
+    models.mesh("jet", bending_wall())
+    library = KeypointLibrary(models.folder)
+    found = [hidden(project(scene_of(plane(bend=bend)), library, SIZE)) for bend in (0.0, 0.5, 2.0)]
+    assert found == [[True], [True], [False]]
+
+
+def test_only_the_moving_vertices_move():
+    data = wall(0)
+    data["moving"] = [2]
+    data["samples"] = [
+        {"bend_deg": 0.0, "vertices": [[1, 1, 0]]},
+        {"bend_deg": 2.0, "vertices": [[1, 1, 3]]},
+    ]
+    assert parse_mesh(data).vertices_at(1.0) == [(-1, -1, 0), (1, -1, 0), (1, 1, 1.5), (-1, 1, 0)]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"triangles": []},
+        {"triangles": [[0, 1, 9]]},
+        {"triangles": [[0, 1, -1]]},
+        {"triangles": [[0, 1]]},
+        {"vertices": [["x", 0, 0]]},
+        {"moving": [7]},
+        {"samples": [{"bend_deg": 0, "vertices": [[0, 0, 0]]}]},
+        {"samples": [{"bend_deg": 0, "vertices": []}, {"bend_deg": 0, "vertices": []}]},
+        {"samples": None},
+    ],
+)
+def test_an_invalid_mesh_leaves_the_points_unknown_with_a_note(models, change):
+    models("jet", [sample(0.0, ("P", 0, 0, 0, 0))])
+    models.mesh("jet", wall(0) | change)
+    library = KeypointLibrary(models.folder)
+    result = project(scene_of(plane(), plane()), library, SIZE)
+    assert hidden(result) == [None, None]
+    assert result.notes == ["jet: mesh-simple.json has an unexpected shape"]
+
+
+def test_a_rewritten_mesh_is_read_again_and_a_kept_one_is_not(models):
+    models("jet", [sample(0.0, ("P", 0, 0, 0, 0))])
+    path = models.mesh("jet", wall(5))
+    library = KeypointLibrary(models.folder)
+    assert hidden(project(scene_of(plane()), library, SIZE)) == [True]
+    assert library.occluder("jet", 0.0) is library.occluder("jet", 3.0)  # nothing bends
+    models.mesh("jet", wall(-5))
+    os.utime(path, ns=(1, 1))
+    assert hidden(project(scene_of(plane()), library, SIZE)) == [False]
+
+
+def test_only_the_last_used_surfaces_are_kept(models):
+    models.mesh("jet", bending_wall())
+    library = KeypointLibrary(models.folder)
+    first, second = library.occluder("jet", 0.0), library.occluder("jet", 0.25)
+    for i in range(2, MAX_OCCLUDERS):
+        library.occluder("jet", i * 0.25)
+    assert library.occluder("jet", 0.0) is first
+    library.occluder("jet", MAX_OCCLUDERS * 0.25)  # pushes the least recently used one out
+    assert library.occluder("jet", 0.0) is first
+    assert library.occluder("jet", 0.25) is not second
 
 
 def write_scene(folder, **changes):

@@ -3,8 +3,9 @@
 Alt+S (:meth:`MainWindow.start_batch`) does S on every gray row of the page, one row at
 a time, as the scans of the animations come back.
 
-Show Keypoints draws the scene of the keypoint slider's frame over the image shown. The
-slider follows every newly shown frame; dragging it alone changes only the keypoints.
+Show Keypoints and Show rectangle, each on its own, draw the scene of the keypoint slider's
+frame over the image shown. The slider follows every newly shown frame; dragging it alone
+changes only them.
 
 The status line names the pixel under the cursor and, when the frame shown has
 ``render.z.png`` (loaded even while hidden), its distance from the camera.
@@ -38,6 +39,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMainWindow,
     QMessageBox,
+    QPushButton,
     QSplitter,
     QVBoxLayout,
     QWidget,
@@ -220,6 +222,7 @@ class MainWindow(QMainWindow):
         self.animations.photo_toggled.connect(self._on_photo_toggled)
         self.animations.models_folder_changed.connect(self._on_models_folder_changed)
         self.animations.keypoints_toggled.connect(self._on_keypoints_toggled)
+        self.animations.rectangle_toggled.connect(self._on_rectangle_toggled)
 
         self.master = MasterBar()
         self.master.frame_changed.connect(self.set_frame)
@@ -569,21 +572,33 @@ class MainWindow(QMainWindow):
         self._update_keypoints()
 
     def _on_keypoints_toggled(self, on: bool) -> None:
-        """Show Keypoints: without a models folder it asks for one first and stays off."""
+        self._on_overlay_toggled(
+            self.animations.keypoints_button, on, self.animations.is_rectangle_on()
+        )
+
+    def _on_rectangle_toggled(self, on: bool) -> None:
+        self._on_overlay_toggled(
+            self.animations.rectangle_button, on, self.animations.is_keypoints_on()
+        )
+
+    def _on_overlay_toggled(self, button: QPushButton, on: bool, other_on: bool) -> None:
+        """Show Keypoints or Show rectangle: without a models folder it asks and stays off.
+
+        The keypoint slider serves both. The first one switched on puts it on the frame shown.
+        """
         if on and self._keypoint_library is None:
-            button = self.animations.keypoints_button
             button.blockSignals(True)
             button.setChecked(False)
             button.blockSignals(False)
             QMessageBox.information(
                 self,
-                "Show Keypoints",
+                button.text(),
                 "Choose the folder with the aircraft models first.\n\n"
                 "Use the … button next to “Folder with aircraft models”.",
             )
             return
-        self.master.set_keypoints_on(on)
-        if on:
+        self.master.set_keypoints_on(on or other_on)
+        if on and not other_on:
             self._follow_shown_frame()
         self._update_keypoints()
 
@@ -606,17 +621,20 @@ class MainWindow(QMainWindow):
         self._update_keypoints()
 
     def _update_keypoints(self) -> None:
-        """Draw the keypoints of the keypoint slider's frame, or clear them.
+        """Draw the keypoints and rectangles of the keypoint slider's frame, or clear them.
 
         Problems go to the status line.
         """
         message = ""
         dots: list = []
         spheres: list = []
+        boxes: list = []
         image = self._image
         library = self._keypoint_library
+        keypoints_on = self.animations.is_keypoints_on()
+        rectangle_on = self.animations.is_rectangle_on()
         if (
-            self.animations.is_keypoints_on()
+            (keypoints_on or rectangle_on)
             and library is not None
             and image is not None
             and self._animation is not None
@@ -631,14 +649,18 @@ class MainWindow(QMainWindow):
                 if scene is None:
                     message = f"Keypoints: no scene.json in {name}"
                 else:
-                    projection = project(scene, library, (image.width(), image.height()))
-                    dots, spheres = projection.dots, projection.spheres
+                    size = (image.width(), image.height())
+                    projection = project(scene, library, size, find_hidden=keypoints_on)
+                    if keypoints_on:
+                        dots, spheres = projection.dots, projection.spheres
+                    if rectangle_on:
+                        boxes = projection.boxes
                     if projection.notes:
                         message = "Keypoints: " + "; ".join(projection.notes)
             except KeypointError as error:
                 message = f"Keypoints: {error}"
-        if dots or spheres:
-            self.view.set_keypoints(dots, spheres)
+        if dots or spheres or boxes:
+            self.view.set_keypoints(dots, spheres, boxes)
         else:
             self.view.clear_keypoints()
         self._set_keypoint_message(message)

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import random
 from pathlib import Path
 
@@ -9,9 +10,10 @@ from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtGui import QColor, QMouseEvent
 from PySide6.QtWidgets import QApplication, QLineEdit
 
+from ai_mod_painter.core.keypoints import Box, Dot
 from ai_mod_painter.core.prompt_queue import queue_file_name
 from ai_mod_painter.core.review import CONFIG_NAME, read_approved
-from ai_mod_painter.ui import animation_panel, main_window
+from ai_mod_painter.ui import animation_panel, image_view, main_window
 from ai_mod_painter.ui.animation_panel import thumb_rect, trash_rect
 from ai_mod_painter.ui.image_view import MAX_ZOOM, MIN_ZOOM
 from ai_mod_painter.ui.layers_panel import CUSTOM_MODE, DEFAULT_MODE, WARNING_BACKGROUND
@@ -1433,7 +1435,20 @@ def models_dir(tmp_path):
         for bend in (0.0, 0.25, 0.5)
     ]
     (folder / "jet" / "keypoints-simple.json").write_text(json.dumps(samples), encoding="utf-8")
+    write_wall(folder, -1.0)
     return folder
+
+
+def write_wall(models_folder, z):
+    """The surface of the jet: a wall across the view, ``z`` metres towards the camera."""
+    mesh = {
+        "triangles": [[0, 1, 2], [0, 2, 3]],
+        "vertices": [[-9, -9, z], [9, -9, z], [9, 9, z], [-9, 9, z]],
+        "moving": [],
+        "samples": [],
+    }
+    path = models_folder / "jet" / "mesh-simple.json"
+    path.write_text(json.dumps(mesh), encoding="utf-8")
 
 
 def keypoint_tree(make_tree):
@@ -1447,7 +1462,14 @@ def keypoint_tree(make_tree):
 
 
 def dots(window):
-    return [(p.x(), p.y()) for p in window.view.keypoints()[0]]
+    return [(dot.x, dot.y) for dot in window.view.keypoints()[0]]
+
+
+def dot_color(window):
+    """The colour drawn in the middle of the nose's dot (the image centre)."""
+    window.view.set_zoom(16.0)
+    centre = window.view.mapFromScene(4.0, 2.0)
+    return window.view.viewport().grab().toImage().pixelColor(centre).name()
 
 
 def test_models_folder_and_show_keypoints_sit_under_the_reload_row(window):
@@ -1499,6 +1521,115 @@ def test_show_keypoints_draws_and_follows_the_frame(qtbot, window, make_tree, mo
 
     window.animations.keypoints_button.click()
     assert window.view.keypoints() == ([], [])
+
+
+def test_dots_are_green_visible_orange_hidden_and_gray_unknown(
+    qtbot, window, make_tree, models_dir
+):
+    open_first(qtbot, window, keypoint_tree(make_tree))
+    window.animations.set_models_folder(models_dir)
+    button = window.animations.keypoints_button
+    button.click()
+    assert [dot.hidden for dot in window.view.keypoints()[0]] == [False, False]
+    assert dot_color(window) == image_view.DOT_VISIBLE.name()
+    assert window.message_label.text() == ""
+
+    button.click()
+    write_wall(models_dir, 5.25)
+    os.utime(models_dir / "jet" / "mesh-simple.json", ns=(1, 1))
+    button.click()
+    assert [dot.hidden for dot in window.view.keypoints()[0]] == [True, True]
+    assert dot_color(window) == image_view.DOT_HIDDEN.name()
+
+    button.click()
+    (models_dir / "jet" / "mesh-simple.json").unlink()
+    button.click()
+    assert [dot.hidden for dot in window.view.keypoints()[0]] == [None, None]
+    assert dot_color(window) == image_view.DOT_UNKNOWN.name()
+    assert "no mesh-simple.json for jet" in window.message_label.text()
+
+
+@pytest.mark.parametrize("order", [(True, False), (False, True)])
+def test_a_visible_dot_is_drawn_over_a_hidden_one(qtbot, window, make_tree, order):
+    open_first(qtbot, window, keypoint_tree(make_tree))
+    window.view.set_keypoints([Dot(4.0, 2.0, hidden) for hidden in order], [])
+    assert dot_color(window) == image_view.DOT_VISIBLE.name()
+
+
+def drawn(window, x, y):
+    """The colour on screen at a point of the image or beside it."""
+    return window.view.viewport().grab().toImage().pixelColor(window.view.mapFromScene(x, y)).name()
+
+
+def test_a_dot_beside_the_image_is_red_even_when_hidden(qtbot, window, make_tree):
+    open_first(qtbot, window, keypoint_tree(make_tree))
+    window.view.set_zoom(16.0)
+    dots = [Dot(-3.0, 2.0, True, True), Dot(10.0, 2.0, False, True), Dot(4.0, 2.0, False)]
+    window.view.set_keypoints(dots, [])
+    assert drawn(window, -3, 2) == drawn(window, 10, 2) == image_view.DOT_OUTSIDE.name()
+    assert drawn(window, 4, 2) == image_view.DOT_VISIBLE.name()
+
+
+def test_the_box_is_green_when_complete_and_yellow_otherwise(qtbot, window, make_tree):
+    open_first(qtbot, window, keypoint_tree(make_tree))
+    window.view.set_zoom(16.0)
+    window.view.set_keypoints([], [], [Box(1, 1, 7, 3, True)])
+    assert drawn(window, 4, 1) == drawn(window, 1, 2) == image_view.BOX_COMPLETE.name()
+    window.view.set_keypoints([], [], [Box(-2, 1, 1e9, 3, False)])  # cut off the screen
+    assert drawn(window, 4, 1) == drawn(window, -2, 2) == image_view.BOX_PARTIAL.name()
+    window.view.clear_keypoints()
+    assert window.view.boxes() == []
+
+
+def test_show_rectangle_works_without_show_keypoints(qtbot, window, make_tree, models_dir):
+    open_first(qtbot, window, keypoint_tree(make_tree))
+    window.animations.set_models_folder(models_dir)
+    (models_dir / "jet" / "mesh-simple.json").unlink()  # the rectangle does not need it
+    panel, slider = window.animations, window.master.keypoint_slider
+    rectangle, keypoints = panel.rectangle_button, panel.keypoints_button
+    assert rectangle.mapTo(panel, QPoint(0, 0)).y() < keypoints.mapTo(panel, QPoint(0, 0)).y()
+    assert rectangle.isCheckable() and not rectangle.isChecked()
+
+    rectangle.click()
+    assert window.view.boxes() == [Box(4.0, 2.0, 4.0, 2.0, True)]
+    assert window.view.keypoints() == ([], []) and not keypoints.isChecked()
+    assert window.message_label.text() == ""
+    assert slider.isEnabled()
+    slider.setValue(1)
+    (box,) = window.view.boxes()
+    assert (box.left, box.right) == pytest.approx((4.8, 4.9)) and box.complete
+
+    rectangle.click()
+    assert window.view.boxes() == [] and not slider.isEnabled()
+
+
+def test_show_rectangle_and_show_keypoints_switch_separately(qtbot, window, make_tree, models_dir):
+    open_first(qtbot, window, keypoint_tree(make_tree))
+    window.animations.set_models_folder(models_dir)
+    slider = window.master.keypoint_slider
+    rectangle, keypoints = window.animations.rectangle_button, window.animations.keypoints_button
+    keypoints.click()
+    assert window.view.boxes() == [] and len(dots(window)) == 2
+    slider.setValue(1)
+    rectangle.click()  # the second one keeps the frame of the slider
+    assert slider.value() == 1
+    assert len(window.view.boxes()) == 1 and len(dots(window)) == 2
+    keypoints.click()
+    assert slider.isEnabled() and slider.value() == 1
+    assert len(window.view.boxes()) == 1 and dots(window) == []
+    rectangle.click()
+    assert window.view.boxes() == [] and not slider.isEnabled()
+
+
+def test_show_rectangle_without_a_models_folder_asks_for_one(window, monkeypatch):
+    shown = []
+    monkeypatch.setattr(
+        "ai_mod_painter.ui.main_window.QMessageBox.information",
+        lambda parent, title, text: shown.append(title),
+    )
+    window.animations.rectangle_button.click()
+    assert shown == ["Show rectangle"]
+    assert not window.animations.is_rectangle_on()
 
 
 def scene_only_tree(make_tree):

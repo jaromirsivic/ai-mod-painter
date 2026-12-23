@@ -1,8 +1,11 @@
 """The main image area: wheel zoom 1/64x..64x anchored at the cursor, drag to pan.
 
-Keypoints (Show Keypoints) are drawn on top like Blender's keypoint overlay: a point is an
-orange dot in a dark ring of the same size on screen at every zoom; a sphere is its
-outline in image pixels, so it scales with the zoom, filled at 10 % with a cyan rim.
+Keypoints (Show Keypoints) are drawn on top like Blender's keypoint overlay: a point is a
+dot in a dark ring of the same size on screen at every zoom, green when it is visible, orange
+when its aircraft hides it and gray when that is not known, but red whenever it lies beside
+the image; a sphere is its outline in image pixels, so it scales with the zoom, filled at 10 %
+with a cyan rim. A box (Show rectangle) is green when all points of its aircraft are inside
+the image, otherwise yellow. What lies beside the image shows when it is zoomed out.
 """
 
 from __future__ import annotations
@@ -32,20 +35,36 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ai_mod_painter.core.keypoints import Box, Dot
+
 MIN_ZOOM = 1 / 64
 MAX_ZOOM = 64.0
 ZOOM_STEP = 2 ** (1 / 4)  # one wheel notch
 BACKGROUND = QColor(48, 48, 48)
 
 # Blender's keypoint overlay (draw_keypoint_overlay in the models' controls_ui.py); only the
-# sphere fill is 10 % instead of 16 %.
-DOT_FILL = QColor.fromRgbF(1.0, 0.63, 0.12, 1.0)
+# sphere fill is 10 % instead of 16 %, and only hidden dots keep the overlay's orange.
+DOT_HIDDEN = QColor.fromRgbF(1.0, 0.63, 0.12, 1.0)
+DOT_VISIBLE = QColor.fromRgbF(0.16, 0.86, 0.27, 1.0)
+DOT_UNKNOWN = QColor.fromRgbF(0.70, 0.70, 0.70, 1.0)
+DOT_OUTSIDE = QColor.fromRgbF(0.95, 0.13, 0.13, 1.0)
 DOT_RIM = QColor.fromRgbF(0.075, 0.035, 0.012, 0.94)
 DOT_INNER = 3.1  # px on screen
 DOT_OUTER = 4.7
 SPHERE_FILL = QColor.fromRgbF(0.08, 0.92, 0.98, 0.10)
 SPHERE_RIM = QColor.fromRgbF(0.08, 0.86, 0.96, 0.90)
 SPHERE_RIM_WIDTH = 1.6  # px on screen
+BOX_COMPLETE = DOT_VISIBLE
+BOX_PARTIAL = QColor.fromRgbF(1.0, 0.92, 0.0, 1.0)
+BOX_WIDTH = 2.0  # px on screen, with a dark edge of 1 px on both sides
+
+
+def dot_color(dot: Dot) -> QColor:
+    if dot.outside:
+        return DOT_OUTSIDE
+    if dot.hidden is None:
+        return DOT_UNKNOWN
+    return DOT_HIDDEN if dot.hidden else DOT_VISIBLE
 
 
 def clamp_zoom(zoom: float) -> float:
@@ -78,8 +97,9 @@ class ImageView(QGraphicsView):
         self._pan_from: QPoint | None = None
         self._hover: QPoint | None = None
         self._last_pos: QPoint | None = None
-        self._dots: list[QPointF] = []
+        self._dots: list[Dot] = []
         self._spheres: list[QPolygonF] = []
+        self._boxes: list[Box] = []
 
         self._message = QLabel(self.viewport())
         self._message.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -114,26 +134,32 @@ class ImageView(QGraphicsView):
 
     def set_keypoints(
         self,
-        dots: Sequence[tuple[float, float]],
+        dots: Sequence[Dot],
         spheres: Sequence[Sequence[tuple[float, float]]],
+        boxes: Sequence[Box] = (),
     ) -> None:
-        """Dots and sphere outlines in image pixels (floats), drawn above the image."""
-        self._dots = [QPointF(x, y) for x, y in dots]
+        """Dots, sphere outlines and boxes in image pixels (floats), drawn above the image."""
+        self._dots = list(dots)
+        self._boxes = list(boxes)
         self._spheres = [QPolygonF([QPointF(x, y) for x, y in outline]) for outline in spheres]
         self.viewport().update()
 
     def clear_keypoints(self) -> None:
-        if self._dots or self._spheres:
+        if self._dots or self._spheres or self._boxes:
             self._dots = []
             self._spheres = []
+            self._boxes = []
             self.viewport().update()
 
-    def keypoints(self) -> tuple[list[QPointF], list[QPolygonF]]:
+    def keypoints(self) -> tuple[list[Dot], list[QPolygonF]]:
         return list(self._dots), list(self._spheres)
+
+    def boxes(self) -> list[Box]:
+        return list(self._boxes)
 
     def drawForeground(self, painter: QPainter, rect: QRectF) -> None:  # noqa: N802
         super().drawForeground(painter, rect)
-        if not self._dots and not self._spheres:
+        if not self._dots and not self._spheres and not self._boxes:
             return
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -145,17 +171,34 @@ class ImageView(QGraphicsView):
             painter.setBrush(QBrush(SPHERE_FILL))
             for outline in self._spheres:
                 painter.drawPolygon(outline)
-        if self._dots:
-            # Screen pixels: the dots keep their size at every zoom.
-            to_screen = painter.worldTransform()
-            painter.setWorldTransform(QTransform())
-            painter.setPen(Qt.PenStyle.NoPen)
-            for dot in self._dots:
-                centre = to_screen.map(dot)
-                painter.setBrush(DOT_RIM)
-                painter.drawEllipse(centre, DOT_OUTER, DOT_OUTER)
-                painter.setBrush(DOT_FILL)
-                painter.drawEllipse(centre, DOT_INNER, DOT_INNER)
+        # Screen pixels: the lines of the boxes and the dots keep their size at every zoom.
+        to_screen = painter.worldTransform()
+        painter.setWorldTransform(QTransform())
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        # A point close to the camera plane lands far away: cut the box just off the screen.
+        limits = QRectF(self.viewport().rect()).adjusted(-10, -10, 10, 10)
+        for box in self._boxes:
+            corners = QRectF(QPointF(box.left, box.top), QPointF(box.right, box.bottom))
+            outline = to_screen.mapRect(corners)
+            if not outline.intersects(limits):
+                continue
+            outline = outline.intersected(limits)
+            for color, width in (
+                (DOT_RIM, BOX_WIDTH + 2),
+                (BOX_COMPLETE if box.complete else BOX_PARTIAL, BOX_WIDTH),
+            ):
+                pen = QPen(color, width)
+                pen.setJoinStyle(Qt.PenJoinStyle.MiterJoin)
+                painter.setPen(pen)
+                painter.drawRect(outline)
+        painter.setPen(Qt.PenStyle.NoPen)
+        # Hidden dots first, so that they never cover a visible one.
+        for dot in sorted(self._dots, key=lambda dot: dot.hidden is not True):
+            centre = to_screen.map(QPointF(dot.x, dot.y))
+            painter.setBrush(DOT_RIM)
+            painter.drawEllipse(centre, DOT_OUTER, DOT_OUTER)
+            painter.setBrush(dot_color(dot))
+            painter.drawEllipse(centre, DOT_INNER, DOT_INNER)
         painter.restore()
 
     # --- zoom --------------------------------------------------------------------------

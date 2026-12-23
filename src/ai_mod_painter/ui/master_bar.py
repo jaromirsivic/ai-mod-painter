@@ -5,7 +5,8 @@ the queue log, in the color of that prompt (see ``core/prompt_colors.py``).
 
 Right under it, with the same position and width, the keypoint slider picks the frame
 whose keypoints are drawn (any frame with ``scene.json``, see ``core/keypoints.py``). It is
-always visible and enabled only while Show Keypoints is on and there is such a frame.
+always visible and enabled only while Show Keypoints or Show rectangle is on and there is
+such a frame.
 """
 
 from __future__ import annotations
@@ -158,7 +159,7 @@ class MasterBar(QWidget):
 
         self.keypoint_slider = QSlider(Qt.Orientation.Horizontal)
         self.keypoint_slider.setToolTip(
-            "The frame whose keypoints are drawn (Show Keypoints); the image stays"
+            "The frame whose keypoints are drawn (Show Keypoints, Show rectangle); the image stays"
         )
         self.keypoint_slider.setPageStep(1)
         self.keypoint_slider.setTracking(True)
@@ -303,7 +304,7 @@ class MasterBar(QWidget):
         return self.keypoint_slider.value()
 
     def set_keypoints_on(self, on: bool) -> None:
-        """Show Keypoints on or off: enables the keypoint slider when it has frames."""
+        """Show Keypoints or Show rectangle on: enables the keypoint slider when it has frames."""
         self._keypoints_on = on
         self._update_keypoint_enabled()
 

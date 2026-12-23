@@ -22,8 +22,19 @@ airplane-models repository) is a list of samples ``{"bend_deg", "keypoints": [{"
 "x", "y", "z", "r"}]}`` in metres relative to the aircraft root; ``r`` is 0 for a point
 and the radius of a sphere. The sample used is the scene's bend rounded to 0.25 degrees.
 
+``<models folder>/<model_id>/mesh-simple.json`` (from the same tool) is the simplified outer
+surface of the aircraft in the same coordinates: ``triangles`` (vertex numbers), ``vertices``
+at bend 0, ``moving`` (the numbers of the vertices the bend moves) and ``samples`` with
+``{"bend_deg", "vertices"}`` of only those, between which the positions are interpolated. A
+point is hidden when that surface crosses the line from the camera more than
+``HIDDEN_TOLERANCE`` before it (``occlusion.py``). Only the point's own aircraft counts, with
+its flaps, gear and rudders as saved in the model. Without the file the points are drawn as
+unknown.
+
 The projection matrix has ``w = z`` in camera space, which is negative in front of the
-camera, so image points are ``clip.xyz / -w``. Points behind the camera are left out.
+camera, so image points are ``clip.xyz / -w``. Points behind the camera are left out. Points
+beside the image are kept and marked, and every aircraft gets the smallest upright rectangle
+around its points, which knows whether all of them are inside the image.
 Nothing here needs Qt.
 """
 
@@ -32,18 +43,25 @@ from __future__ import annotations
 import json
 import math
 import os
+from collections import OrderedDict
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
 from ai_mod_painter.core.library import natural_key
+from ai_mod_painter.core.occlusion import Occluder
 
 SCENE_FILE = "scene.json"
 KEYPOINTS_FILE = "keypoints-simple.json"
+MESH_FILE = "mesh-simple.json"
 BEND_CONTROLS = ("Bend_both_deg", "Wing flex")
 BEND_STEP = 0.25
 SPHERE_SEGMENTS = 96
+HIDDEN_TOLERANCE = 0.3
+"""Metres: a surface closer than this before a point does not hide it."""
+MAX_OCCLUDERS = 8
+"""How many surfaces (a model at one bend) are kept ready."""
 
 Matrix = tuple[tuple[float, ...], ...]
 Point = tuple[float, float]
@@ -77,11 +95,36 @@ class Scene:
     aircraft: list[SceneAircraft]
 
 
+@dataclass(frozen=True)
+class Dot:
+    """A projected point; ``hidden`` by its aircraft, or ``None`` when that is not known."""
+
+    x: float
+    y: float
+    hidden: bool | None
+    outside: bool = False
+    """The point lies beside the image."""
+
+
+@dataclass(frozen=True)
+class Box:
+    """The smallest upright rectangle around the projected points of one aircraft."""
+
+    left: float
+    top: float
+    right: float
+    bottom: float
+    complete: bool
+    """Every point of the aircraft is inside the image (hidden or not)."""
+
+
 @dataclass
 class Projection:
-    dots: list[Point] = field(default_factory=list)
+    dots: list[Dot] = field(default_factory=list)
     spheres: list[list[Point]] = field(default_factory=list)
     """One closed outline of ``SPHERE_SEGMENTS`` image points per sphere."""
+    boxes: list[Box] = field(default_factory=list)
+    """One per aircraft with a point in front of the camera; it may reach beside the image."""
     notes: list[str] = field(default_factory=list)
 
 
@@ -270,12 +313,72 @@ def nearest_sample(samples: Samples, bend: float) -> list[Keypoint]:
     return min(samples, key=lambda sample: abs(sample[0] - rounded))[1]
 
 
+@dataclass(frozen=True)
+class Mesh:
+    triangles: list[tuple[int, int, int]]
+    vertices: list[tuple[float, float, float]]
+    moving: list[int]
+    samples: list[tuple[float, list[tuple[float, float, float]]]]
+    """``(bend_deg, positions of the moving vertices)`` sorted by bend."""
+
+    def vertices_at(self, bend: float) -> list[tuple[float, float, float]]:
+        """All vertices at a bend; beyond the samples the closest one is used."""
+        if not self.samples:
+            return self.vertices
+        after = next((i for i, s in enumerate(self.samples) if s[0] >= bend), None)
+        if after is None:
+            moved = self.samples[-1][1]
+        elif after == 0:
+            moved = self.samples[0][1]
+        else:
+            (low, start), (high, end) = self.samples[after - 1], self.samples[after]
+            t = (bend - low) / (high - low)
+            moved = [
+                (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t)
+                for a, b in zip(start, end, strict=True)
+            ]
+        vertices = list(self.vertices)
+        for i, position in zip(self.moving, moved, strict=True):
+            vertices[i] = position
+        return vertices
+
+
+def parse_mesh(data: object) -> Mesh:
+    """``mesh-simple.json`` content; raises ``KeypointError`` for an unexpected shape."""
+    try:
+        vertices = [(float(x), float(y), float(z)) for x, y, z in data["vertices"]]  # type: ignore[index]
+        triangles = [(int(a), int(b), int(c)) for a, b, c in data["triangles"]]  # type: ignore[index]
+        moving = [int(i) for i in data["moving"]]  # type: ignore[index]
+        samples = [
+            (
+                float(sample["bend_deg"]),
+                [(float(x), float(y), float(z)) for x, y, z in sample["vertices"]],
+            )
+            for sample in data["samples"]  # type: ignore[index]
+        ]
+    except (KeyError, TypeError, ValueError):
+        raise KeypointError(f"{MESH_FILE} has an unexpected shape") from None
+    numbers = [i for triangle in triangles for i in triangle] + moving
+    if (
+        not triangles
+        or min(numbers) < 0
+        or max(numbers) >= len(vertices)
+        or any(len(positions) != len(moving) for _bend, positions in samples)
+        or len({bend for bend, _positions in samples}) != len(samples)
+    ):
+        raise KeypointError(f"{MESH_FILE} has an unexpected shape")
+    samples.sort(key=lambda sample: sample[0])
+    return Mesh(triangles, vertices, moving, samples)
+
+
 class KeypointLibrary:
-    """Reads and caches ``keypoints-simple.json`` of the models in one models folder."""
+    """Reads and caches the keypoints and surfaces of the models in one models folder."""
 
     def __init__(self, models_dir: Path) -> None:
         self.models_dir = Path(models_dir)
         self._cache: dict[str, tuple[int, Samples]] = {}
+        self._meshes: dict[str, tuple[int, Mesh]] = {}
+        self._occluders: OrderedDict[tuple[str, int, float], Occluder] = OrderedDict()
 
     def samples(self, model_id: str) -> Samples:
         path = self.models_dir / model_id / KEYPOINTS_FILE
@@ -292,6 +395,32 @@ class KeypointLibrary:
             raise KeypointError(f"{model_id}: {error}") from None
         self._cache[model_id] = (mtime, samples)
         return samples
+
+    def occluder(self, model_id: str, bend: float) -> Occluder:
+        """The surface of a model at ``bend`` rounded to 0.25 degrees, as its keypoints."""
+        path = self.models_dir / model_id / MESH_FILE
+        try:
+            mtime = path.stat().st_mtime_ns
+        except OSError:
+            raise KeypointError(f"no {MESH_FILE} for {model_id}") from None
+        cached = self._meshes.get(model_id)
+        if cached is None or cached[0] != mtime:
+            try:
+                cached = (mtime, parse_mesh(_read_json(path)))
+            except KeypointError as error:
+                raise KeypointError(f"{model_id}: {error}") from None
+            self._meshes[model_id] = cached
+        mesh = cached[1]
+        rounded = round(bend / BEND_STEP) * BEND_STEP if mesh.samples else 0.0
+        key = (model_id, mtime, rounded)
+        occluder = self._occluders.get(key)
+        if occluder is None:
+            occluder = Occluder(mesh.vertices_at(rounded), mesh.triangles)
+            self._occluders[key] = occluder
+            if len(self._occluders) > MAX_OCCLUDERS:
+                self._occluders.popitem(last=False)
+        self._occluders.move_to_end(key)
+        return occluder
 
 
 # --- projection ---------------------------------------------------------------------------
@@ -367,11 +496,23 @@ def _sphere_outline(camera: _Camera, centre: Sequence[float], radius: float) -> 
     return outline
 
 
-def project(scene: Scene, library: KeypointLibrary, image_size: tuple[float, float]) -> Projection:
-    """Dots and sphere outlines of every aircraft, in pixels of an image of ``image_size``.
+def _box(dots: list[Dot], complete: bool) -> Box:
+    xs, ys = [dot.x for dot in dots], [dot.y for dot in dots]
+    return Box(min(xs), min(ys), max(xs), max(ys), complete)
 
-    Positions stay floats. Problems with single aircraft go to ``notes``; a scene whose
-    camera cannot be inverted raises ``KeypointError``.
+
+def project(
+    scene: Scene,
+    library: KeypointLibrary,
+    image_size: tuple[float, float],
+    find_hidden: bool = True,
+) -> Projection:
+    """Dots, sphere outlines and the box of every aircraft, in pixels of an image of ``image_size``.
+
+    Positions stay floats. A dot knows whether its own aircraft hides it. Problems with
+    single aircraft go to ``notes``; a scene whose camera cannot be inverted raises
+    ``KeypointError``. Without ``find_hidden`` no surface is read and every ``hidden`` is
+    ``None``: the boxes do not need it.
     """
     result = Projection()
     camera = _Camera(scene, image_size)
@@ -385,13 +526,33 @@ def project(scene: Scene, library: KeypointLibrary, image_size: tuple[float, flo
                 result.notes.append(str(error))
             continue
         scale = _uniform_scale(aircraft.matrix)
+        occluder = None
+        if find_hidden:
+            try:
+                occluder = library.occluder(aircraft.model_id, aircraft.bend)
+                # In the aircraft's own coordinates one surface serves every frame.
+                eye = transform(invert(aircraft.matrix), camera.eye)
+            except KeypointError as error:
+                occluder = None
+                if str(error) not in result.notes:
+                    result.notes.append(str(error))
+        dots: list[Dot] = []
+        complete = True
         drawn_spheres: set[tuple[float, float, float, float]] = set()
         for point in nearest_sample(samples, aircraft.bend):
             world = transform(aircraft.matrix, (point.x, point.y, point.z))
             if point.r <= 0:
-                dot = camera.project(world)
-                if dot is not None:
-                    result.dots.append(dot)
+                position = camera.project(world)
+                if position is None:
+                    complete = False
+                else:
+                    x, y = position
+                    outside = not (0 <= x <= image_size[0] and 0 <= y <= image_size[1])
+                    hidden = None
+                    if occluder is not None:
+                        local = (point.x, point.y, point.z)
+                        hidden = occluder.hides(eye, local, HIDDEN_TOLERANCE / scale)
+                    dots.append(Dot(x, y, hidden, outside))
                 continue
             key = (round(world[0], 6), round(world[1], 6), round(world[2], 6), point.r)
             if key in drawn_spheres:  # alias names of one physical sphere
@@ -400,4 +561,7 @@ def project(scene: Scene, library: KeypointLibrary, image_size: tuple[float, flo
             outline = _sphere_outline(camera, world, point.r * scale)
             if outline is not None:
                 result.spheres.append(outline)
+        if dots:
+            result.boxes.append(_box(dots, complete and not any(dot.outside for dot in dots)))
+        result.dots += dots
     return result

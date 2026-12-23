@@ -14,7 +14,9 @@ first frame with a processed photo of every animation it opens.
 
 The models folder (the aircraft models with their keypoint files) has its own path box
 and **…** button. Show Keypoints is a toggle (off at every start): while it is on, the
-main window draws the keypoints of the aircraft in the frame.
+main window draws the keypoints of the aircraft in the frame. Show rectangle above it is a
+toggle of its own (off at every start too): a rectangle around the keypoints of each aircraft,
+with or without the keypoints themselves.
 
 The pager under the list shows ``‹ [2] / 151 · 15007 animations ›``: the page number is a
 field. A number and Enter jump to that page; Esc, a number outside the pages or leaving
@@ -224,6 +226,7 @@ class AnimationPanel(QWidget):
     photo_toggled = Signal(bool)
     models_folder_changed = Signal(object)  # Path or None
     keypoints_toggled = Signal(bool)
+    rectangle_toggled = Signal(bool)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -285,10 +288,20 @@ class AnimationPanel(QWidget):
         models_row.addWidget(self._models_path, 1)
         models_row.addWidget(self._models_browse)
 
+        self.rectangle_button = QPushButton("Show rectangle")
+        self.rectangle_button.setCheckable(True)
+        self.rectangle_button.setToolTip(
+            "While pressed, the smallest rectangle around all keypoints of every aircraft:\n"
+            "green = all of them are inside the image, yellow = some are not"
+        )
+        self.rectangle_button.toggled.connect(self.rectangle_toggled)
+
         self.keypoints_button = QPushButton("Show Keypoints")
         self.keypoints_button.setCheckable(True)
         self.keypoints_button.setToolTip(
-            "While pressed, the keypoints of every aircraft in the frame's scene.json are drawn"
+            "While pressed, the keypoints of every aircraft in the frame's scene.json are drawn:\n"
+            "green = visible, orange = hidden by the aircraft, gray = not known,\n"
+            "red = outside the image (zoom out to see it)"
         )
         self.keypoints_button.toggled.connect(self.keypoints_toggled)
 
@@ -335,6 +348,7 @@ class AnimationPanel(QWidget):
         layout.addLayout(path_row)
         layout.addLayout(button_row)
         layout.addLayout(models_row)
+        layout.addWidget(self.rectangle_button)
         layout.addWidget(self.keypoints_button)
         layout.addWidget(self._list, 1)
         layout.addLayout(pager)
@@ -374,6 +388,9 @@ class AnimationPanel(QWidget):
 
     def is_keypoints_on(self) -> bool:
         return self.keypoints_button.isChecked()
+
+    def is_rectangle_on(self) -> bool:
+        return self.rectangle_button.isChecked()
 
     @property
     def models_folder(self) -> Path | None:
