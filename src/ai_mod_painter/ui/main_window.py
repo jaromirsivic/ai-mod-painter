@@ -15,6 +15,9 @@ same distances (``core/focus.py``) on a worker thread, one job at a time: first 
 preview, then the full quality; only previews while a focus slider is dragged. A new frame
 is shown once its first result is there, and playback waits for the full one. Keypoints
 are drawn over it and stay sharp.
+
+The aircraft mask (Mask in the layers panel, or M) is painted over the composed and refocused
+image, so it stays sharp too (``core/aircraft_mask.py``). It exists only in memory.
 """
 
 from __future__ import annotations
@@ -38,7 +41,7 @@ from PySide6.QtCore import (
     QTimer,
     Signal,
 )
-from PySide6.QtGui import QAction, QCloseEvent, QImage, QKeyEvent, QKeySequence
+from PySide6.QtGui import QAction, QCloseEvent, QImage, QKeyEvent, QKeySequence, QPainter
 from PySide6.QtWidgets import (
     QApplication,
     QHBoxLayout,
@@ -53,6 +56,7 @@ from PySide6.QtWidgets import (
 )
 
 from ai_mod_painter import APP_NAME
+from ai_mod_painter.core.aircraft_mask import PALETTE, MaskPart, draw_mask
 from ai_mod_painter.core.compositor import canvas_layer, compose, needed_paths, straight_color
 from ai_mod_painter.core.depth import distance_cm, distances_m, format_distance
 from ai_mod_painter.core.focus import refocus
@@ -61,6 +65,7 @@ from ai_mod_painter.core.keypoints import (
     SCENE_FILE,
     KeypointError,
     KeypointLibrary,
+    aircraft_distances,
     project,
     read_scene,
     read_weather_time,
@@ -69,11 +74,13 @@ from ai_mod_painter.core.keypoints import (
 from ai_mod_painter.core.layer_presets import (
     AIRCRAFT_LAYER,
     DEPTH_LAYER,
+    AircraftFile,
+    aircraft_files,
     default_preset,
     keep_states,
 )
 from ai_mod_painter.core.layer_state import LayerState
-from ai_mod_painter.core.library import Animation, scan_animation
+from ai_mod_painter.core.library import Animation, Frame, scan_animation
 from ai_mod_painter.core.prompt_colors import color_of
 from ai_mod_painter.core.prompt_queue import (
     ANIMATION_PROMPT_NAME,
@@ -164,6 +171,14 @@ class _Focused(NamedTuple):
     distances: np.ndarray
 
 
+class _Mask(NamedTuple):
+    """The aircraft mask made last, what it was made of, and its note for the status line."""
+
+    made_of: tuple
+    image: QImage
+    note: str
+
+
 class MainWindow(QMainWindow):
     animation_loaded = Signal()
     animation_failed = Signal(str)
@@ -203,14 +218,17 @@ class MainWindow(QMainWindow):
         """Start another job after the running one: a preview (True) or the full quality."""
         self._focus_distances: tuple[int, np.ndarray] | None = None
         """The distances computed last, with the ``cacheKey`` of their depth image."""
-        self._focus_message = ""
         self._focus_pool = QThreadPool(self)
         self._focus_pool.setMaxThreadCount(1)
         self._focus_signals = _TaskSignals(self)
         self._focus_signals.done.connect(self._on_focused)
+        self._mask: QImage | None = None
+        """The aircraft mask over the current frame, while Mask is on."""
+        self._last_mask: _Mask | None = None
+        self._notes: dict[str, str] = {}
+        """What the status line says about the keypoints, the focus and the mask."""
         self._fit_pending = False
         self._keypoint_library: KeypointLibrary | None = None
-        self._keypoint_message = ""
         self._scene_frames: list[tuple[str, Path]] = []
         """Every frame folder of the open animation with ``scene.json``, images or not."""
         self._keypoint_index: int | None = None
@@ -295,6 +313,7 @@ class MainWindow(QMainWindow):
         self.layers = LayersPanel()
         self.layers.changed.connect(self._on_layers_changed)
         self.layers.default_requested.connect(self.apply_default_preset)
+        self.layers.mask_toggled.connect(self._on_mask_toggled)
 
         self.splitter = QSplitter(Qt.Orientation.Horizontal)
         self.splitter.addWidget(self.animations)
@@ -431,6 +450,7 @@ class MainWindow(QMainWindow):
         self._shown_index = None
         self._image = None
         self._drop_focus()
+        self._drop_mask()
         self._scene_frames = []
         self._keypoint_index = None
         self._keypoint_follows = None
@@ -554,6 +574,7 @@ class MainWindow(QMainWindow):
             self.stop()
             self._image = None
             self._drop_focus()
+            self._drop_mask()
             self.view.set_image(None)
             self._update_keypoints()
             self.view.set_message("No images in this animation")
@@ -608,6 +629,8 @@ class MainWindow(QMainWindow):
         self._settings.setValue("models_folder", str(folder) if folder is not None else "")
         self._keypoint_library = KeypointLibrary(folder) if folder is not None else None
         self._update_keypoints()
+        if self.layers.mask_button.isChecked():  # the models give the centres of the aircraft
+            self._on_layers_changed()
 
     def _on_keypoints_toggled(self, on: bool) -> None:
         self._on_overlay_toggled(
@@ -701,15 +724,7 @@ class MainWindow(QMainWindow):
             self.view.set_keypoints(dots, spheres, boxes)
         else:
             self.view.clear_keypoints()
-        self._set_keypoint_message(message)
-
-    def _set_keypoint_message(self, message: str) -> None:
-        """Show a keypoint note, and take an earlier one away (never other messages)."""
-        if message:
-            self._show_error(message)
-        elif self._keypoint_message and self.message_label.text() == self._keypoint_message:
-            self.message_label.setText("")
-        self._keypoint_message = message
+        self._set_note("keypoints", message)
 
     # --- frames ------------------------------------------------------------------------
 
@@ -754,24 +769,27 @@ class MainWindow(QMainWindow):
         needed = needed_paths(frame, states)
         depth = frame.files.get(DEPTH_LAYER)  # for the status line, even when hidden
         extra = [depth] if depth is not None and depth not in needed else []
-        self.cache.request(needed + extra + self._prefetch_paths(states))
-        wanted = needed + extra if self.master.is_focus_on() else needed
+        masks = self._mask_paths(frame)
+        self.cache.request(needed + extra + masks + self._prefetch_paths(states))
+        wanted = (needed + extra if self.master.is_focus_on() else needed) + masks
         if any(not self.cache.is_ready(path) for path in wanted):
             return
 
         self._composed = compose(frame, states, self.cache.get, self.cache.size_of)
+        self._update_mask(frame)
         if self._composed is not None and self.master.is_focus_on():
             if self.cache.get(depth) is not None:
                 self._start_focus(preview=not self.is_playing())
                 return  # shown when the result comes
             self._show_frame(self._composed)
-            self._set_focus_message(f"Focus: cannot read {depth.name}")
+            self._set_note("focus", f"Focus: cannot read {depth.name}")
             return
         self._show_frame(self._composed)
 
     def _show_frame(self, image: QImage | None) -> None:
-        """Put the current frame on screen."""
+        """Put the current frame on screen, with the mask over it."""
         frame = self._animation.frames[self._index]
+        image = self._with_mask(image)
         self._image = image
         self.view.set_image(image)
         if self._fit_pending and image is not None:
@@ -801,7 +819,7 @@ class MainWindow(QMainWindow):
             if not 0 <= i < count or i in seen or i == self._index:
                 continue
             seen.add(i)
-            paths += needed_paths(frames[i], states)
+            paths += needed_paths(frames[i], states) + self._mask_paths(frames[i])
             depth = frames[i].files.get(DEPTH_LAYER)
             if depth is not None and self.master.focus_check.isChecked():
                 paths.append(depth)
@@ -839,7 +857,7 @@ class MainWindow(QMainWindow):
         self._composed = None
         self._focus_token += 1
         self._focus_next = None
-        self._set_focus_message("")
+        self._set_note("focus", "")
 
     def _start_focus(self, preview: bool) -> None:
         """Refocus the composed image with the slider values of this moment.
@@ -876,26 +894,115 @@ class MainWindow(QMainWindow):
         if token == self._focus_token and self._composed is not None:
             image = result.image if result is not None else self._composed
             if self._shown_index == self._index:
-                self._image = image
-                self.view.set_image(image)
+                self._image = self._with_mask(image)
+                self.view.set_image(self._image)
             else:
                 self._show_frame(image)
             if result is not None:
                 self._focus_distances = (result.depth_key, result.distances)
-            self._set_focus_message(f"Focus: {error}" if error is not None else "")
+            self._set_note("focus", f"Focus: {error}" if error is not None else "")
             if waiting is None and error is None and self._focus_preview:
                 if not self.master.is_focus_dragged():
                     waiting = False
         if waiting is not None and self._composed is not None and self.master.is_focus_on():
             self._start_focus(waiting)
 
-    def _set_focus_message(self, message: str) -> None:
-        """Show a focus problem, and take an earlier one away (never other messages)."""
-        if message:
-            self._show_error(message)
-        elif self._focus_message and self.message_label.text() == self._focus_message:
-            self.message_label.setText("")
-        self._focus_message = message
+    # --- aircraft mask -----------------------------------------------------------------
+
+    def _on_mask_toggled(self, _on: bool) -> None:
+        self._on_layers_changed()
+
+    def _drop_mask(self) -> None:
+        self._mask = None
+        self._last_mask = None
+        self._set_note("mask", "")
+
+    def _mask_paths(self, frame: Frame) -> list[Path]:
+        """The images the mask of a frame is made of; none while Mask is off."""
+        if not self.layers.mask_button.isChecked():
+            return []
+        files = aircraft_files(frame)
+        paths = [file.image for file in files]
+        depths = [file.depth for file in files] + [frame.files.get(DEPTH_LAYER)]
+        return paths + [depth for depth in depths if files and depth is not None]
+
+    def _update_mask(self, frame: Frame) -> None:
+        """Make the mask of the current frame (its images are decoded), or take it away."""
+        if self._composed is None or not self.layers.mask_button.isChecked():
+            self._mask = None
+            self._set_note("mask", "")
+            return
+        files, notes = self._mask_order(frame)
+        colors: dict[str, int] = {}
+        for file in files:  # nearest first; images of one aircraft share its color
+            colors.setdefault(file.id, len(colors))
+        if len(colors) > len(PALETTE):
+            notes.append(f"more than {len(PALETTE)} aircraft, colors repeat")
+
+        depth_path = frame.files.get(DEPTH_LAYER)
+        scene_depth = self.cache.get(depth_path) if depth_path is not None else None
+        if files and scene_depth is None:
+            notes.append(f"no usable {DEPTH_LAYER}, aircraft shown whole")
+        shown: list[AircraftFile] = []
+        parts: list[MaskPart] = []
+        for file in files:
+            image = self.cache.get(file.image)
+            if image is None:
+                notes.append(f"cannot read {file.image.name}")
+                continue
+            depth = self.cache.get(file.depth) if file.depth is not None else None
+            if depth is None and scene_depth is not None:
+                notes.append(f"no usable distances of {file.id}, shown whole")
+            shown.append(file)
+            parts.append(MaskPart(image, depth, colors[file.id]))
+
+        size = self._composed.size()
+        made_of = (
+            size.toTuple(),
+            scene_depth.cacheKey() if scene_depth is not None else None,
+            tuple(
+                (p.image.cacheKey(), p.depth.cacheKey() if p.depth is not None else None, p.color)
+                for p in parts
+            ),
+            tuple(notes),
+        )
+        if self._last_mask is None or self._last_mask.made_of != made_of:
+            image, gone = draw_mask(parts, scene_depth, size)
+            hidden = [file.id for file, all_of_it in zip(shown, gone, strict=True) if all_of_it]
+            if hidden:
+                notes.append(f"{', '.join(hidden)} hidden behind something in {DEPTH_LAYER}")
+            note = "Mask: " + "; ".join(notes) if notes else ""
+            self._last_mask = _Mask(made_of, image, note)
+        self._mask = self._last_mask.image
+        self._set_note("mask", self._last_mask.note)
+
+    def _mask_order(self, frame: Frame) -> tuple[list[AircraftFile], list[str]]:
+        """The aircraft images of a frame, nearest first, and what is wrong with the order.
+
+        Aircraft missing in the scene are the farthest; without a scene the order is by number.
+        """
+        files = aircraft_files(frame)
+        if not files:
+            return [], [f"no images of single aircraft in {frame.name}"]
+        try:
+            scene = read_scene(frame.path)
+        except KeypointError as error:
+            return files, [f"{error}, colors by aircraft number"]
+        if scene is None:
+            return files, [f"no {SCENE_FILE} in {frame.name}, colors by aircraft number"]
+        distances = aircraft_distances(scene, self._keypoint_library)
+        unknown = dict.fromkeys(file.id for file in files if file.id not in distances)
+        files.sort(key=lambda file: distances.get(file.id, float("inf")))  # keeps ties by number
+        return files, [f"{', '.join(unknown)} not in {SCENE_FILE}"] if unknown else []
+
+    def _with_mask(self, image: QImage | None) -> QImage | None:
+        if image is None or self._mask is None:
+            return image
+        masked = image.copy()
+        painter = QPainter(masked)
+        painter.drawImage(0, 0, self._mask)
+        painter.end()
+        return masked
 
     # --- playback ----------------------------------------------------------------------
 
@@ -1242,7 +1349,7 @@ class MainWindow(QMainWindow):
     # --- keys ----------------------------------------------------------------------------
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
-        """Window-wide keys: arrows, A, D, S, Alt+S and Ctrl+Space, whatever widget has
+        """Window-wide keys: arrows, A, D, S, M, Alt+S and Ctrl+Space, whatever widget has
         the focus.
 
         Text fields keep the arrows and letters; popups and dialogs are left alone. While
@@ -1294,6 +1401,7 @@ class MainWindow(QMainWindow):
             Qt.Key.Key_A: self.approve_and_next,
             Qt.Key.Key_D: self.mark_and_next,
             Qt.Key.Key_S: self.approve_add_and_next,
+            Qt.Key.Key_M: self.layers.mask_button.toggle,
         }.get(key)
 
     # --- status ------------------------------------------------------------------------
@@ -1343,6 +1451,20 @@ class MainWindow(QMainWindow):
         dx = min(x * depth.width() // image.width(), depth.width() - 1)
         dy = min(y * depth.height() // image.height(), depth.height() - 1)
         return f"distance {format_distance(distance_cm(depth, dx, dy))} from camera"
+
+    def _set_note(self, about: str, note: str) -> None:
+        """Show a note next to those about other things, or take an earlier one away.
+
+        Taking it away never touches another message shown meanwhile.
+        """
+        before = " · ".join(self._notes.values())
+        if note:
+            self._notes[about] = note
+        else:
+            self._notes.pop(about, None)
+        text = " · ".join(self._notes.values())
+        if note or (text != before and self.message_label.text() == before):
+            self._show_error(text)
 
     def _show_error(self, message: str) -> None:
         self.message_label.setStyleSheet(f"color: {ERROR_COLOR};")

@@ -16,6 +16,10 @@ Default, bottom first:
 
 Ctrl+Space shows or hides ``render_aircraft.png`` (:data:`AIRCRAFT_LAYER`).
 
+The aircraft mask (``aircraft_mask.py``) is made of the PNG images with ``aircraft-<number>``
+in their name (:func:`aircraft_files`), as ``aircraft_aircraft-15_sun.png``. That part is the
+aircraft's ``id`` in the scene, and ``aircraft_aircraft-15_sun.z.png`` holds its distances.
+
 The status line reads the distance from the camera under the cursor from
 ``render.z.png`` (:data:`DEPTH_LAYER`, decoded by ``depth.py``), shown or hidden.
 
@@ -24,10 +28,13 @@ Names are compared without regard to letter case (layer keys are case-folded).
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
 
 from ai_mod_painter.core.layer_state import LayerState
-from ai_mod_painter.core.library import Layer, layer_key
+from ai_mod_painter.core.library import Frame, Layer, layer_key, natural_key
 
 SCENE_LAYER = layer_key("render_scene.png")
 RENDER_LAYER = layer_key("render.png")
@@ -39,6 +46,31 @@ DEPTH_LAYER = layer_key("render.z.png")
 MASK_WORD = "aircraft"
 HIDDEN_SUFFIX = ".z.png"
 """Layers ending with this go below ``render_scene.png``, hidden."""
+
+_AIRCRAFT_ID = re.compile(r"aircraft-\d+")
+
+
+@dataclass(frozen=True)
+class AircraftFile:
+    """The image of one aircraft alone in a frame."""
+
+    id: str
+    """``aircraft-15``, in lower case."""
+    image: Path
+    depth: Path | None
+
+
+def aircraft_files(frame: Frame) -> list[AircraftFile]:
+    """The images of single aircraft in a frame, ordered by the number of the aircraft."""
+    found = []
+    for key, path in frame.files.items():
+        match = _AIRCRAFT_ID.search(key)
+        if match is None or not key.endswith(".png") or key.endswith(HIDDEN_SUFFIX):
+            continue
+        depth = frame.files.get(key.removesuffix(".png") + HIDDEN_SUFFIX)
+        found.append(AircraftFile(match.group(), path, depth))
+    found.sort(key=lambda file: (natural_key(file.id), natural_key(file.image.name)))
+    return found
 
 
 def default_preset(layers: Sequence[Layer]) -> list[LayerState]:

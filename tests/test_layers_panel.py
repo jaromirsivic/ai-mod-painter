@@ -26,3 +26,31 @@ def test_toggle_visible_of_an_unknown_layer_does_nothing(qtbot):
     with qtbot.assertNotEmitted(panel.changed):
         assert panel.toggle_visible("missing.png") is False
     assert panel.mode() == DEFAULT_MODE
+
+
+def test_the_mask_button_changes_neither_the_layers_nor_the_mode(qtbot):
+    panel = LayersPanel()
+    qtbot.addWidget(panel)
+    states = [LayerState("a.png", "a.png")]
+    panel.set_layers(states)
+    panel.set_mode(DEFAULT_MODE)
+    assert not panel.mask_button.isChecked()
+    for on in (True, False):
+        with (
+            qtbot.assertNotEmitted(panel.changed),
+            qtbot.waitSignal(panel.mask_toggled, timeout=1000) as toggled,
+        ):
+            panel.mask_button.click()
+        assert toggled.args == [on]
+    assert panel.states() == states and panel.mode() == DEFAULT_MODE
+
+
+def test_the_mask_button_sits_at_the_right_end_of_the_title_row(qtbot):
+    panel = LayersPanel()
+    qtbot.addWidget(panel)
+    panel.resize(300, 400)
+    panel.show()
+    button = panel.mask_button.geometry()
+    assert button.left() > panel.mode_combo.geometry().right()
+    assert button.right() > 280
+    assert button.bottom() < panel.list_widget.geometry().top()

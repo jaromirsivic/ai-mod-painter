@@ -7,6 +7,9 @@ The combo box next to the title shows the mode: Default (the preset of
 ``core/layer_presets.py``) or Custom. Any change by the user (eye, R, order) switches it
 to Custom; choosing Default asks for the preset again (``default_requested``).
 
+The Mask toggle at the right end of the title row shows the aircraft mask. It changes neither
+the layers nor the mode; the main window draws the mask (``mask_toggled``).
+
 When the images of the animation are not all the same size, the whole panel turns
 dark red and the line at the bottom lists the sizes (``set_size_warning``).
 """
@@ -24,6 +27,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QListWidget,
     QListWidgetItem,
+    QPushButton,
     QStyle,
     QStyledItemDelegate,
     QStyleOptionViewItem,
@@ -175,6 +179,7 @@ class LayersPanel(QWidget):
 
     changed = Signal()
     default_requested = Signal()
+    mask_toggled = Signal(bool)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -195,6 +200,14 @@ class LayersPanel(QWidget):
         title_row.addWidget(self._title)
         title_row.addWidget(self.mode_combo)
         title_row.addStretch(1)
+        self.mask_button = QPushButton("Mask (M)")
+        self.mask_button.setCheckable(True)
+        self.mask_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # Space plays
+        self.mask_button.setToolTip(
+            "Fill every aircraft with a color of its own, the nearest first"
+        )
+        self.mask_button.toggled.connect(self.mask_toggled)
+        title_row.addWidget(self.mask_button)
         self._list = _LayerList(self)
         self._delegate = _LayerDelegate(self._list)
         self._list.setItemDelegate(self._delegate)

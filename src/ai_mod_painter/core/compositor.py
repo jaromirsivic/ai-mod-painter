@@ -31,12 +31,12 @@ def needed_paths(frame: Frame, states: Sequence[LayerState]) -> list[Path]:
     return [frame.files[s.key] for s in states if s.visible and s.key in frame.files]
 
 
-def red_mask(image: QImage) -> QImage:
-    """Opaque pixels become red, alpha is kept (transparent stays transparent)."""
+def tint(image: QImage, color: QColor) -> QImage:
+    """Opaque pixels become ``color``, alpha is kept (transparent stays transparent)."""
     out = image.convertToFormat(WORK_FORMAT)
     painter = QPainter(out)
     painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
-    painter.fillRect(out.rect(), RED)
+    painter.fillRect(out.rect(), color)
     painter.end()
     return out
 
@@ -78,7 +78,7 @@ def compose(
                 Qt.TransformationMode.SmoothTransformation,
             )
         if state.red:
-            image = red_mask(image)
+            image = tint(image, RED)
         painter.drawImage(0, 0, image)
     painter.end()
     return canvas

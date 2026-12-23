@@ -423,6 +423,36 @@ class KeypointLibrary:
         return occluder
 
 
+# --- distances ----------------------------------------------------------------------------
+
+
+def _centre(aircraft: SceneAircraft, library: KeypointLibrary | None) -> tuple[float, float, float]:
+    """The middle of the box around the aircraft's keypoints, in its own coordinates.
+
+    Without them the root, which lies at the nose on the ground.
+    """
+    try:
+        samples = library.samples(aircraft.model_id) if library is not None else []
+    except KeypointError:
+        samples = []
+    points = nearest_sample(samples, aircraft.bend) if samples else []
+    if not points:
+        return (0.0, 0.0, 0.0)
+    axes = ([p.x for p in points], [p.y for p in points], [p.z for p in points])
+    return tuple((min(axis) + max(axis)) / 2 for axis in axes)  # type: ignore[return-value]
+
+
+def aircraft_distances(scene: Scene, library: KeypointLibrary | None) -> dict[str, float]:
+    """Metres from the camera to the centre of every aircraft, by its ``id`` in lower case."""
+    eye = [scene.camera[i][3] for i in range(3)]
+    return {
+        aircraft.id.casefold(): math.dist(
+            eye, transform(aircraft.matrix, _centre(aircraft, library))[:3]
+        )
+        for aircraft in scene.aircraft
+    }
+
+
 # --- projection ---------------------------------------------------------------------------
 
 

@@ -14,14 +14,14 @@ the shape root -> animation folders -> frame folders -> image files (PNG/JPG); e
 file is ignored. See `src/ai_mod_painter/core/library.py`.
 
 Rules that depend on image names (`render_scene.png`, `render.png`, `render-photo.png`,
-`aircraft`, `.z.png`) live only in `core/layer_presets.py` and `core/prompt_queue.py`. The
+`aircraft`, `aircraft-<number>`, `.z.png`) live only in `core/layer_presets.py` and `core/prompt_queue.py`. The
 airport code in an animation folder's name (`EGLL`, `LKPR`, `LOWI`, `OMDB`), which picks the
 prompt folder, and the season and rain words in prompt names live only in
 `core/prompt_queue.py`.
 Rules that depend on the render's `scene.json` (including `random.weather_time`) and the
 models' `keypoints-simple.json` and `mesh-simple.json` live only in `core/keypoints.py`. The folder model stays
 universal, and the app must keep working on trees without these names (generic layer
-order, no prompts and Add disabled, Show Keypoints draws nothing and says why).
+order, no prompts and Add disabled, Show Keypoints and Mask draw nothing and say why).
 
 ## Checks
 

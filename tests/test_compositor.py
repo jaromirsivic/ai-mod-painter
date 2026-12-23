@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import QSize
 
-from ai_mod_painter.core.compositor import compose, needed_paths, red_mask, straight_color
+from ai_mod_painter.core.compositor import RED, compose, needed_paths, straight_color, tint
 from ai_mod_painter.core.image_cache import ImageCache
 from ai_mod_painter.core.layer_state import LayerState
 from ai_mod_painter.core.library import Frame
@@ -83,7 +83,7 @@ def test_red_mask_keeps_alpha(qapp, tmp_path):
     assert (r, g, b) == (255, 0, 0) and abs(a - 128) <= 1
     assert rgba(image, 3, 3) == TRANSPARENT
 
-    masked = red_mask(cache.get(frame.files["obj.png"]))
+    masked = tint(cache.get(frame.files["obj.png"]), RED)
     assert rgba(masked, 2, 2) == TRANSPARENT
 
 

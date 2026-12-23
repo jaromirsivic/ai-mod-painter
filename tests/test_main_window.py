@@ -10,6 +10,7 @@ from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtGui import QColor, QMouseEvent
 from PySide6.QtWidgets import QApplication, QLineEdit
 
+from ai_mod_painter.core.aircraft_mask import PALETTE
 from ai_mod_painter.core.focus import INFINITY_STEP
 from ai_mod_painter.core.keypoints import Box, Dot
 from ai_mod_painter.core.prompt_queue import queue_file_name
@@ -1960,3 +1961,234 @@ def test_space_plays_after_a_click_on_the_focus_checkbox(qtbot, window, make_tre
     qtbot.keyClick(window, Qt.Key.Key_Space)
     assert window.is_playing() and check.isChecked()
     window.stop()
+
+
+# --- aircraft mask -----------------------------------------------------------------------
+
+ONE, TWO = "aircraft_aircraft-01_sun", "aircraft_aircraft-02_sun"
+
+
+def at_m(metres):
+    cm = metres * 100
+    return (cm >> 16, cm >> 8 & 255, cm & 255, 255)
+
+
+def area(columns, color, background=(0, 0, 0, 0)):
+    """An image of 40 x 10 with a colored box in rows 2 to 7."""
+    pixels = {(x, y): color for x in columns for y in range(2, 8)}
+    return {"size": (40, 10), "color": background, "pixels": pixels}
+
+
+def mask_scene(**metres):
+    """Aircraft ``one`` and ``two`` straight ahead at these distances."""
+    aircraft = [
+        {
+            "id": f"aircraft-0{1 if name == 'one' else 2}",
+            "model_id": "jet",
+            "position": [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, -z], [0, 0, 0, 1]],
+        }
+        for name, z in metres.items()
+    ]
+    camera = {"position": IDENTITY, "projection_matrix": PROJECTION}
+    return json.dumps({"camera": camera, "aircraft": aircraft})
+
+
+def mask_tree(make_tree, frames=1, extra=None, without=()):
+    """Aircraft 1 at 300 m in columns 2 to 11 and aircraft 2 at 50 m in columns 8 to 19."""
+    spec: dict[str, object] = {}
+    for i in range(frames):
+        folder = f"anim/frame{i}"
+        spec[f"{folder}/base.png"] = {"size": (40, 10), "color": BLUE}
+        spec[f"{folder}/{ONE}.png"] = area(range(2, 12), (90, 90, 90, 255))
+        spec[f"{folder}/{ONE}.z.png"] = area(range(2, 12), at_m(300))
+        spec[f"{folder}/{TWO}.png"] = area(range(8, 20), (90, 90, 90, 255))
+        spec[f"{folder}/{TWO}.z.png"] = area(range(8, 20), at_m(50))
+        spec[f"{folder}/render.z.png"] = area(range(8, 20), at_m(50), at_m(400))
+        spec[f"{folder}/scene.json"] = mask_scene(one=300, two=50)
+    spec.update(extra or {})
+    return make_tree({k: v for k, v in spec.items() if k.split("/")[-1] not in without})
+
+
+def mask_color(number):
+    return QColor(PALETTE[number]).getRgb()
+
+
+def shown(qtbot, window):
+    qtbot.waitUntil(lambda: window.shown_index == window.frame_index, timeout=5000)
+
+
+def press_mask(qtbot, window):
+    window.layers.mask_button.click()
+    shown(qtbot, window)
+
+
+def test_mask_colors_every_aircraft_the_nearest_first(qtbot, window, make_tree):
+    root = mask_tree(make_tree)
+    files = sorted(root.rglob("*"))
+    open_first(qtbot, window, root)
+    before, states = window.image.copy(), window.layers.states()
+    assert not any(s.visible for s in states if "aircraft" in s.key)
+    press_mask(qtbot, window)
+    assert pixel(window, 4, 5) == mask_color(1)
+    assert pixel(window, 10, 5) == pixel(window, 15, 5) == mask_color(0)
+    assert pixel(window, 30, 5) == pixel(window, 4, 0) == BLUE
+    assert window.layers.states() == states and window.layers.mode() == DEFAULT_MODE
+    assert window.message_label.text() == ""
+    press_mask(qtbot, window)
+    assert window.image == before
+    assert sorted(root.rglob("*")) == files
+
+
+def test_m_switches_the_mask_wherever_the_focus_is(qtbot, window, make_tree):
+    open_first(qtbot, window, mask_tree(make_tree))
+    press(qtbot, window.layers.list_widget, Qt.Key.Key_M)
+    shown(qtbot, window)
+    assert window.layers.mask_button.isChecked()
+    assert pixel(window, 15, 5) == mask_color(0)
+    press(qtbot, window.view, Qt.Key.Key_M)
+    shown(qtbot, window)
+    assert not window.layers.mask_button.isChecked()
+    assert pixel(window, 15, 5) == BLUE
+
+    field = window.animations.findChild(QLineEdit)
+    field.setText("")
+    press(qtbot, field, Qt.Key.Key_M)
+    assert field.text() == "m"
+    assert not window.layers.mask_button.isChecked()
+
+
+def test_space_plays_after_a_click_on_mask(qtbot, window, make_tree):
+    open_first(qtbot, window, mask_tree(make_tree, frames=2))
+    qtbot.mouseClick(window.layers.mask_button, Qt.MouseButton.LeftButton)
+    shown(qtbot, window)
+    assert not window.layers.mask_button.hasFocus()
+    window.activateWindow()
+    qtbot.keyClick(window, Qt.Key.Key_Space)
+    assert window.is_playing() and window.layers.mask_button.isChecked()
+    window.stop()
+
+
+def test_the_mask_order_follows_the_scene_of_each_frame(qtbot, window, make_tree):
+    extra = {"anim/frame1/scene.json": mask_scene(one=20, two=50)}
+    open_first(qtbot, window, mask_tree(make_tree, frames=2, extra=extra))
+    press_mask(qtbot, window)
+    assert pixel(window, 4, 5) == mask_color(1)
+    window.set_frame(1)
+    shown(qtbot, window)
+    assert pixel(window, 4, 5) == mask_color(0)
+    assert pixel(window, 15, 5) == mask_color(1)
+
+
+def test_the_mask_measures_to_the_middle_of_the_model(qtbot, window, make_tree, models_dir):
+    """The root of aircraft 1 is nearer, but the middle of its long model is farther."""
+    keypoints = [{"name": n, "x": 0, "y": 0, "z": z, "r": 0} for n, z in (("A", 0), ("B", -80))]
+    (models_dir / "long").mkdir()
+    (models_dir / "long" / "keypoints-simple.json").write_text(
+        json.dumps([{"bend_deg": 0.0, "keypoints": keypoints}]), encoding="utf-8"
+    )
+    scene = json.loads(mask_scene(one=40, two=50))
+    scene["aircraft"][0]["model_id"] = "long"
+    extra = {"anim/frame0/scene.json": json.dumps(scene)}
+    open_first(qtbot, window, mask_tree(make_tree, extra=extra))
+    press_mask(qtbot, window)
+    assert pixel(window, 4, 5) == mask_color(0)
+    window.animations.set_models_folder(models_dir)  # a new folder draws the mask again
+    shown(qtbot, window)
+    assert pixel(window, 4, 5) == mask_color(1)
+
+
+def test_mask_leaves_out_what_is_behind_something_and_says_when_all_is(qtbot, window, make_tree):
+    half = area(range(0, 6), at_m(100), at_m(400))
+    wall = {"size": (40, 10), "color": at_m(100)}
+    extra = {"anim/frame0/render.z.png": half, "anim/frame1/render.z.png": wall}
+    open_first(qtbot, window, mask_tree(make_tree, frames=2, extra=extra))
+    press_mask(qtbot, window)
+    assert pixel(window, 4, 5) == BLUE and pixel(window, 7, 5) == mask_color(1)
+    assert window.message_label.text() == ""
+    window.set_frame(1)
+    shown(qtbot, window)
+    assert pixel(window, 7, 5) == BLUE and pixel(window, 15, 5) == mask_color(0)
+    assert (
+        window.message_label.text() == "Mask: aircraft-01 hidden behind something in render.z.png"
+    )
+    press_mask(qtbot, window)
+    assert window.message_label.text() == ""
+
+
+@pytest.mark.parametrize(
+    ("without", "extra", "far", "near", "note"),
+    [
+        (("scene.json",), {}, 0, 1, "no scene.json in frame0, colors by aircraft number"),
+        ((), {"scene.json": "{"}, 0, 1, "scene.json is not valid JSON, colors by"),
+        ((), {"scene.json": mask_scene(two=50)}, 1, 0, "aircraft-01 not in scene.json"),
+        (("render.z.png",), {}, 1, 0, "no usable render.z.png, aircraft shown whole"),
+        ((f"{ONE}.z.png",), {}, 1, 0, "no usable distances of aircraft-01, shown whole"),
+        ((f"{ONE}.png", f"{TWO}.png"), {}, None, None, "no images of single aircraft in frame0"),
+    ],
+)
+def test_mask_with_something_missing_says_what(
+    qtbot, window, make_tree, without, extra, far, near, note
+):
+    extra = {f"anim/frame0/{name}": content for name, content in extra.items()}
+    open_first(qtbot, window, mask_tree(make_tree, extra=extra, without=without))
+    press_mask(qtbot, window)
+    assert pixel(window, 4, 5) == (BLUE if far is None else mask_color(far))
+    assert pixel(window, 15, 5) == (BLUE if near is None else mask_color(near))
+    assert window.message_label.text().startswith(f"Mask: {note}")
+
+
+def test_mask_leaves_out_an_aircraft_image_it_cannot_read(qtbot, window, make_tree):
+    root = mask_tree(make_tree)
+    (root / "anim" / "frame0" / f"{TWO}.png").write_bytes(b"not a png")
+    open_first(qtbot, window, root)
+    press_mask(qtbot, window)
+    assert pixel(window, 15, 5) == BLUE and pixel(window, 4, 5) == mask_color(1)
+    assert f"cannot read {TWO}.png" in window.message_label.text()
+
+
+def test_the_mask_stays_sharp_over_the_focused_image(qtbot, window, make_tree):
+    open_first(qtbot, window, mask_tree(make_tree))
+    press_mask(qtbot, window)
+    window.master.focus_check.click()
+    focus_done(qtbot, window)
+    assert pixel(window, 4, 5) == mask_color(1) and pixel(window, 1, 5) == BLUE
+    window.master.focus_slider.setValue(INFINITY_STEP)
+    focus_done(qtbot, window)
+    assert pixel(window, 4, 5) == mask_color(1) and pixel(window, 20, 5)[3] == 255
+
+
+def test_the_mask_is_not_made_again_when_a_layer_changes(qtbot, window, make_tree, monkeypatch):
+    made = []
+    real = main_window.draw_mask
+    monkeypatch.setattr(main_window, "draw_mask", lambda *a: made.append(1) or real(*a))
+    open_first(qtbot, window, mask_tree(make_tree))
+    press_mask(qtbot, window)
+    window.layers.set_visible("base.png", False)
+    shown(qtbot, window)
+    assert pixel(window, 30, 5) == (0, 0, 0, 0) and pixel(window, 15, 5) == mask_color(0)
+    assert len(made) == 1
+
+
+def test_playback_with_the_mask_shows_every_frame(qtbot, window, make_tree):
+    open_first(qtbot, window, mask_tree(make_tree, frames=3))
+    press_mask(qtbot, window)
+    frames = []
+    window.frame_shown.connect(lambda index: frames.append((index, pixel(window, 15, 5))))
+    window.play()
+    qtbot.waitUntil(lambda: len(frames) >= 4, timeout=5000)
+    window.stop()
+    assert frames[:4] == [(i, mask_color(0)) for i in (1, 2, 0, 1)]
+
+
+def test_the_mask_stays_on_for_the_next_animation_and_starts_off(qtbot, window, make_tree):
+    assert not window.layers.mask_button.isChecked()
+    mask_tree(make_tree)
+    root = frame_tree(make_tree, name="other")
+    open_first(qtbot, window, root)
+    press_mask(qtbot, window)
+    with qtbot.waitSignal(window.animation_loaded, timeout=5000):
+        window.animations.select_row(1)
+    shown(qtbot, window)
+    assert window.layers.mask_button.isChecked()
+    assert pixel(window, 0, 3) == BLUE
+    assert "no images of single aircraft" in window.message_label.text()

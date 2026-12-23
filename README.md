@@ -57,7 +57,7 @@ command.
 | Left panel | A path box and a **…** button to choose the folder. Animations are listed 100 per page, with **‹ ›** to change pages; the page number between them is a field: type a page and press Enter to jump there (Esc puts the current page back). Rows are gray; the **thumbs-up** near the end of a row approves the animation (green row, `ai-mod-config.json` is written; click again to take it back), the **trash**, the last icon, marks it for deletion (red row, nothing is deleted yet). The last one wins: marking an approved row takes the approval back, approving a marked row removes the mark. **Reload** lists the folder again, clears the deletion marks and goes to page 1. **Photo** is a toggle, off at every start: while it is pressed, every animation you open (click or ↑ / ↓) starts at its first frame with `render-photo.png`, and pressing it jumps there in the open animation too. **Delete Selected** asks once more and then deletes the marked animation folders **permanently** (no Recycle Bin). Below them, a second path box with **…** holds the folder with the aircraft models (remembered), and **Show Keypoints** draws the keypoints of the aircraft in the frame, and **Show rectangle** a rectangle around each aircraft (see [Keypoints](#keypoints)). |
 | Bar above the image | **◧ / ◨** show or hide the side panels. **▶ / ■** plays the frames in a loop at 10 fps until Stop. The slider (up to 400 px wide) and its label show the current frame; a short colored line above a frame means a prompt was queued for it. The keypoint slider under it picks the frame whose keypoints are drawn (see Keypoints). The checkbox with two sliders simulates a focused camera (see [Camera focus](#camera-focus)). On the right, the prompt combo and **Add** put a prompt into the queue (see below). |
 | Image | Mouse wheel zooms (1/64×–64×) around the cursor. Drag with the left or middle button to pan. |
-| Right panel | Layers, with the top row drawn on top. The combo next to the title shows **Default** or **Custom** (see below). Drag a row to reorder. The **eye** shows or hides a layer, and **R** draws its opaque pixels red with their alpha kept, which works as a mask. Rows dim when the layer is missing from the current frame. When the images of the animation are not all the same size (every image of every frame is compared), the whole panel turns dark red and its bottom line lists the sizes. |
+| Right panel | Layers, with the top row drawn on top. The combo next to the title shows **Default** or **Custom** (see below). Drag a row to reorder. The **eye** shows or hides a layer, and **R** draws its opaque pixels red with their alpha kept, which works as a mask. Rows dim when the layer is missing from the current frame. **Mask (M)** at the right end of the title row fills every aircraft with a color of its own (see [Aircraft mask](#aircraft-mask)). When the images of the animation are not all the same size (every image of every frame is compared), the whole panel turns dark red and its bottom line lists the sizes. |
 | Status line | The canvas size (from the bottom-most layer), the zoom, and the pixel under the cursor (`x,y #RRGGBBAA`), followed by its distance from the camera when the frame has `render.z.png` (see below). |
 
 Defaults and rules:
@@ -212,6 +212,31 @@ everything sharp at hundreds of metres, so the blur is stronger here on purpose.
   or blurred edge can appear around an object. Propellers and light beams are blurred by the
   distance of what is behind them.
 
+### Aircraft mask
+
+**Mask (M)** in the Layers panel, or the key **M**, is a toggle, off at every start. While it is on, every
+aircraft in the frame is filled with one color over the image; everything else stays as it
+is. The mask is made of the images of single aircraft: PNG files with `aircraft-<number>` in
+their name, like `aircraft_aircraft-15_sun.png`, whether their layers are shown or not. Their
+alpha is kept. The mask exists only in memory and nothing is written to the disk.
+
+- **Colors:** a fixed palette of 25 (0 to 24). The aircraft nearest to the camera gets color 0
+  (red), the next one color 1, and so on, so a color belongs to the order and not to an
+  aircraft. Beyond 25 aircraft the colors repeat.
+- **Order:** by the distance from `camera.position` in `scene.json` to the middle of the
+  aircraft, which is the middle of the box around its keypoints in the models folder. Without
+  that model `aircraft[].position` is used, which lies at the nose. The aircraft are drawn
+  farthest first, so a nearer one covers those behind it.
+- **Hidden parts:** a pixel is left out when `render.z.png` is more than 1 m nearer there than
+  the aircraft's own `.z.png`. **Clouds and fog count as well**, because the renderer writes
+  them into `render.z.png` like a solid surface: an aircraft behind them is missing from the
+  mask even when you can see it in the render.
+- The status line says when a whole aircraft is hidden, and when something is missing: without
+  `scene.json` the colors go by the aircraft number, and without the distances the aircraft
+  are drawn whole.
+
+The mask stays sharp with the camera focus on, and keypoints are drawn over it.
+
 ### Review log
 
 `ai-mod-config.json` in the animation folder (times are local, with the UTC offset):
@@ -240,6 +265,7 @@ entry per Add. Other keys in the file are kept.
 | A | Thumbs-up of the selected animation (gray or red row turns green, green turns gray), then the next animation |
 | D | Trash of the selected animation (gray or green row turns red, red turns gray), then the next animation |
 | S | Approve the selected animation (never takes an approval back), pick a random prompt for the season of the frame's `weather_time` (see [Prompt queue](#prompt-queue)) and Add it for the frame shown, then the next animation; without such a prompt, without `weather_time` or without `render.png` in the frame it only approves and moves on; while the animation is still loading it does nothing |
+| M | Show / hide the [aircraft mask](#aircraft-mask) |
 | Alt+S | S on every gray row of the page, top first (green and red rows are skipped), each with the first frame with `render.png` when the frame shown has none; see [Alt+S](#alts) |
 | Ctrl+Space | Show / hide `render_aircraft.png`, like a click on its eye; nothing when the frame shown has no such image (Watch Me Recorder also uses Ctrl+Space while it runs) |
 | F | Zoom to fit |
@@ -247,7 +273,7 @@ entry per Add. Other keys in the file are kept.
 | F5 | Reload (new animations, frames, files and prompts; keeps the page and the deletion marks) |
 | Ctrl+O | Open folder |
 
-The arrows, A, D, S, Alt+S and Ctrl+Space work wherever the focus is in the window; only
+The arrows, A, D, S, M, Alt+S and Ctrl+Space work wherever the focus is in the window; only
 the path boxes keep the arrows and letters for typing (Alt+S and Ctrl+Space work there too).
 
 ### Alt+S
@@ -278,9 +304,9 @@ The source is in `src/ai_mod_painter`:
 
 - `core/` holds the folder model, the layer state, the Default layer preset, the
   review file and deletion, the prompt queue, the image size check, the keypoint
-  projection and which keypoints are hidden, the camera focus, the compositor and the image
-  cache.
+  projection and which keypoints are hidden, the camera focus, the aircraft mask, the
+  compositor and the image cache.
 - `ui/` holds the widgets.
 
 The design and the decisions behind it are in `implementation-plan.md` and
-`implementation-plan-2.md` to `implementation-plan-14.md`.
+`implementation-plan-2.md` to `implementation-plan-15.md`.

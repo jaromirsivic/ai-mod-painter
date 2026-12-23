@@ -1,8 +1,10 @@
 from __future__ import annotations
 
-from ai_mod_painter.core.layer_presets import default_preset, keep_states
+from pathlib import Path
+
+from ai_mod_painter.core.layer_presets import aircraft_files, default_preset, keep_states
 from ai_mod_painter.core.layer_state import LayerState
-from ai_mod_painter.core.library import Layer, layer_key
+from ai_mod_painter.core.library import Frame, Layer, layer_key
 
 
 def layers(*names: str) -> list[Layer]:
@@ -130,3 +132,32 @@ def test_keep_states_keeps_the_setup_drops_gone_layers_and_places_new_ones():
 def test_keep_states_puts_a_new_lowest_layer_at_the_bottom():
     preset = [LayerState("new", "new"), LayerState("a", "a")]
     assert [s.key for s in keep_states([LayerState("a", "a")], preset)] == ["new", "a"]
+
+
+def frame_of(*names: str) -> Frame:
+    return Frame("frame0", Path("frame0"), {layer_key(n): Path("frame0", n) for n in names})
+
+
+def test_aircraft_files_are_the_images_of_single_aircraft_by_number():
+    frame = frame_of(
+        "render.png",
+        "render.z.png",
+        "render_aircraft.png",
+        "render_aircraft.z.png",
+        "aircraft_aircraft-15_sun.png",
+        "aircraft_aircraft-15_sun.z.png",
+        "Aircraft_AIRCRAFT-02_Sun.PNG",
+        "aircraft_aircraft-9_sun.png",
+        "aircraft_aircraft-7_sun.jpg",  # JPG has no alpha
+        "aircraft-x.png",
+    )
+    files = aircraft_files(frame)
+    assert [(f.id, f.image.name, f.depth.name if f.depth else None) for f in files] == [
+        ("aircraft-02", "Aircraft_AIRCRAFT-02_Sun.PNG", None),
+        ("aircraft-9", "aircraft_aircraft-9_sun.png", None),
+        ("aircraft-15", "aircraft_aircraft-15_sun.png", "aircraft_aircraft-15_sun.z.png"),
+    ]
+
+
+def test_a_frame_without_single_aircraft_has_no_aircraft_files():
+    assert aircraft_files(frame_of("a.png", "render_aircraft.png")) == []

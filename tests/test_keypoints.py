@@ -15,6 +15,7 @@ from ai_mod_painter.core.keypoints import (
     KeypointLibrary,
     Scene,
     SceneAircraft,
+    aircraft_distances,
     invert,
     multiply,
     nearest_sample,
@@ -449,3 +450,29 @@ def test_read_weather_time_rejects_bad_values(tmp_path):
     (tmp_path / "b" / "scene.json").write_text("{", encoding="utf-8")
     with pytest.raises(KeypointError, match="not valid JSON"):
         read_weather_time(tmp_path / "b")
+
+
+# --- distances of whole aircraft ----------------------------------------------------------
+
+
+def test_the_distance_goes_to_the_middle_of_the_keypoints(models):
+    corners = ("A", 0, -5, 0, 0), ("B", 40, 5, 0, 0), ("C", 20, 0, 6, 0)
+    models("jet", [sample(0.0, *corners)])
+    library = KeypointLibrary(models.folder)
+    # Turned by 90 degrees around Z: the middle (20, 0, 3) lies at (0, 20, 3) from the root.
+    turned = ((0, -1, 0, 100), (1, 0, 0, 10), (0, 0, 1, 7), (0, 0, 0, 1))
+    scene = Scene(
+        camera=translation(100, 0, 10),
+        projection=PROJECTION,
+        aircraft=[SceneAircraft("Aircraft-07", "jet", turned, 0.0)],
+    )
+    assert aircraft_distances(scene, library) == {"aircraft-07": pytest.approx(30)}
+
+
+def test_without_a_model_the_distance_goes_to_the_position(models):
+    scene = scene_of(SceneAircraft("aircraft-01", "jet", translation(0, 3, -4), 0.0))
+    for library in (None, KeypointLibrary(models.folder)):
+        assert aircraft_distances(scene, library) == {"aircraft-01": pytest.approx(5)}
+    models("jet", [sample(0.0)])  # no points
+    library = KeypointLibrary(models.folder)
+    assert aircraft_distances(scene, library) == {"aircraft-01": pytest.approx(5)}
