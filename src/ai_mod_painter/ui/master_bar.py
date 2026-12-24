@@ -13,7 +13,8 @@ Between the labels and the prompt combo are the controls of the simulated camera
 focus and the slider of how much around it is sharp. They are always visible; the
 checkbox is enabled when the frame has distances, the sliders when it is also checked.
 
-In the free space after them, F1 to F6 in two rows zoom to an aircraft, F1 to the nearest one.
+In the free space after them, F1 to F5 zoom to an aircraft, F1 to the nearest one, and F6 to all
+of them together; the buttons stand in two rows.
 At most one is pressed; pressing it again releases it. The buttons without an aircraft in the
 frame shown are disabled, but the pressed one stays pressed for the next frames.
 """
@@ -59,6 +60,8 @@ MARK_HEIGHT = 8
 MARK_GAP = 2  # between the mark and the slider
 SWATCH = 12  # color square in the prompt combo
 AIRCRAFT_BUTTONS = 6
+ALL_AIRCRAFT = AIRCRAFT_BUTTONS
+"""The number of the last button, which zooms to all aircraft together."""
 AIRCRAFT_COLUMNS = 3
 
 
@@ -230,9 +233,10 @@ class MasterBar(QWidget):
             button.setCheckable(True)
             button.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # Space plays the frames
             button.setFixedSize(36, 22)
+            target = "all aircraft" if number == ALL_AIRCRAFT else f"aircraft {number}"
             nearest = ", the nearest one" if number == 1 else ""
             button.setToolTip(
-                f"Zoom to aircraft {number}{nearest} (F{number}), also in the next images.\n"
+                f"Zoom to {target}{nearest} (F{number}), also in the next images.\n"
                 "Needs scene.json in the frame and the folder with aircraft models."
             )
             button.clicked.connect(lambda _on, n=number: self.toggle_aircraft(n))
@@ -283,13 +287,16 @@ class MasterBar(QWidget):
     # --- aircraft to zoom to -----------------------------------------------------------
 
     def aircraft(self) -> int | None:
-        """The number of the aircraft to zoom to, 1 for the nearest; it may be missing."""
+        """The number of the aircraft to zoom to, 1 for the nearest; it may be missing.
+
+        ``ALL_AIRCRAFT``: all of them together.
+        """
         return self._aircraft
 
     def set_aircraft_count(self, count: int) -> None:
         """How many aircraft the frame shown has: enables their buttons."""
         for number, button in enumerate(self.aircraft_buttons, start=1):
-            button.setEnabled(number <= count)
+            button.setEnabled(count > 0 if number == ALL_AIRCRAFT else number <= count)
 
     def toggle_aircraft(self, number: int) -> None:
         """A click on a button, or its key; nothing while the button is disabled."""

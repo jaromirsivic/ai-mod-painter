@@ -10,12 +10,17 @@ when its aircraft hides it and gray when that is not known, but red whenever it 
 the image; a sphere is its outline in image pixels, so it scales with the zoom, filled at 10 %
 with a cyan rim. A box (Show rectangle) is green when all points of its aircraft are inside
 the image, otherwise yellow. What lies beside the image shows when it is zoomed out.
+
+The polygons made of keypoints lie under all of these, in their own colors. While the mouse is
+near keypoints, a tooltip lists the names of all of them.
 """
 
 from __future__ import annotations
 
+import html
 import math
 from collections.abc import Sequence
+from typing import NamedTuple
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import (
@@ -24,6 +29,7 @@ from PySide6.QtGui import (
     QImage,
     QMouseEvent,
     QPainter,
+    QPainterPath,
     QPen,
     QPixmap,
     QPolygonF,
@@ -36,10 +42,12 @@ from PySide6.QtWidgets import (
     QGraphicsScene,
     QGraphicsView,
     QLabel,
+    QToolTip,
     QWidget,
 )
 
-from ai_mod_painter.core.keypoints import Box, Dot
+from ai_mod_painter.core.clipping import clip_line, clip_polygon
+from ai_mod_painter.core.keypoints import Area, Box, Dot, Label
 
 MIN_ZOOM = 1 / 64
 MAX_ZOOM = 64.0
@@ -64,6 +72,19 @@ SPHERE_RIM_WIDTH = 1.6  # px on screen
 BOX_COMPLETE = DOT_VISIBLE
 BOX_PARTIAL = QColor.fromRgbF(1.0, 0.92, 0.0, 1.0)
 BOX_WIDTH = 2.0  # px on screen, with a dark edge of 1 px on both sides
+POLYGON_WIDTH = 2.0  # px on screen
+NAME_REACH = 8.0
+"""How far from the mouse (px on screen) the tooltip looks for keypoints."""
+NAME_ROWS = 20
+"""More names than this go into further columns of the tooltip."""
+
+
+class Polygon(NamedTuple):
+    """A polygon of one aircraft to draw, with the colors of its lines and its area."""
+
+    area: Area
+    line: QColor
+    fill: QColor
 
 
 def dot_color(dot: Dot) -> QColor:
@@ -72,6 +93,29 @@ def dot_color(dot: Dot) -> QColor:
     if dot.hidden is None:
         return DOT_UNKNOWN
     return DOT_HIDDEN if dot.hidden else DOT_VISIBLE
+
+
+def names_html(names: Sequence[str]) -> str:
+    """The names below each other, in columns of ``NAME_ROWS``."""
+    columns = [names[i : i + NAME_ROWS] for i in range(0, len(names), NAME_ROWS)]
+    cells = [
+        f"<td style='white-space: nowrap; padding-left: {0 if i == 0 else 14}px'>"
+        + "<br>".join(html.escape(name) for name in column)
+        + "</td>"
+        for i, column in enumerate(columns)
+    ]
+    return f"<table cellspacing='0' cellpadding='0'><tr>{''.join(cells)}</tr></table>"
+
+
+def _edges(rect: QRectF) -> list:
+    """The four sides of a rect for ``clipping.py``."""
+    left, top, right, bottom = rect.left(), rect.top(), rect.right(), rect.bottom()
+    return [
+        lambda p: p[0] - left,
+        lambda p: right - p[0],
+        lambda p: p[1] - top,
+        lambda p: bottom - p[1],
+    ]
 
 
 def clamp_zoom(zoom: float) -> float:
@@ -113,6 +157,10 @@ class ImageView(QGraphicsView):
         self._dots: list[Dot] = []
         self._spheres: list[QPolygonF] = []
         self._boxes: list[Box] = []
+        self._labels: list[Label] = []
+        self._polygons: list[Polygon] = []
+        self._names: list[str] = []
+        """The keypoints near the mouse, as the tooltip lists them."""
 
         self._message = QLabel(self.viewport())
         self._message.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -150,19 +198,17 @@ class ImageView(QGraphicsView):
         dots: Sequence[Dot],
         spheres: Sequence[Sequence[tuple[float, float]]],
         boxes: Sequence[Box] = (),
+        labels: Sequence[Label] = (),
+        polygons: Sequence[Polygon] = (),
     ) -> None:
-        """Dots, sphere outlines and boxes in image pixels (floats), drawn above the image."""
+        """What is drawn above the image, and the names for the tooltip, in image pixels."""
         self._dots = list(dots)
         self._boxes = list(boxes)
         self._spheres = [QPolygonF([QPointF(x, y) for x, y in outline]) for outline in spheres]
+        self._labels = list(labels)
+        self._polygons = list(polygons)
+        self._update_names()
         self.viewport().update()
-
-    def clear_keypoints(self) -> None:
-        if self._dots or self._spheres or self._boxes:
-            self._dots = []
-            self._spheres = []
-            self._boxes = []
-            self.viewport().update()
 
     def keypoints(self) -> tuple[list[Dot], list[QPolygonF]]:
         return list(self._dots), list(self._spheres)
@@ -170,12 +216,65 @@ class ImageView(QGraphicsView):
     def boxes(self) -> list[Box]:
         return list(self._boxes)
 
+    def polygons(self) -> list[Polygon]:
+        return list(self._polygons)
+
+    def names_at_mouse(self) -> list[str]:
+        return list(self._names)
+
+    def _update_names(self) -> None:
+        """Show, change or hide the tooltip with the keypoints near the mouse."""
+        names: list[str] = []
+        if self._last_pos is not None and self._labels:
+            to_screen, pos = self.viewportTransform(), QPointF(self._last_pos)
+            for label in self._labels:
+                offset = to_screen.map(QPointF(label.x, label.y)) - pos
+                if math.hypot(offset.x(), offset.y()) <= NAME_REACH:
+                    names.append(label.name)
+            names = list(dict.fromkeys(names))  # two aircraft next to each other
+        if names:
+            where = self.viewport().mapToGlobal(self._last_pos)
+            QToolTip.showText(where, names_html(names), self.viewport())
+        elif self._names:
+            QToolTip.hideText()
+        self._names = names
+
+    def _draw_polygons(self, painter: QPainter, to_screen: QTransform) -> None:
+        """In screen pixels. A point close to the camera plane lands far away: cut that off."""
+        edges = _edges(QRectF(self.viewport().rect()).adjusted(-10, -10, 10, 10))
+        for area, line_color, fill_color in self._polygons:
+            corners = [to_screen.map(x, y) for x, y in area.corners]
+            lines = [[to_screen.map(x, y) for x, y in line] for line in area.lines]
+            for side in edges:
+                corners = clip_polygon(corners, side)
+                lines = [piece for line in lines for piece in clip_line(line, side)]
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(fill_color)
+            painter.drawPolygon(
+                QPolygonF([QPointF(x, y) for x, y in corners]), Qt.FillRule.WindingFill
+            )
+            # One path, so that a transparent line is not darker where its parts meet.
+            path = QPainterPath()
+            for line in lines:
+                path.addPolygon(QPolygonF([QPointF(x, y) for x, y in line]))
+                if line[0] == line[-1]:
+                    path.closeSubpath()
+            pen = QPen(line_color, POLYGON_WIDTH)
+            pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            painter.strokePath(path, pen)
+
     def drawForeground(self, painter: QPainter, rect: QRectF) -> None:  # noqa: N802
         super().drawForeground(painter, rect)
-        if not self._dots and not self._spheres and not self._boxes:
+        if not self._dots and not self._spheres and not self._boxes and not self._polygons:
             return
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        to_screen = painter.worldTransform()
+        if self._polygons:
+            painter.setWorldTransform(QTransform())
+            self._draw_polygons(painter, to_screen)
+            painter.setWorldTransform(to_screen)
         if self._spheres:
             # Image coordinates: the outline grows with the zoom; the rim stays 1.6 px.
             pen = QPen(SPHERE_RIM, SPHERE_RIM_WIDTH)
@@ -185,7 +284,6 @@ class ImageView(QGraphicsView):
             for outline in self._spheres:
                 painter.drawPolygon(outline)
         # Screen pixels: the lines of the boxes and the dots keep their size at every zoom.
-        to_screen = painter.worldTransform()
         painter.setWorldTransform(QTransform())
         painter.setBrush(Qt.BrushStyle.NoBrush)
         # A point close to the camera plane lands far away: cut the box just off the screen.
@@ -407,4 +505,5 @@ class ImageView(QGraphicsView):
         # have changed, so the colour shown for it must be read again.
         point = self.image_point_at(self._last_pos) if self._last_pos is not None else None
         self._hover = point
+        self._update_names()
         self.hover_changed.emit(point)

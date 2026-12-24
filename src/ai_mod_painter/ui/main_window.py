@@ -6,10 +6,15 @@ a time, as the scans of the animations come back.
 Show Keypoints and Show rectangle, each on its own, draw the scene of the keypoint slider's
 frame over the image shown. The slider follows every newly shown frame; dragging it alone
 changes only them. The names unticked in the dialog of the … button (``keypoints_dialog.py``)
-are not drawn; they are saved at every change and hold for every aircraft.
+are not drawn; they are saved at every change and hold for every aircraft. So are the polygons
+made there; Show Keypoints draws them too, with their points as dots, ticked or not.
 
-F1 to F6 (the buttons in the bar) zoom to an aircraft of the frame shown, F1 to the nearest one,
-and do it again for every new frame while pressed. The mouse can change the zoom until then.
+F1 to F5 (the buttons in the bar) zoom to an aircraft of the frame shown, F1 to the nearest one,
+F6 to all of them together, and do it again for every new frame while pressed. The mouse can
+change the zoom until then.
+
+1, 2 and 3 grade the image shown, 0 takes the grade away (``core/tags.py``); then comes the next
+animation, as after A, D and S.
 
 The status line names the pixel under the cursor and, when the frame shown has
 ``render.z.png`` (loaded even while hidden), its distance from the camera.
@@ -28,6 +33,7 @@ from __future__ import annotations
 
 import json
 import random
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -39,6 +45,7 @@ from PySide6.QtCore import (
     QEvent,
     QObject,
     QPoint,
+    QPointF,
     QRectF,
     QRunnable,
     QSettings,
@@ -47,7 +54,7 @@ from PySide6.QtCore import (
     QTimer,
     Signal,
 )
-from PySide6.QtGui import QAction, QCloseEvent, QImage, QKeyEvent, QKeySequence, QPainter
+from PySide6.QtGui import QAction, QCloseEvent, QColor, QImage, QKeyEvent, QKeySequence, QPainter
 from PySide6.QtWidgets import (
     QApplication,
     QHBoxLayout,
@@ -67,6 +74,12 @@ from ai_mod_painter.core.compositor import canvas_layer, compose, needed_paths, 
 from ai_mod_painter.core.depth import distance_cm, distances_m, format_distance
 from ai_mod_painter.core.focus import refocus
 from ai_mod_painter.core.image_cache import ImageCache
+from ai_mod_painter.core.keypoint_polygons import (
+    KeypointPolygon,
+    dump_polygons,
+    load_polygons,
+    polygon_names,
+)
 from ai_mod_painter.core.keypoints import (
     SCENE_FILE,
     Box,
@@ -75,6 +88,7 @@ from ai_mod_painter.core.keypoints import (
     aircraft_boxes,
     aircraft_distances,
     project,
+    project_polygons,
     read_scene,
     read_weather_time,
     scene_frames,
@@ -108,11 +122,12 @@ from ai_mod_painter.core.prompt_queue import (
 )
 from ai_mod_painter.core.resolution import describe_sizes, image_sizes, is_uniform
 from ai_mod_painter.core.review import append_prompt_record, delete_folder, prompt_marks
+from ai_mod_painter.core.tags import GRADES
 from ai_mod_painter.ui.animation_panel import AnimationPanel
-from ai_mod_painter.ui.image_view import ImageView, format_zoom
+from ai_mod_painter.ui.image_view import ImageView, Polygon, format_zoom
 from ai_mod_painter.ui.keypoints_dialog import KeypointsDialog
 from ai_mod_painter.ui.layers_panel import DEFAULT_MODE, LayersPanel
-from ai_mod_painter.ui.master_bar import AIRCRAFT_BUTTONS, MasterBar
+from ai_mod_painter.ui.master_bar import AIRCRAFT_BUTTONS, ALL_AIRCRAFT, MasterBar
 
 ERROR_COLOR = "#c0392b"
 INFO_COLOR = "#2e9e4f"
@@ -255,12 +270,14 @@ class MainWindow(QMainWindow):
         """What the status line says about the keypoints, the focus and the mask."""
         self._fit_pending = False
         self._aircraft_boxes: list[Box] = []
-        """The rectangles of the aircraft in the frame shown, nearest first (F1 to F6)."""
+        """The rectangles of the aircraft in the frame shown, nearest first (F1 to F5; F6: all)."""
         self._zoomed_frame: Path | None = None
         """The frame the zoom was last set for; another one zooms to its aircraft again."""
         self._keypoint_library: KeypointLibrary | None = None
         self._unticked_keypoints: frozenset[str] = frozenset()
         """The names Show Keypoints leaves out; saved, so a new name is drawn."""
+        self._polygons: tuple[KeypointPolygon, ...] = ()
+        self._keypoints_dialog: KeypointsDialog | None = None
         self._scene_frames: list[tuple[str, Path]] = []
         """Every frame folder of the open animation with ``scene.json``, images or not."""
         self._keypoint_index: int | None = None
@@ -396,7 +413,7 @@ class MainWindow(QMainWindow):
         fit_action.setShortcut(QKeySequence(Qt.Key.Key_F))
         fit_action.triggered.connect(self.view.fit)
         actual_action = QAction("&100 %", self)
-        actual_action.setShortcut(QKeySequence(Qt.Key.Key_1))
+        actual_action.setShortcut(QKeySequence("Ctrl+1"))  # 1 is a grade
         actual_action.triggered.connect(self.view.actual_size)
         view_menu.addAction(fit_action)
         view_menu.addAction(actual_action)
@@ -664,6 +681,8 @@ class MainWindow(QMainWindow):
     def _on_models_folder_changed(self, folder: Path | None) -> None:
         self._settings.setValue("models_folder", str(folder) if folder is not None else "")
         self._keypoint_library = KeypointLibrary(folder) if folder is not None else None
+        if self._keypoints_dialog is not None:  # it lists the names of the folder before
+            self._keypoints_dialog.close()
         self._update_keypoints()
         self._update_aircraft()
         if self.master.aircraft() is not None:
@@ -706,7 +725,14 @@ class MainWindow(QMainWindow):
         )
 
     def select_keypoints(self) -> None:
-        """Open the dialog with a checkbox for every keypoint name in the models folder."""
+        """Open the dialog with every keypoint name in the models folder and the polygons.
+
+        It stays open next to the main window; asked for again it comes to the front.
+        """
+        if self._keypoints_dialog is not None:
+            self._keypoints_dialog.raise_()
+            self._keypoints_dialog.activateWindow()
+            return
         library = self._keypoint_library
         if library is None:
             self._ask_for_models_folder("Keypoints")
@@ -717,12 +743,23 @@ class MainWindow(QMainWindow):
                 self, "Keypoints", f"No aircraft model with keypoints in\n{library.models_dir}"
             )
             return
-        dialog = KeypointsDialog(names, self._unticked_keypoints, self)
+        dialog = KeypointsDialog(names, self._unticked_keypoints, self._polygons, self)
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         # Names this models folder does not have keep their state.
         others = self._unticked_keypoints.difference(names)
         dialog.unticked_changed.connect(lambda names: self._set_unticked_keypoints(names | others))
-        dialog.open()
+        dialog.polygons_changed.connect(self._set_polygons)
+        dialog.finished.connect(self._on_keypoints_dialog_closed)
+        self._keypoints_dialog = dialog
+        dialog.show()
+
+    def _on_keypoints_dialog_closed(self) -> None:
+        self._keypoints_dialog = None
+
+    def _set_polygons(self, polygons: tuple[KeypointPolygon, ...]) -> None:
+        self._polygons = polygons
+        self._settings.setValue("keypoint_polygons", dump_polygons(polygons))
+        self._update_keypoints()
 
     def _set_unticked_keypoints(self, names: frozenset[str]) -> None:
         self._unticked_keypoints = names
@@ -749,7 +786,7 @@ class MainWindow(QMainWindow):
         self._update_keypoints()
 
     def _update_keypoints(self) -> None:
-        """Draw the keypoints and rectangles of the keypoint slider's frame, or clear them.
+        """Draw the keypoints, polygons and rectangles of the keypoint slider's frame.
 
         Problems go to the status line.
         """
@@ -757,6 +794,8 @@ class MainWindow(QMainWindow):
         dots: list = []
         spheres: list = []
         boxes: list = []
+        labels: list = []
+        polygons: list[Polygon] = []
         image = self._image
         library = self._keypoint_library
         keypoints_on = self.animations.is_keypoints_on()
@@ -779,9 +818,19 @@ class MainWindow(QMainWindow):
                 else:
                     size = (image.width(), image.height())
                     unticked = self._unticked_keypoints
-                    projection = project(scene, library, size, keypoints_on, unticked)
+                    pinned = polygon_names(self._polygons)
+                    projection = project(scene, library, size, keypoints_on, unticked, pinned)
                     if keypoints_on:
                         dots, spheres = projection.dots, projection.spheres
+                        labels = projection.labels
+                        areas = project_polygons(
+                            scene, library, size, [polygon.points for polygon in self._polygons]
+                        )
+                        polygons = [
+                            Polygon(area, QColor(polygon.line), QColor(polygon.fill))
+                            for polygon, found in zip(self._polygons, areas, strict=True)
+                            for area in found
+                        ]
                     if rectangle_on:
                         boxes = projection.boxes
                     if projection.notes:
@@ -791,10 +840,7 @@ class MainWindow(QMainWindow):
                             message = "Keypoints: none is ticked (the … next to Show Keypoints)"
             except KeypointError as error:
                 message = f"Keypoints: {error}"
-        if dots or spheres or boxes:
-            self.view.set_keypoints(dots, spheres, boxes)
-        else:
-            self.view.clear_keypoints()
+        self.view.set_keypoints(dots, spheres, boxes, labels, polygons)
         self._set_note("keypoints", message)
 
     # --- zoom to an aircraft -----------------------------------------------------------
@@ -814,13 +860,24 @@ class MainWindow(QMainWindow):
         self.master.set_aircraft_count(len(self._aircraft_boxes))
 
     def _zoom_to_aircraft(self) -> None:
-        """Zoom to the chosen aircraft; without a choice or without it, to the whole image."""
+        """Zoom to the chosen aircraft, or to the rectangle around all of them.
+
+        Without a choice, or when the frame does not have it: to the whole image.
+        """
         number = self.master.aircraft()
-        if number is None or number > len(self._aircraft_boxes):
+        if number is None:
+            boxes = []
+        elif number == ALL_AIRCRAFT:
+            boxes = self._aircraft_boxes
+        else:
+            boxes = self._aircraft_boxes[number - 1 : number]
+        if not boxes:
             self.view.fit()
             return
-        box = self._aircraft_boxes[number - 1]
-        rect = QRectF(box.left, box.top, box.right - box.left, box.bottom - box.top)
+        rect = QRectF(
+            QPointF(min(box.left for box in boxes), min(box.top for box in boxes)),
+            QPointF(max(box.right for box in boxes), max(box.bottom for box in boxes)),
+        )
         self.view.fit_rect(rect, AIRCRAFT_MARGIN)
 
     # --- frames ------------------------------------------------------------------------
@@ -1437,6 +1494,30 @@ class MainWindow(QMainWindow):
             self.animations.toggle_marked_selected()
             self.animations.select_next(1)
 
+    def grade_and_next(self, grade: int | None) -> None:
+        """1, 2, 3 (0: ``None``): grade the image shown, or take its grade away; then the next
+        animation. When the grade cannot be stored it stays on this one."""
+        path = self.animations.selected_animation()
+        if path is None:
+            return
+        animation = self._animation
+        if (
+            self._loading
+            or animation is None
+            or animation.path != path
+            or (animation.frames and self._shown_index is None)
+        ):
+            self._show_error(f"{path.name} is still loading: no grade written")
+            return
+        if not animation.frames:
+            self._show_error(f"No image to grade in {path.name}")
+            return
+        frame = animation.frames[self._shown_index]
+        if self.animations.set_grade(frame.path, grade):
+            done = "Grade removed" if grade is None else f"Grade {grade}"
+            self._show_info(f"{done}: {frame.name}")
+            self.animations.select_next(1)
+
     def toggle_aircraft_layer(self) -> None:
         """Ctrl+Space: show or hide ``render_aircraft.png``, like a click on its eye.
 
@@ -1450,7 +1531,7 @@ class MainWindow(QMainWindow):
     # --- keys ----------------------------------------------------------------------------
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
-        """Window-wide keys: arrows, A, D, S, M, F1 to F6, Alt+S and Ctrl+Space, whatever
+        """Window-wide keys: arrows, A, D, S, M, 0 to 3, F1 to F6, Alt+S and Ctrl+Space, whatever
         widget has the focus.
 
         Text fields keep the arrows and letters; popups and dialogs are left alone. While
@@ -1479,6 +1560,18 @@ class MainWindow(QMainWindow):
         modifiers = event.modifiers() & ~Qt.KeyboardModifier.KeypadModifier
         return event.key() == Qt.Key.Key_S and modifiers == Qt.KeyboardModifier.AltModifier
 
+    @staticmethod
+    def _digit(event: QKeyEvent) -> int | None:
+        """The digit of the key pressed.
+
+        On Windows also of a key in the top row that types something else, such as + ě š é
+        on a Czech keyboard: its virtual key code is the digit in every layout.
+        """
+        for code in (event.key(), event.nativeVirtualKey() if sys.platform == "win32" else 0):
+            if ord("0") <= code <= ord("9"):
+                return code - ord("0")
+        return None
+
     def _cancels_batch(self, event: QKeyEvent) -> bool:
         """While Alt+S runs: Esc and the window keys stop it (and do nothing else)."""
         if event.key() == Qt.Key.Key_Escape:
@@ -1492,6 +1585,18 @@ class MainWindow(QMainWindow):
             return self.toggle_aircraft_layer
         if self._is_batch_key(event):
             return self.start_batch
+        digit = self._digit(event)
+        if digit == 1 and modifiers == Qt.KeyboardModifier.ControlModifier:
+            return self.view.actual_size  # where the menu's shortcut would need Shift
+        if (
+            digit is not None
+            and digit <= max(GRADES)
+            and not in_text_field
+            and modifiers in (Qt.KeyboardModifier.NoModifier, Qt.KeyboardModifier.ShiftModifier)
+        ):
+            if event.isAutoRepeat():  # held down: one press, not a whole row of animations
+                return lambda: None
+            return lambda: self.grade_and_next(digit or None)
         if modifiers != Qt.KeyboardModifier.NoModifier:
             return None
         if key in AIRCRAFT_KEYS:
@@ -1600,6 +1705,7 @@ class MainWindow(QMainWindow):
         self._unticked_keypoints = _read_names(
             self._settings.value("unticked_keypoints", "", type=str)
         )
+        self._polygons = load_polygons(self._settings.value("keypoint_polygons", "", type=str))
         models = self._settings.value("models_folder", "", type=str)
         if models and Path(models).is_dir():
             self.animations.set_models_folder(Path(models))
@@ -1616,6 +1722,8 @@ class MainWindow(QMainWindow):
         if app is not None:
             app.removeEventFilter(self)
         self.stop()
+        if self._keypoints_dialog is not None:
+            self._keypoints_dialog.close()
         self._settings.setValue("geometry", self.saveGeometry())
         self._settings.setValue("splitter", self.splitter.saveState())
         self._settings.setValue("show_animations", self.show_animations_action.isChecked())

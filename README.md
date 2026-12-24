@@ -46,7 +46,8 @@ command.
   A frame folder without images is skipped.
 - A layer is identified by its file name, without regard to letter case. A layer that
   is missing from a frame is simply not drawn in that frame.
-- The app writes two files of its own into an animation folder: `ai-mod-config.json`,
+- The app writes `tags.json` with the grade of an image into its frame folder (see
+  [Grades](#grades)) and two files of its own into an animation folder: `ai-mod-config.json`,
   a small log (see [Review log](#review-log)), and `prompt.md`, a copy of the last
   prompt queued for it (see [Prompt queue](#prompt-queue)).
 
@@ -54,8 +55,8 @@ command.
 
 | Where | What |
 |---|---|
-| Left panel | A path box and a **…** button to choose the folder. Animations are listed 100 per page, with **‹ ›** to change pages; the page number between them is a field: type a page and press Enter to jump there (Esc puts the current page back). Rows are gray; the **thumbs-up** near the end of a row approves the animation (green row, `ai-mod-config.json` is written; click again to take it back), the **trash**, the last icon, marks it for deletion (red row, nothing is deleted yet). The last one wins: marking an approved row takes the approval back, approving a marked row removes the mark. **Reload** lists the folder again, clears the deletion marks and goes to page 1. **Photo** is a toggle, off at every start: while it is pressed, every animation you open (click or ↑ / ↓) starts at its first frame with `render-photo.png`, and pressing it jumps there in the open animation too. **Delete Selected** asks once more and then deletes the marked animation folders **permanently** (no Recycle Bin). Below them, a second path box with **…** holds the folder with the aircraft models (remembered), and **Show Keypoints** draws the keypoints of the aircraft in the frame (the **…** next to it picks which ones), and **Show rectangle** a rectangle around each aircraft (see [Keypoints](#keypoints)). |
-| Bar above the image | **◧ / ◨** show or hide the side panels. **▶ / ■** plays the frames in a loop at 10 fps until Stop. The slider (up to 400 px wide) and its label show the current frame; a short colored line above a frame means a prompt was queued for it. The keypoint slider under it picks the frame whose keypoints are drawn (see Keypoints). The checkbox with two sliders simulates a focused camera (see [Camera focus](#camera-focus)). **F1** to **F6** zoom to an aircraft (see [Zoom to an aircraft](#zoom-to-an-aircraft)). On the right, the prompt combo and **Add** put a prompt into the queue (see below). |
+| Left panel | A path box and a **…** button to choose the folder. Animations are listed 100 per page, with **‹ ›** to change pages; the page number between them is a field: type a page and press Enter to jump there (Esc puts the current page back). Rows are gray; the **thumbs-up** near the end of a row approves the animation (green row, `ai-mod-config.json` is written; click again to take it back), the **trash**, the last icon, marks it for deletion (red row, nothing is deleted yet). Left of them stands the **grade** of the image, when it has one (see [Grades](#grades)). The last one wins: marking an approved row takes the approval back, approving a marked row removes the mark. **Reload** lists the folder again, clears the deletion marks and goes to page 1. **Photo** is a toggle, off at every start: while it is pressed, every animation you open (click or ↑ / ↓) starts at its first frame with `render-photo.png`, and pressing it jumps there in the open animation too. **Delete Selected** asks once more and then deletes the marked animation folders **permanently** (no Recycle Bin). Below them, a second path box with **…** holds the folder with the aircraft models (remembered), and **Show Keypoints** draws the keypoints of the aircraft in the frame (the **…** next to it picks which ones and makes polygons of them), and **Show rectangle** a rectangle around each aircraft (see [Keypoints](#keypoints)). |
+| Bar above the image | **◧ / ◨** show or hide the side panels. **▶ / ■** plays the frames in a loop at 10 fps until Stop. The slider (up to 400 px wide) and its label show the current frame; a short colored line above a frame means a prompt was queued for it. The keypoint slider under it picks the frame whose keypoints are drawn (see Keypoints). The checkbox with two sliders simulates a focused camera (see [Camera focus](#camera-focus)). **F1** to **F5** zoom to an aircraft, **F6** to all of them (see [Zoom to an aircraft](#zoom-to-an-aircraft)). On the right, the prompt combo and **Add** put a prompt into the queue (see below). |
 | Image | Mouse wheel zooms (1/64×–64×) around the cursor, also in the gray area around the image. Drag with the left or middle button to pan, also beside the image; F brings all of it back to the middle. |
 | Right panel | Layers, with the top row drawn on top. The combo next to the title shows **Default** or **Custom** (see below). Drag a row to reorder. The **eye** shows or hides a layer, and **R** draws its opaque pixels red with their alpha kept, which works as a mask. Rows dim when the layer is missing from the current frame. **Mask (M)** at the right end of the title row fills every aircraft with a color of its own (see [Aircraft mask](#aircraft-mask)). When the images of the animation are not all the same size (every image of every frame is compared), the whole panel turns dark red and its bottom line lists the sizes. |
 | Status line | The canvas size (from the bottom-most layer), the zoom, and the pixel under the cursor (`x,y #RRGGBBAA`), followed by its distance from the camera when the frame has `render.z.png` (see below). |
@@ -158,6 +159,9 @@ size on screen at every zoom, and its color tells whether the camera sees it:
   says so);
 - **red**: outside the image, hidden or not. Zoom out to see the area around the image.
 
+While the mouse is within 8 px of a point on screen, a tooltip shows its **name**. When several
+points are there, it lists all of them, more than 20 in columns. A sphere is named at its centre.
+
 The **…** button next to Show Keypoints opens a list of all keypoint names in the models folder
 with a checkbox for each; only the ticked ones are drawn. **All** and **None** set them all.
 Every change is drawn and saved at once, holds for every aircraft and is still there after a
@@ -165,6 +169,21 @@ restart. All are ticked at first, and so is a name that appears in the models la
 lie at the same place (a twin-engine aircraft has `MOTOR_0` and `MOTOR_1` in one point), and
 that point goes only when all of them are unticked. The rectangle and the mask always use all
 points.
+
+The right side of that window makes **polygons** of the keypoints, for example a wing:
+
+- **New** starts a polygon, and the **+** next to a name adds that point to the one chosen in the
+  list (without any it starts one). Its lines go through the points in their order and from the
+  last one back to the first; **▲**, **▼** and **Remove** change them.
+- **Line…** and **Fill…** pick the color of the lines and of the area with its transparency (the
+  alpha channel). The picture follows while you pick; Cancel takes the color back.
+- They are drawn while Show Keypoints is on, on every aircraft, over the image and under the
+  points. The points of a polygon are drawn as dots even when they are not ticked.
+- A point the model does not have is left out and its neighbours are joined. The aircraft does
+  not hide a polygon. What lies behind the camera is cut off.
+
+They are saved at every change like the ticks. The window does not block the application: move
+it aside and read the names of the points in the image, or go to another frame.
 
 **Show rectangle** above it is a toggle of its own, also off at every start, and works with or
 without Show Keypoints: the smallest upright rectangle around all points of each aircraft. It is
@@ -197,15 +216,18 @@ Its label names the frame, for example `keypoints: frame7  (8 / 40)`.
 
 ### Zoom to an aircraft
 
-The buttons **F1** to **F6** in the bar above the image, and the same keys, zoom to an aircraft
+The buttons **F1** to **F5** in the bar above the image, and the same keys, zoom to an aircraft
 of the frame shown. F1 is the one nearest to the camera, in the same order as the colors of the
 aircraft mask. Its rectangle (that of Show rectangle, which need not be on) goes to the middle, as
 large as it can be with at least 10 % of the width and height of the image area free on each side.
 
+**F6** zooms the same way to all aircraft together: to the rectangle around the rectangles of all
+of them, also of a sixth and further one. It is enabled whenever there is at least one.
+
 - Only aircraft whose rectangle reaches into the image count. The buttons without an aircraft
   are disabled, all of them without a `scene.json` or a models folder.
 - The button stays pressed: every other frame or animation shown, also while playing, zooms to the
-  aircraft with the same number. A frame without it is shown whole, and the choice stays.
+  aircraft with the same number, or to all of its aircraft. A frame without it is shown whole, and the choice stays.
 - Another button switches to its aircraft. The pressed one again releases it and shows the whole
   image. Nothing is pressed after a start.
 - The mouse can change the zoom at any time; it holds until the next frame is shown.
@@ -280,6 +302,25 @@ The mask stays sharp with the camera focus on, and keypoints are drawn over it.
 `approved_changed_at` changes with every approve and un-approve; `prompts` gets one
 entry per Add. Other keys in the file are kept.
 
+### Grades
+
+**1**, **2** and **3** grade the image shown, **0** takes the grade away; then comes the next
+animation, as after A, D and S. The number appears in the row left of the thumbs-up. To correct
+it press ↑ and the right number. The grade has nothing to do with the approval.
+
+It is stored as the first tag in `tags.json` in the frame folder, next to `scene.json`:
+
+```json
+[
+  {"name": "grade", "value": 2}
+]
+```
+
+Other tags in the file are kept, and the file goes away with its last tag. A file with other
+content is not overwritten: the status line says so and the row stays selected. With several
+images in an animation each has its own grade, and the row shows the one of the first graded
+image. On Windows the top row of a Czech keyboard works without Shift too (`+ ě š é`).
+
 ### Shortcuts
 
 | Key | Action |
@@ -291,16 +332,19 @@ entry per Add. Other keys in the file are kept.
 | D | Trash of the selected animation (gray or green row turns red, red turns gray), then the next animation |
 | S | Approve the selected animation (never takes an approval back), pick a random prompt for the season of the frame's `weather_time` (see [Prompt queue](#prompt-queue)) and Add it for the frame shown, then the next animation; without such a prompt, without `weather_time` or without `render.png` in the frame it only approves and moves on; while the animation is still loading it does nothing |
 | M | Show / hide the [aircraft mask](#aircraft-mask) |
-| F1 – F6 | [Zoom to an aircraft](#zoom-to-an-aircraft), F1 to the nearest one; again: the whole image |
+| F1 – F5 | [Zoom to an aircraft](#zoom-to-an-aircraft), F1 to the nearest one; again: the whole image |
+| F6 | Zoom to all aircraft together; again: the whole image |
 | Alt+S | S on every gray row of the page, top first (green and red rows are skipped), each with the first frame with `render.png` when the frame shown has none; see [Alt+S](#alts) |
 | Ctrl+Space | Show / hide `render_aircraft.png`, like a click on its eye; nothing when the frame shown has no such image (Watch Me Recorder also uses Ctrl+Space while it runs) |
 | F | Zoom to fit |
-| 1 | 100 % |
+| 1, 2, 3 | [Grade](#grades) the image shown, then the next animation |
+| 0 | Take its grade away, then the next animation |
+| Ctrl+1 | 100 % |
 | Ctrl+R | Reload (new animations, frames, files and prompts; keeps the page and the deletion marks) |
 | Ctrl+O | Open folder |
 
-The arrows, A, D, S, M, F1 to F6, Alt+S and Ctrl+Space work wherever the focus is in the window;
-only the path boxes keep the arrows and letters for typing (the others work there too).
+The arrows, A, D, S, M, 0 to 3, F1 to F6, Alt+S and Ctrl+Space work wherever the focus is in the window;
+only the text fields keep the arrows, letters and digits for typing (the others work there too).
 
 ### Alt+S
 
@@ -329,10 +373,10 @@ uv run ruff format --check
 The source is in `src/ai_mod_painter`:
 
 - `core/` holds the folder model, the layer state, the Default layer preset, the
-  review file and deletion, the prompt queue, the image size check, the keypoint
-  projection and which keypoints are hidden, the camera focus, the aircraft mask, the
+  review file and deletion, the grades, the prompt queue, the image size check, the keypoint
+  projection, which keypoints are hidden and the polygons made of them, the camera focus, the aircraft mask, the
   compositor and the image cache.
 - `ui/` holds the widgets.
 
 The design and the decisions behind it are in `implementation-plan.md` and
-`implementation-plan-2.md` to `implementation-plan-17.md`.
+`implementation-plan-2.md` to `implementation-plan-19.md`.

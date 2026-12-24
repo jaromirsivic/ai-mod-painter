@@ -34,7 +34,8 @@ unknown.
 The projection matrix has ``w = z`` in camera space, which is negative in front of the
 camera, so image points are ``clip.xyz / -w``. Points behind the camera are left out. Points
 beside the image are kept and marked, and every aircraft gets the smallest upright rectangle
-around its points, which knows whether all of them are inside the image.
+around its points, which knows whether all of them are inside the image. A polygon made of
+keypoints (``project_polygons``) is cut at the camera plane, as its lines may go behind it.
 Nothing here needs Qt.
 """
 
@@ -49,6 +50,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 
+from ai_mod_painter.core.clipping import clip_line, clip_polygon
 from ai_mod_painter.core.library import natural_key
 from ai_mod_painter.core.occlusion import Occluder
 
@@ -62,6 +64,8 @@ HIDDEN_TOLERANCE = 0.3
 """Metres: a surface closer than this before a point does not hide it."""
 MAX_OCCLUDERS = 8
 """How many surfaces (a model at one bend) are kept ready."""
+NEAR = 0.1
+"""Metres before the camera where the polygons are cut."""
 
 Matrix = tuple[tuple[float, ...], ...]
 Point = tuple[float, float]
@@ -118,9 +122,30 @@ class Box:
     """Every point of the aircraft is inside the image (hidden or not)."""
 
 
+@dataclass(frozen=True)
+class Label:
+    """The name of a drawn point, or of a drawn sphere at its centre."""
+
+    x: float
+    y: float
+    name: str
+
+
+@dataclass(frozen=True)
+class Area:
+    """A polygon of one aircraft in the image; what lies behind the camera is cut off."""
+
+    corners: list[Point]
+    """The corners to fill, empty when only a line is left."""
+    lines: list[list[Point]]
+    """The lines between its points; one that ends where it starts is closed."""
+
+
 @dataclass
 class Projection:
     dots: list[Dot] = field(default_factory=list)
+    labels: list[Label] = field(default_factory=list)
+    """In the order of the keypoint files. Several names may lie at one place."""
     spheres: list[list[Point]] = field(default_factory=list)
     """One closed outline of ``SPHERE_SEGMENTS`` image points per sphere."""
     boxes: list[Box] = field(default_factory=list)
@@ -506,9 +531,17 @@ class _Camera:
         self.sy = image_size[1] / 2
 
     def project(self, world: Sequence[float]) -> Point | None:
-        x, y, _z, w = transform(self.view_projection, world)
-        if w > -1e-9:  # on or behind the camera plane
+        clip = self.clip(world)
+        if clip[3] > -1e-9:  # on or behind the camera plane
             return None
+        return self.image_point(clip)
+
+    def clip(self, world: Sequence[float]) -> tuple[float, float, float, float]:
+        """Homogeneous coordinates; ``-w`` is the distance before the camera plane."""
+        return transform(self.view_projection, world)
+
+    def image_point(self, clip: Sequence[float]) -> Point:
+        x, y, _z, w = clip
         return ((x / -w + 1) * self.sx, (1 - y / -w) * self.sy)
 
 
@@ -558,6 +591,7 @@ def project(
     image_size: tuple[float, float],
     find_hidden: bool = True,
     skip: Collection[str] = (),
+    pinned: Collection[str] = (),
 ) -> Projection:
     """Dots, sphere outlines and the box of every aircraft, in pixels of an image of ``image_size``.
 
@@ -565,9 +599,11 @@ def project(
     single aircraft go to ``notes``; a scene whose camera cannot be inverted raises
     ``KeypointError``. Without ``find_hidden`` no surface is read and every ``hidden`` is
     ``None``: the boxes do not need it. The points and spheres named in ``skip`` are left out
-    of ``dots`` and ``spheres``; the boxes still go around all points.
+    of ``dots`` and ``spheres``; the boxes still go around all points. The names in ``pinned``
+    (the points of the polygons) are drawn as dots even so, a sphere as a dot at its centre.
     """
     result = Projection()
+    labels: list[tuple[int, Label]] = []
     camera = _Camera(scene, image_size)
     missing: list[str] = []
     for aircraft in scene.aircraft:
@@ -593,25 +629,29 @@ def project(
         """All points in front of the camera, also the skipped ones: the box needs them."""
         complete = True
         drawn_spheres: set[tuple[float, float, float, float]] = set()
-        for point in nearest_sample(samples, aircraft.bend):
+        for number, point in enumerate(nearest_sample(samples, aircraft.bend)):
             world = transform(aircraft.matrix, (point.x, point.y, point.z))
-            if point.r <= 0:
-                position = camera.project(world)
-                if position is None:
-                    complete = False
-                else:
-                    x, y = position
-                    outside = not (0 <= x <= image_size[0] and 0 <= y <= image_size[1])
-                    hidden = None
-                    skipped = point.name in skip
-                    if occluder is not None and not skipped:
-                        local = (point.x, point.y, point.z)
-                        hidden = occluder.hides(eye, local, HIDDEN_TOLERANCE / scale)
-                    dots.append(Dot(x, y, hidden, outside))
-                    if not skipped:
-                        result.dots.append(dots[-1])
-                continue
-            if point.name in skip:
+            is_sphere = point.r > 0
+            ticked, is_pinned = point.name not in skip, point.name in pinned
+            position = camera.project(world)
+            if position is None:
+                complete = complete and is_sphere
+            else:
+                x, y = position
+                outside = not (0 <= x <= image_size[0] and 0 <= y <= image_size[1])
+                has_dot = is_pinned or (ticked and not is_sphere)
+                hidden = None
+                if occluder is not None and has_dot:
+                    local = (point.x, point.y, point.z)
+                    hidden = occluder.hides(eye, local, HIDDEN_TOLERANCE / scale)
+                dot = Dot(x, y, hidden, outside)
+                if not is_sphere:
+                    dots.append(dot)
+                if has_dot:
+                    result.dots.append(dot)
+                if has_dot or ticked:
+                    labels.append((number, Label(x, y, point.name)))
+            if not is_sphere or not ticked:
                 continue
             key = (round(world[0], 6), round(world[1], 6), round(world[2], 6), point.r)
             if key in drawn_spheres:  # alias names of one physical sphere
@@ -622,7 +662,51 @@ def project(
                 result.spheres.append(outline)
         if dots:
             result.boxes.append(_box(dots, complete and not any(dot.outside for dot in dots)))
+    result.labels = [label for _number, label in sorted(labels, key=lambda item: item[0])]
     return result
+
+
+def project_polygons(
+    scene: Scene,
+    library: KeypointLibrary,
+    image_size: tuple[float, float],
+    polygons: Sequence[Sequence[str]],
+) -> list[list[Area]]:
+    """For every polygon (keypoint names in order) its area on each aircraft.
+
+    A name the model does not have is left out and its neighbours are joined. Two points give
+    a line, one gives nothing. Aircraft without usable keypoints are left out (``project``
+    notes them), as is an area wholly behind the camera.
+    """
+    camera = _Camera(scene, image_size)
+    result: list[list[Area]] = [[] for _ in polygons]
+    for aircraft in scene.aircraft:
+        try:
+            samples = library.samples(aircraft.model_id)
+        except KeypointError:
+            continue
+        points = {p.name: (p.x, p.y, p.z) for p in nearest_sample(samples, aircraft.bend)}
+        for areas, names in zip(result, polygons, strict=True):
+            corners = [
+                camera.clip(transform(aircraft.matrix, points[name]))
+                for name in names
+                if name in points
+            ]
+            outline = [*corners, corners[0]] if len(corners) > 2 else corners
+            lines = clip_line(outline, _before_camera)
+            if lines:
+                fill = clip_polygon(corners, _before_camera) if len(corners) > 2 else []
+                areas.append(
+                    Area(
+                        [camera.image_point(corner) for corner in fill],
+                        [[camera.image_point(point) for point in line] for line in lines],
+                    )
+                )
+    return result
+
+
+def _before_camera(clip: Sequence[float]) -> float:
+    return -clip[3] - NEAR
 
 
 def aircraft_boxes(

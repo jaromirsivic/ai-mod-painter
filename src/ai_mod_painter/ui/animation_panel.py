@@ -7,7 +7,8 @@ last item, a trash icon (mark for deletion: the row turns red, nothing is delete
 Delete Selected). Rows are gray otherwise (``gray_animations``: what Alt+S goes
 through). Both icons are switches and the last one wins: marking an approved row takes
 the approval back, approving a marked row removes the mark. Deletion marks are kept in
-memory only.
+memory only. Left of the icons stands the grade of the animation's image (keys 1 to 3, see
+``core/tags.py``); without a grade that place stays empty.
 
 Photo is a toggle (off at every start): while it is on, the main window shows the
 first frame with a processed photo of every animation it opens.
@@ -15,9 +16,9 @@ first frame with a processed photo of every animation it opens.
 The models folder (the aircraft models with their keypoint files) has its own path box
 and **…** button. Show Keypoints is a toggle (off at every start): while it is on, the
 main window draws the keypoints of the aircraft in the frame. The **…** next to it asks for
-the dialog that picks which ones (``keypoints_dialog.py``). Show rectangle above it is a
-toggle of its own (off at every start too): a rectangle around the keypoints of each aircraft,
-with or without the keypoints themselves.
+the dialog that picks which ones and makes polygons of them (``keypoints_dialog.py``). Show
+rectangle above it is a toggle of its own (off at every start too): a rectangle around the
+keypoints of each aircraft, with or without the keypoints themselves.
 
 The pager under the list shows ``‹ [2] / 151 · 15007 animations ›``: the page number is a
 field. A number and Enter jump to that page; Esc, a number outside the pages or leaving
@@ -26,12 +27,14 @@ the field put the current page back. Afterwards the focus goes to the list.
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QModelIndex, QPointF, QRect, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import (
     QColor,
     QFocusEvent,
+    QFont,
     QIntValidator,
     QKeyEvent,
     QMouseEvent,
@@ -57,15 +60,19 @@ from PySide6.QtWidgets import (
 
 from ai_mod_painter.core.library import PAGE_SIZE, list_animations, page, page_count
 from ai_mod_painter.core.review import read_approved, write_approved
+from ai_mod_painter.core.tags import TagsError, animation_grade, write_grade
 
 PATH_ROLE = Qt.ItemDataRole.UserRole + 1
 APPROVED_ROLE = Qt.ItemDataRole.UserRole + 2
 MARKED_ROLE = Qt.ItemDataRole.UserRole + 3
+GRADE_ROLE = Qt.ItemDataRole.UserRole + 4
 
 ROW_HEIGHT = 26
 ICON = 18
 TRASH_RIGHT = 4  # gap between the trash icon and the row's right edge
 ICON_GAP = 6
+READERS = 8
+"""Threads that read the files of a page: the first read of each takes some milliseconds."""
 
 GRAY = QColor(128, 128, 128, 45)
 GREEN = QColor(46, 160, 67, 120)
@@ -79,6 +86,11 @@ def trash_rect(row: QRect) -> QRect:
 def thumb_rect(row: QRect) -> QRect:
     trash = trash_rect(row)
     return QRect(trash.left() - ICON_GAP - ICON, trash.top(), ICON, ICON)
+
+
+def grade_rect(row: QRect) -> QRect:
+    thumb = thumb_rect(row)
+    return QRect(thumb.left() - ICON_GAP - ICON, thumb.top(), ICON, ICON)
 
 
 def _thumb_path(r: QRectF) -> QPainterPath:
@@ -126,7 +138,8 @@ class _AnimationDelegate(QStyledItemDelegate):
 
     def sizeHint(self, option, index) -> QSize:  # noqa: N802
         size = super().sizeHint(option, index)
-        return QSize(size.width() + 2 * ICON + ICON_GAP + 8, max(size.height(), ROW_HEIGHT))
+        # Not the width of the name, which is shortened: a narrow panel must not scroll sideways.
+        return QSize(6 * ICON, max(size.height(), ROW_HEIGHT))
 
     def paint(self, painter: QPainter, option, index: QModelIndex) -> None:
         approved = bool(index.data(APPROVED_ROLE))
@@ -152,8 +165,8 @@ class _AnimationDelegate(QStyledItemDelegate):
         color = palette.highlightedText().color() if selected else palette.text().color()
         painter.setPen(color)
         trash = trash_rect(row)
-        first_icon = thumb_rect(row)
-        text_width = first_icon.left() - row.left() - 10
+        grade = grade_rect(row)  # its place stays free without one: the names do not move
+        text_width = grade.left() - row.left() - 10
         text_rect = QRect(row.left() + 6, row.top(), text_width, row.height())
         elided = opt.fontMetrics.elidedText(text, Qt.TextElideMode.ElideMiddle, text_rect.width())
         align = Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft
@@ -162,7 +175,21 @@ class _AnimationDelegate(QStyledItemDelegate):
         self._paint_icon(painter, _trash_path(QRectF(trash).adjusted(1, 1, -1, -1)), marked, opt)
         thumb = QRectF(thumb_rect(row)).adjusted(1, 1, -1, -1)
         self._paint_icon(painter, _thumb_path(thumb), approved, opt)
+        value = index.data(GRADE_ROLE)
+        if value is not None:
+            self._paint_grade(painter, grade, value, opt)
         painter.restore()
+
+    @staticmethod
+    def _paint_grade(painter: QPainter, rect: QRect, value: int, opt) -> None:
+        painter.setPen(QPen(opt.palette.text().color(), 1.2))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRoundedRect(QRectF(rect).adjusted(1, 1, -1, -1), 4, 4)
+        font = QFont(opt.font)
+        font.setPixelSize(12)
+        font.setBold(True)
+        painter.setFont(font)
+        painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, str(value))
 
     @staticmethod
     def _paint_icon(painter: QPainter, path: QPainterPath, active: bool, opt) -> None:
@@ -307,7 +334,9 @@ class AnimationPanel(QWidget):
         )
         self.keypoints_button.toggled.connect(self.keypoints_toggled)
         self.select_keypoints_button = QPushButton("…")
-        self.select_keypoints_button.setToolTip("Choose which keypoints are drawn")
+        self.select_keypoints_button.setToolTip(
+            "Choose which keypoints are drawn and make polygons of them"
+        )
         self.select_keypoints_button.setFixedWidth(50)
         self.select_keypoints_button.clicked.connect(self.select_keypoints_clicked)
 
@@ -572,6 +601,23 @@ class AnimationPanel(QWidget):
                 return
         self._set_marked(path, marked)
 
+    def set_grade(self, frame_folder: Path, grade: int | None) -> bool:
+        """0 to 3: grade the image in a frame folder (``None``: take the grade away).
+
+        Returns ``False`` and reports why when that cannot be stored.
+        """
+        animation = Path(frame_folder).parent
+        try:
+            write_grade(frame_folder, grade)
+        except (OSError, TagsError) as error:
+            reason = getattr(error, "strerror", None) or error
+            self.error.emit(f"Cannot write the grade of {animation.name}: {reason}")
+            return False
+        item = self._item_of(animation)
+        if item is not None:
+            item.setData(GRADE_ROLE, animation_grade(animation))
+        return True
+
     def toggle_approved_selected(self) -> None:
         path = self.selected_animation()
         if path is not None:
@@ -664,10 +710,15 @@ class AnimationPanel(QWidget):
     def _fill(self, select: Path | None = None) -> None:
         self._list.blockSignals(True)
         self._list.clear()
-        for path in page(self._animations, self._page, PAGE_SIZE):
+        paths = page(self._animations, self._page, PAGE_SIZE)
+        with ThreadPoolExecutor(READERS) as readers:
+            approvals = readers.map(read_approved, paths)
+            grades = readers.map(animation_grade, paths)
+        for path, approved, grade in zip(paths, approvals, grades, strict=True):
             item = QListWidgetItem(path.name)
             item.setData(PATH_ROLE, path)
-            item.setData(APPROVED_ROLE, read_approved(path))
+            item.setData(APPROVED_ROLE, approved)
+            item.setData(GRADE_ROLE, grade)
             item.setData(MARKED_ROLE, path in self._marked)
             item.setToolTip(str(path))
             self._list.addItem(item)

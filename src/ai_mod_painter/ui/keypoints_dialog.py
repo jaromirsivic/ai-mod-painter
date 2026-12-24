@@ -1,61 +1,79 @@
-"""Which keypoints Show Keypoints draws: one checkbox per keypoint name.
+"""Which keypoints Show Keypoints draws, and the polygons made of them.
 
-There is no OK: every change is reported at once with ``unticked_changed``, so the picture
-behind the dialog follows. The dialog knows the names only from its caller.
+On the left a checkbox per keypoint name with a **+** that adds it to the polygon chosen on the
+right. There is no OK: every change is reported at once with ``unticked_changed`` or
+``polygons_changed``, so the picture behind the dialog follows, also while a color is being
+picked. The dialog does not block the main window: the names of the points can be read in the
+picture meanwhile. It knows the names and polygons only from its caller.
 """
 
 from __future__ import annotations
 
 from collections.abc import Collection, Sequence
+from dataclasses import replace
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
+    QColorDialog,
     QDialog,
     QHBoxLayout,
+    QLabel,
+    QListWidget,
+    QListWidgetItem,
     QPushButton,
     QScrollArea,
     QVBoxLayout,
     QWidget,
 )
 
+from ai_mod_painter.core.keypoint_polygons import KeypointPolygon, new_polygon
+
+SWATCH = QSize(28, 16)
+
+
+def swatch(fill: str, line: str | None = None) -> QIcon:
+    """A color over a checkered ground, which shows how transparent it is, with an edge."""
+    pixmap = QPixmap(SWATCH)
+    pixmap.fill(QColor("white"))
+    painter = QPainter(pixmap)
+    for x in range(0, SWATCH.width(), 4):
+        for y in range(x % 8, SWATCH.height(), 8):
+            painter.fillRect(x, y, 4, 4, QColor(170, 170, 170))
+    painter.fillRect(pixmap.rect(), QColor(fill))
+    if line is not None:
+        pen = QPen(QColor(line), 2)
+        pen.setJoinStyle(Qt.PenJoinStyle.MiterJoin)
+        painter.setPen(pen)
+        painter.drawRect(QRectF(pixmap.rect()).adjusted(1, 1, -1, -1))
+    painter.end()
+    return QIcon(pixmap)
+
 
 class KeypointsDialog(QDialog):
     unticked_changed = Signal(object)  # frozenset[str], only names of this dialog
+    polygons_changed = Signal(object)  # tuple[KeypointPolygon, ...]
 
     def __init__(
-        self, names: Sequence[str], unticked: Collection[str], parent: QWidget | None = None
+        self,
+        names: Sequence[str],
+        unticked: Collection[str],
+        polygons: Sequence[KeypointPolygon] = (),
+        parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Keypoints")
-        self.setModal(True)
         self.resize(620, 570)
+        self._polygons = list(polygons)
 
-        self.boxes: list[QCheckBox] = []
-        rows = QWidget()
-        rows_layout = QVBoxLayout(rows)
-        for name in names:
-            box = QCheckBox(name)
-            box.setChecked(name not in unticked)
-            box.toggled.connect(self._report)
-            rows_layout.addWidget(box)
-            self.boxes.append(box)
-        rows_layout.addStretch(1)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setWidget(rows)
-
-        self.all_button = QPushButton("All")
-        self.all_button.setToolTip("Tick every keypoint")
-        self.all_button.clicked.connect(lambda: self._set_all(True))
-        self.none_button = QPushButton("None")
-        self.none_button.setToolTip("Untick every keypoint")
-        self.none_button.clicked.connect(lambda: self._set_all(False))
+        self.all_button = self._button("All", "Tick every keypoint", lambda: self._set_all(True))
+        self.none_button = self._button(
+            "None", "Untick every keypoint", lambda: self._set_all(False)
+        )
         self.close_button = QPushButton("Close")
         self.close_button.clicked.connect(self.accept)
-        for button in (self.all_button, self.none_button):
-            button.setAutoDefault(False)  # Enter closes
-        self.close_button.setDefault(True)
+        self.close_button.setDefault(True)  # Enter closes
 
         buttons = QHBoxLayout()
         buttons.addWidget(self.all_button)
@@ -63,9 +81,83 @@ class KeypointsDialog(QDialog):
         buttons.addStretch(1)
         buttons.addWidget(self.close_button)
 
+        halves = QHBoxLayout()
+        halves.addWidget(self._make_names(names, unticked), 1)
+        halves.addLayout(self._make_polygons(), 1)
         layout = QVBoxLayout(self)
-        layout.addWidget(scroll, 1)
+        layout.addLayout(halves, 1)
         layout.addLayout(buttons)
+
+        self._show_polygons(0)
+
+    def _button(self, text: str, tip: str, clicked) -> QPushButton:
+        button = QPushButton(text)
+        button.setToolTip(tip)
+        button.setAutoDefault(False)
+        button.clicked.connect(lambda: clicked())
+        return button
+
+    def _make_names(self, names: Sequence[str], unticked: Collection[str]) -> QWidget:
+        self.boxes: list[QCheckBox] = []
+        self.add_buttons: list[QPushButton] = []
+        rows = QWidget()
+        rows_layout = QVBoxLayout(rows)
+        for name in names:
+            box = QCheckBox(name)
+            box.setChecked(name not in unticked)
+            box.toggled.connect(self._report)
+            add = self._button(
+                "+", "Add to the polygon chosen on the right", lambda name=name: self._add(name)
+            )
+            add.setFixedSize(26, 22)
+            row = QHBoxLayout()
+            row.addWidget(box, 1)
+            row.addWidget(add)
+            rows_layout.addLayout(row)
+            self.boxes.append(box)
+            self.add_buttons.append(add)
+        rows_layout.addStretch(1)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setWidget(rows)
+        return scroll
+
+    def _make_polygons(self) -> QVBoxLayout:
+        self.polygon_list = QListWidget()
+        self.polygon_list.setIconSize(SWATCH)
+        self.polygon_list.currentRowChanged.connect(lambda _row: self._show_points(0))
+        self.new_button = self._button("New", "Start another polygon", self._new)
+        self.delete_button = self._button("Delete", "Delete the chosen polygon", self._delete)
+
+        self.point_list = QListWidget()
+        self.point_list.currentRowChanged.connect(lambda _row: self._enable_buttons())
+        self.up_button = self._button("▲", "Move the point up", lambda: self._move(-1))
+        self.down_button = self._button("▼", "Move the point down", lambda: self._move(1))
+        self.remove_button = self._button(
+            "Remove", "Take the point out of the polygon", self._remove
+        )
+
+        self.line_button = self._button(
+            "Line…", "Color and transparency of the lines", lambda: self._pick_color("line")
+        )
+        self.fill_button = self._button(
+            "Fill…", "Color and transparency of the area", lambda: self._pick_color("fill")
+        )
+        for button in (self.line_button, self.fill_button):
+            button.setIconSize(SWATCH)
+
+        layout = QVBoxLayout()
+        layout.addWidget(QLabel("Polygons"))
+        layout.addWidget(self.polygon_list, 2)
+        layout.addLayout(_row(self.new_button, self.delete_button))
+        layout.addWidget(QLabel("Points, joined in this order"))
+        layout.addWidget(self.point_list, 3)
+        layout.addLayout(_row(self.up_button, self.down_button, self.remove_button))
+        layout.addLayout(_row(self.line_button, self.fill_button))
+        return layout
+
+    # --- checkboxes --------------------------------------------------------------------
 
     def unticked(self) -> frozenset[str]:
         return frozenset(box.text() for box in self.boxes if not box.isChecked())
@@ -82,3 +174,114 @@ class KeypointsDialog(QDialog):
 
     def _report(self) -> None:
         self.unticked_changed.emit(self.unticked())
+
+    # --- polygons ----------------------------------------------------------------------
+
+    def polygons(self) -> tuple[KeypointPolygon, ...]:
+        return tuple(self._polygons)
+
+    def _chosen(self) -> KeypointPolygon | None:
+        row = self.polygon_list.currentRow()
+        return self._polygons[row] if 0 <= row < len(self._polygons) else None
+
+    def _change(self, polygon: KeypointPolygon, point: int) -> None:
+        """Put ``polygon`` in the place of the chosen one, choose its ``point`` and report."""
+        row = self.polygon_list.currentRow()
+        self._polygons[row] = polygon
+        self._show_polygons(row, point)
+        self.polygons_changed.emit(self.polygons())
+
+    def _new(self) -> None:
+        self._polygons.append(new_polygon(self._polygons))
+        self._show_polygons(len(self._polygons) - 1)
+        self.polygons_changed.emit(self.polygons())
+
+    def _delete(self) -> None:
+        row = self.polygon_list.currentRow()
+        del self._polygons[row]
+        self._show_polygons(min(row, len(self._polygons) - 1))
+        self.polygons_changed.emit(self.polygons())
+
+    def _add(self, name: str) -> None:
+        polygon = self._chosen()
+        if polygon is None:
+            self._polygons.append(new_polygon(self._polygons))
+            self._show_polygons(len(self._polygons) - 1)
+            polygon = self._polygons[-1]
+        self._change(replace(polygon, points=(*polygon.points, name)), len(polygon.points))
+
+    def _remove(self) -> None:
+        polygon, row = self._chosen(), self.point_list.currentRow()
+        points = polygon.points[:row] + polygon.points[row + 1 :]
+        self._change(replace(polygon, points=points), min(row, len(points) - 1))
+
+    def _move(self, by: int) -> None:
+        polygon, row = self._chosen(), self.point_list.currentRow()
+        points = list(polygon.points)
+        points.insert(row + by, points.pop(row))
+        self._change(replace(polygon, points=tuple(points)), row + by)
+
+    def _pick_color(self, which: str) -> None:
+        """Ask for the color of the ``line`` or ``fill``; every color tried shows at once."""
+        before = getattr(self._chosen(), which)
+
+        def use(color: str) -> None:
+            self._change(replace(self._chosen(), **{which: color}), self.point_list.currentRow())
+
+        picker = QColorDialog(self)
+        picker.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        picker.setOption(QColorDialog.ColorDialogOption.ShowAlphaChannel)
+        picker.setCurrentColor(QColor(before))  # after the option, else its alpha is lost
+        picker.setWindowTitle("Line color" if which == "line" else "Fill color")
+        picker.currentColorChanged.connect(
+            lambda color: use(color.name(QColor.NameFormat.HexArgb).upper())
+        )
+        picker.rejected.connect(lambda: use(before))
+        picker.open()
+
+    def _show_polygons(self, chosen: int, point: int = 0) -> None:
+        self.polygon_list.blockSignals(True)
+        self.polygon_list.clear()
+        for number, polygon in enumerate(self._polygons, start=1):
+            count = len(polygon.points)
+            text = f"Polygon {number}  ({count} point{'' if count == 1 else 's'})"
+            QListWidgetItem(swatch(polygon.fill, polygon.line), text, self.polygon_list)
+        self.polygon_list.setCurrentRow(chosen)
+        self.polygon_list.blockSignals(False)
+        self._show_points(point)
+
+    def _show_points(self, chosen: int) -> None:
+        polygon = self._chosen()
+        self.point_list.blockSignals(True)
+        self.point_list.clear()
+        if polygon is not None:
+            self.point_list.addItems(
+                [f"{number}  {name}" for number, name in enumerate(polygon.points, start=1)]
+            )
+            self.point_list.setCurrentRow(chosen)
+        self.point_list.blockSignals(False)
+        for button, color in (
+            (self.line_button, polygon.line if polygon else None),
+            (self.fill_button, polygon.fill if polygon else None),
+        ):
+            button.setIcon(swatch(color) if color else QIcon())
+            button.setEnabled(color is not None)
+        self._enable_buttons()
+
+    def _enable_buttons(self) -> None:
+        polygon = self._chosen()
+        points = polygon.points if polygon is not None else ()
+        row = self.point_list.currentRow()
+        self.delete_button.setEnabled(polygon is not None)
+        self.up_button.setEnabled(row > 0)
+        self.down_button.setEnabled(0 <= row < len(points) - 1)
+        self.remove_button.setEnabled(row >= 0)
+        for box, add in zip(self.boxes, self.add_buttons, strict=True):
+            add.setEnabled(box.text() not in points)
+
+
+def _row(*widgets: QWidget) -> QHBoxLayout:
+    row = QHBoxLayout()
+    for widget in widgets:
+        row.addWidget(widget)
+    return row

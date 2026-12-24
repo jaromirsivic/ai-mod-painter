@@ -1,8 +1,13 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import QColorDialog
 
+from ai_mod_painter.core.keypoint_polygons import KeypointPolygon
 from ai_mod_painter.ui.keypoints_dialog import KeypointsDialog
 
 NAMES = ["NOSE", "WING", "TAIL"]
@@ -24,7 +29,7 @@ def test_every_name_has_a_checkbox_and_starts_as_given(make_dialog):
     dialog = make_dialog({"WING", "UNKNOWN"})
     assert [box.text() for box in dialog.boxes] == NAMES
     assert [box.isChecked() for box in dialog.boxes] == [True, False, True]
-    assert dialog.isModal() and dialog.reports == []
+    assert not dialog.isModal() and dialog.reports == []
 
 
 def test_every_click_is_reported_at_once(make_dialog):
@@ -55,3 +60,109 @@ def test_escape_and_enter_close_it_and_keep_the_choice(qtbot, make_dialog, key):
     qtbot.keyClick(dialog, key)
     assert not dialog.isVisible()
     assert dialog.reports == [{"WING"}]
+
+
+# --- polygons -------------------------------------------------------------------------------
+
+WING = KeypointPolygon(("NOSE", "WING", "TAIL"), "#FF102030", "#4D405060")
+OTHER = KeypointPolygon(("ELSEWHERE",), "#FFFFFFFF", "#80FFFFFF")
+
+
+@pytest.fixture
+def make_polygons(qtbot):
+    def create(*polygons):
+        dialog = KeypointsDialog(NAMES, (), polygons)
+        qtbot.addWidget(dialog)
+        dialog.reports = []
+        dialog.polygons_changed.connect(dialog.reports.append)
+        return dialog
+
+    return create
+
+
+def points(dialog):
+    return [dialog.point_list.item(i).text().split()[1] for i in range(dialog.point_list.count())]
+
+
+def test_without_polygons_only_new_and_plus_can_be_used(make_polygons):
+    dialog = make_polygons()
+    for button in (
+        dialog.delete_button,
+        dialog.up_button,
+        dialog.down_button,
+        dialog.remove_button,
+        dialog.line_button,
+        dialog.fill_button,
+    ):
+        assert not button.isEnabled()
+    assert dialog.new_button.isEnabled() and all(b.isEnabled() for b in dialog.add_buttons)
+
+
+def test_plus_starts_a_polygon_and_adds_in_the_order_of_the_clicks(make_polygons):
+    dialog = make_polygons()
+    for i in (2, 0):
+        dialog.add_buttons[i].click()
+    (polygon,) = dialog.polygons()
+    assert polygon.points == ("TAIL", "NOSE") and points(dialog) == ["TAIL", "NOSE"]
+    assert [button.isEnabled() for button in dialog.add_buttons] == [False, True, False]
+    assert [len(report[0].points) for report in dialog.reports] == [1, 2]
+    assert dialog.unticked() == frozenset()
+
+
+def test_new_starts_another_polygon_which_gets_the_points(make_polygons):
+    dialog = make_polygons(WING)
+    dialog.new_button.click()
+    dialog.add_buttons[1].click()
+    first, second = dialog.polygons()
+    assert first == WING and second.points == ("WING",) and second.line != WING.line
+    dialog.polygon_list.setCurrentRow(0)
+    assert points(dialog) == ["NOSE", "WING", "TAIL"]
+    assert not any(button.isEnabled() for button in dialog.add_buttons)
+
+
+def test_points_are_moved_and_removed(make_polygons):
+    dialog = make_polygons(WING)
+    assert not dialog.up_button.isEnabled() and dialog.down_button.isEnabled()
+    dialog.down_button.click()
+    assert points(dialog) == ["WING", "NOSE", "TAIL"] and dialog.point_list.currentRow() == 1
+    dialog.down_button.click()
+    assert points(dialog) == ["WING", "TAIL", "NOSE"] and not dialog.down_button.isEnabled()
+    dialog.up_button.click()
+    assert points(dialog) == ["WING", "NOSE", "TAIL"]
+    dialog.remove_button.click()
+    assert points(dialog) == ["WING", "TAIL"] and dialog.add_buttons[0].isEnabled()
+    dialog.remove_button.click()
+    dialog.remove_button.click()
+    assert points(dialog) == [] and not dialog.remove_button.isEnabled()
+    assert dialog.reports[-1] == dialog.polygons() and len(dialog.reports) == 6
+
+
+def test_delete_takes_the_chosen_polygon_and_chooses_its_neighbour(make_polygons):
+    dialog = make_polygons(WING, OTHER)
+    dialog.polygon_list.setCurrentRow(1)
+    assert points(dialog) == ["ELSEWHERE"]  # a name of other models is kept
+    dialog.delete_button.click()
+    assert dialog.polygons() == (WING,) and dialog.polygon_list.currentRow() == 0
+    dialog.delete_button.click()
+    assert dialog.polygons() == () and points(dialog) == []
+    assert not dialog.delete_button.isEnabled() and dialog.reports == [(WING,), ()]
+
+
+@pytest.mark.parametrize("which", ["line", "fill"])
+@pytest.mark.parametrize("keep", [True, False])
+def test_a_color_shows_while_it_is_picked_and_cancel_takes_it_back(make_polygons, which, keep):
+    dialog = make_polygons(OTHER, WING)
+    dialog.show()
+    dialog.polygon_list.setCurrentRow(1)
+    dialog.point_list.setCurrentRow(2)
+    getattr(dialog, f"{which}_button").click()
+    picker = dialog.findChild(QColorDialog)
+    assert picker.testOption(QColorDialog.ColorDialogOption.ShowAlphaChannel)
+    assert picker.currentColor() == QColor(getattr(WING, which))
+    picker.setCurrentColor(QColor(1, 2, 3, 64))
+    changed = replace(WING, **{which: "#40010203"})
+    assert dialog.polygons() == (OTHER, changed) and dialog.reports[-1] == (OTHER, changed)
+    assert dialog.point_list.currentRow() == 2
+    picker.accept() if keep else picker.reject()
+    assert dialog.polygons() == (OTHER, changed if keep else WING)
+    assert dialog.reports[-1] == dialog.polygons()

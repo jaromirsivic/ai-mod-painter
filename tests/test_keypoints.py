@@ -23,6 +23,7 @@ from ai_mod_painter.core.keypoints import (
     parse_mesh,
     parse_samples,
     project,
+    project_polygons,
     read_scene,
     read_weather_time,
     scene_frames,
@@ -522,3 +523,73 @@ def test_without_a_model_the_distance_goes_to_the_position(models):
     models("jet", [sample(0.0)])  # no points
     library = KeypointLibrary(models.folder)
     assert aircraft_distances(scene, library) == {"aircraft-01": pytest.approx(5)}
+
+
+# --- names and polygons ---------------------------------------------------------------------
+
+
+def names_of(result):
+    return [label.name for label in result.labels]
+
+
+def test_every_drawn_name_has_a_label_also_at_one_place(models):
+    models("jet", [sample(0.0, ("M0", 1, 0, 0, 0), ("M1", 1, 0, 0, 0), ("S", 1, 0, 0, 2.0))])
+    library, scene = KeypointLibrary(models.folder), scene_of(plane())
+    result = project(scene, library, SIZE)
+    assert names_of(result) == ["M0", "M1", "S"]
+    assert len({(label.x, label.y) for label in result.labels}) == 1  # the sphere at its centre
+    assert names_of(project(scene, library, SIZE, skip={"M0", "S"})) == ["M1"]
+
+
+def test_labels_of_several_aircraft_keep_the_order_of_the_file(models):
+    models("jet", [sample(0.0, ("A", 0, 0, 0, 0), ("B", 1, 0, 0, 0))])
+    scene = scene_of(plane(), plane(at=(5, 0, -50)))
+    assert names_of(project(scene, KeypointLibrary(models.folder), SIZE)) == ["A", "A", "B", "B"]
+
+
+def test_a_pinned_name_is_a_dot_although_skipped(models):
+    models("jet", [sample(0.0, ("A", 0, 0, 0, 0), ("B", 1, 0, 0, 0), ("S", 2, 0, 0, 1.0))])
+    models.mesh("jet", wall(1.0))
+    library, scene = KeypointLibrary(models.folder), scene_of(plane())
+    every = {"A", "B", "S"}
+    result = project(scene, library, SIZE, skip=every, pinned={"B", "S"})
+    assert names_of(result) == ["B", "S"] and result.spheres == []
+    assert len(result.dots) == 2 and hidden(result)[0] is True
+    assert result.boxes == project(scene, library, SIZE).boxes
+    ticked = project(scene, library, SIZE, pinned={"S"})
+    assert len(ticked.dots) == 3 and len(ticked.spheres) == 1
+
+
+def test_a_polygon_joins_its_points_in_order_and_closes(models):
+    points = [("A", 0, 0, 0, 0), ("B", 1, 0, 0, 0), ("C", 1, 1, 0, 0), ("D", 0, 1, 0, 0)]
+    models("jet", [sample(0.0, *points)])
+    library, scene = KeypointLibrary(models.folder), scene_of(plane())
+    at = dict(zip("ABCD", positions(project(scene, library, SIZE)), strict=True))
+    ((area,), (line,), alone, empty, missing) = project_polygons(
+        scene, library, SIZE, [["C", "A", "B", "X"], ["A", "X", "D"], ["B"], [], ["X", "Y"]]
+    )
+    assert area.corners == [at["C"], at["A"], at["B"]]
+    assert area.lines == [[at["C"], at["A"], at["B"], at["C"]]]
+    assert line.corners == [] and line.lines == [[at["A"], at["D"]]]
+    assert alone == empty == missing == []
+
+
+def test_every_aircraft_has_its_own_area_and_a_missing_model_none(models):
+    models("jet", [sample(0.0, ("A", 0, 0, 0, 0), ("B", 1, 0, 0, 0), ("C", 1, 1, 0, 0))])
+    scene = scene_of(plane(), plane("unknown"), plane(at=(9, 0, -50)))
+    (areas,) = project_polygons(scene, KeypointLibrary(models.folder), SIZE, [["A", "B", "C"]])
+    assert len(areas) == 2 and areas[0].corners[0][0] < areas[1].corners[0][0]
+
+
+def test_a_polygon_is_cut_at_the_camera(models):
+    # B lies behind the camera, straight to the right of the others.
+    models("jet", [sample(0.0, ("A", 0, 0, 0, 0), ("B", 5, 0, 60, 0), ("C", 0, 1, 0, 0))])
+    library, scene = KeypointLibrary(models.folder), scene_of(plane())
+    ((area,),) = project_polygons(scene, library, SIZE, [["A", "B", "C"]])
+    a, c = positions(project(scene, library, SIZE))
+    assert len(area.corners) == 4 and area.corners[0] == a and area.corners[3] == c
+    ((line,),) = [area.lines]
+    assert line[1:3] == [c, a] and line[0] != line[-1]  # no line along the cut
+    assert min(line[0][0], line[-1][0]) > 10 * SIZE[0]  # to the right, not mirrored
+    behind = scene_of(plane(at=(0, 0, 50)))
+    assert project_polygons(behind, library, SIZE, [["A", "B", "C"]]) == [[]]
