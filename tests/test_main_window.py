@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QEvent, QPoint, QSettings, Qt
-from PySide6.QtGui import QColor, QMouseEvent
+from PySide6.QtGui import QColor, QKeyEvent, QMouseEvent
 from PySide6.QtWidgets import QApplication, QLineEdit
 
 from ai_mod_painter.core.aircraft_mask import PALETTE
@@ -626,7 +626,7 @@ def test_reload_button_goes_to_page_one_and_clears_marks_f5_keeps_both(qtbot, wi
     panel.toggle_marked(root / "anim120")
     make_tree({"anim150/": None})
 
-    window.reload()  # F5
+    window.reload()  # Ctrl+R
     assert panel.current_page == 1
     assert panel.is_marked(root / "anim120")
     assert len(panel.animations) == 151
@@ -2281,3 +2281,190 @@ def test_the_mask_stays_on_for_the_next_animation_and_starts_off(qtbot, window, 
     assert window.layers.mask_button.isChecked()
     assert pixel(window, 0, 3) == BLUE
     assert "no images of single aircraft" in window.message_label.text()
+
+
+# --- zoom to an aircraft ------------------------------------------------------------------
+
+
+def aircraft_scene(*places):
+    """Jets at (x, metres ahead)."""
+    data = json.loads(scene_json())
+    (jet,) = data["aircraft"]
+    data["aircraft"] = [
+        jet
+        | {"id": f"a-{i}", "position": [[1, 0, 0, x], [0, 1, 0, 0], [0, 0, 1, -z], [0, 0, 0, 1]]}
+        for i, (x, z) in enumerate(places)
+    ]
+    return json.dumps(data)
+
+
+@pytest.fixture
+def wide_jets(models_dir):
+    """The jet is 2 m wide and 1 m high."""
+    points = [
+        {"name": "A", "x": -1, "y": -0.5, "z": 0, "r": 0},
+        {"name": "B", "x": 1, "y": 0.5, "z": 0, "r": 0},
+    ]
+    path = models_dir / "jet" / "keypoints-simple.json"
+    path.write_text(json.dumps([{"bend_deg": 0.0, "keypoints": points}]), encoding="utf-8")
+    return models_dir
+
+
+def jets_tree(make_tree, name="anim", scenes=None):
+    """frame0: two jets, the second one nearer; frame1: one, partly beside; frame2: no scene."""
+    if scenes is None:
+        scenes = [aircraft_scene((-5, 20), (4, 10)), aircraft_scene((10, 10)), None]
+    spec = {}
+    for i, scene in enumerate(scenes):
+        for layer in ("base.png", "top.png"):
+            spec[f"{name}/frame{i}/{layer}"] = {"size": (400, 200), "color": BLUE}
+        if scene is not None:
+            spec[f"{name}/frame{i}/scene.json"] = scene
+    return make_tree(spec)
+
+
+def gaps(window, number):
+    """The free part of the view on each side of an aircraft: left, right, top, bottom."""
+    view, box = window.view, window._aircraft_boxes[number - 1]
+    size = view.viewport().size()
+    a, b = view.mapFromScene(box.left, box.top), view.mapFromScene(box.right, box.bottom)
+    return (
+        a.x() / size.width(),
+        1 - b.x() / size.width(),
+        a.y() / size.height(),
+        1 - b.y() / size.height(),
+    )
+
+
+def is_fitted(window, number):
+    left, right, top, bottom = gaps(window, number)
+    assert left == pytest.approx(right, abs=0.005) and top == pytest.approx(bottom, abs=0.005)
+    return min(left, top) == pytest.approx(0.1, abs=0.005)
+
+
+def show(qtbot, window, index):
+    window.set_frame(index)
+    qtbot.waitUntil(lambda: window.shown_index == index, timeout=5000)
+
+
+def whole_zoom(window):
+    size = window.view.viewport().size()
+    return pytest.approx(min((size.width() - 4) / 400, (size.height() - 4) / 200))
+
+
+def test_f1_zooms_to_the_nearest_aircraft_and_again_shows_everything(
+    qtbot, window, make_tree, wide_jets
+):
+    window.animations.set_models_folder(wide_jets)
+    open_first(qtbot, window, jets_tree(make_tree))
+    buttons = window.master.aircraft_buttons
+    assert [button.isEnabled() for button in buttons] == [True, True, False, False, False, False]
+    assert [box.left > 200 for box in window._aircraft_boxes] == [True, False]  # 10 m, then 20 m
+
+    qtbot.keyClick(window.view, Qt.Key.Key_F1)
+    assert buttons[0].isChecked() and is_fitted(window, 1)
+    buttons[1].click()
+    assert [button.isChecked() for button in buttons[:2]] == [False, True] and is_fitted(window, 2)
+    before = window.view.zoom()
+    qtbot.keyClick(window.view, Qt.Key.Key_F3)  # no such aircraft
+    assert window.view.zoom() == before and window.master.aircraft() == 2
+
+    qtbot.keyClick(window.animations._path, Qt.Key.Key_F2)  # also from a text field
+    assert not any(button.isChecked() for button in buttons)
+    assert window.view.zoom() == whole_zoom(window)
+
+
+def test_a_pressed_aircraft_is_followed_through_the_frames(qtbot, window, make_tree, wide_jets):
+    window.animations.set_models_folder(wide_jets)
+    open_first(qtbot, window, jets_tree(make_tree))
+    buttons = window.master.aircraft_buttons
+    buttons[0].click()
+    show(qtbot, window, 1)
+    assert not window._aircraft_boxes[0].complete and is_fitted(window, 1)  # beside the image
+
+    buttons[0].click()
+    show(qtbot, window, 0)
+    buttons[1].click()
+    show(qtbot, window, 1)  # only one aircraft: everything is shown, the choice stays
+    assert not buttons[1].isEnabled() and buttons[1].isChecked()
+    assert window.view.zoom() == whole_zoom(window)
+    show(qtbot, window, 2)
+    assert not any(button.isEnabled() for button in buttons)
+    show(qtbot, window, 0)
+    assert buttons[1].isEnabled() and is_fitted(window, 2)
+
+
+def test_the_mouse_changes_the_zoom_until_the_next_frame(qtbot, window, make_tree, wide_jets):
+    window.animations.set_models_folder(wide_jets)
+    open_first(qtbot, window, jets_tree(make_tree))
+    window.master.aircraft_buttons[0].click()
+    window.resize(1300, 700)
+    assert is_fitted(window, 1)  # the size of the view changed
+
+    window.view.zoom_by_steps(-3)
+    zoom = window.view.zoom()
+    window.resize(1200, 800)
+    window.layers.toggle_visible("top.png")  # the same frame drawn again
+    qtbot.waitUntil(lambda: window.shown_index == 0, timeout=5000)
+    assert window.view.zoom() == zoom and window.master.aircraft() == 1
+    show(qtbot, window, 1)
+    assert is_fitted(window, 1)
+
+
+def test_another_animation_zooms_to_the_same_aircraft(qtbot, window, make_tree, wide_jets):
+    window.animations.set_models_folder(wide_jets)
+    jets_tree(make_tree)
+    root = jets_tree(make_tree, "bnim", [aircraft_scene((0, 16), (1, 14))])
+    open_first(qtbot, window, root)
+    window.master.aircraft_buttons[0].click()
+    zoom = window.view.zoom()
+    with qtbot.waitSignal(window.animation_loaded, timeout=5000):
+        window.animations.select_row(1)
+    qtbot.waitUntil(lambda: window.shown_index == 0, timeout=5000)
+    assert window.view.zoom() > zoom and is_fitted(window, 1)
+
+
+def test_the_aircraft_buttons_need_the_models_folder(qtbot, window, make_tree, wide_jets):
+    open_first(qtbot, window, jets_tree(make_tree))
+    buttons = window.master.aircraft_buttons
+    assert not any(button.isEnabled() for button in buttons)
+    qtbot.keyClick(window.view, Qt.Key.Key_F1)
+    assert window.master.aircraft() is None
+    window.animations.set_models_folder(wide_jets)
+    assert buttons[1].isEnabled()
+    window._close_animation()
+    assert not any(button.isEnabled() for button in buttons)
+
+
+def test_the_aircraft_buttons_stand_in_two_rows_before_the_prompts(window):
+    master = window.master
+    places = [b.mapTo(master, QPoint(0, 0)) for b in master.aircraft_buttons]
+    assert len({p.y() for p in places[:3]}) == 1 and len({p.y() for p in places[3:]}) == 1
+    assert places[3].y() > places[0].y() and places[0].x() == places[3].x()
+    assert places[0].x() < places[1].x() < places[2].x()
+    assert master.spread_label.geometry().right() < places[0].x()
+    assert places[2].x() + master.aircraft_buttons[2].width() < master.prompt_combo.x()
+
+
+def test_a_held_key_presses_once(window):
+    window.master.set_aircraft_count(1)
+    for repeated in (False, True, True):
+        event = QKeyEvent(
+            QEvent.Type.KeyPress,
+            Qt.Key.Key_F1,
+            Qt.KeyboardModifier.NoModifier,
+            "",
+            repeated,
+        )
+        QApplication.sendEvent(window.view, event)
+    assert window.master.aircraft() == 1
+
+
+def test_ctrl_r_reloads_and_f5_does_not(qtbot, window, monkeypatch):
+    calls = []
+    monkeypatch.setattr(window.animations, "reload_root", lambda: calls.append(1))
+    window.activateWindow()
+    qtbot.keyClick(window.view, Qt.Key.Key_F5)
+    assert calls == []
+    qtbot.keyClick(window.view, Qt.Key.Key_R, Qt.KeyboardModifier.ControlModifier)
+    assert calls == [1]

@@ -8,6 +8,9 @@ frame over the image shown. The slider follows every newly shown frame; dragging
 changes only them. The names unticked in the dialog of the … button (``keypoints_dialog.py``)
 are not drawn; they are saved at every change and hold for every aircraft.
 
+F1 to F6 (the buttons in the bar) zoom to an aircraft of the frame shown, F1 to the nearest one,
+and do it again for every new frame while pressed. The mouse can change the zoom until then.
+
 The status line names the pixel under the cursor and, when the frame shown has
 ``render.z.png`` (loaded even while hidden), its distance from the camera.
 
@@ -36,6 +39,7 @@ from PySide6.QtCore import (
     QEvent,
     QObject,
     QPoint,
+    QRectF,
     QRunnable,
     QSettings,
     Qt,
@@ -65,8 +69,10 @@ from ai_mod_painter.core.focus import refocus
 from ai_mod_painter.core.image_cache import ImageCache
 from ai_mod_painter.core.keypoints import (
     SCENE_FILE,
+    Box,
     KeypointError,
     KeypointLibrary,
+    aircraft_boxes,
     aircraft_distances,
     project,
     read_scene,
@@ -106,10 +112,14 @@ from ai_mod_painter.ui.animation_panel import AnimationPanel
 from ai_mod_painter.ui.image_view import ImageView, format_zoom
 from ai_mod_painter.ui.keypoints_dialog import KeypointsDialog
 from ai_mod_painter.ui.layers_panel import DEFAULT_MODE, LayersPanel
-from ai_mod_painter.ui.master_bar import MasterBar
+from ai_mod_painter.ui.master_bar import AIRCRAFT_BUTTONS, MasterBar
 
 ERROR_COLOR = "#c0392b"
 INFO_COLOR = "#2e9e4f"
+
+AIRCRAFT_MARGIN = 0.1
+"""The part of the image area kept free on each side of an aircraft zoomed to."""
+AIRCRAFT_KEYS = [Qt.Key(Qt.Key.Key_F1 + i) for i in range(AIRCRAFT_BUTTONS)]
 
 FPS = 10
 FRAME_INTERVAL_MS = 1000 // FPS
@@ -244,6 +254,10 @@ class MainWindow(QMainWindow):
         self._notes: dict[str, str] = {}
         """What the status line says about the keypoints, the focus and the mask."""
         self._fit_pending = False
+        self._aircraft_boxes: list[Box] = []
+        """The rectangles of the aircraft in the frame shown, nearest first (F1 to F6)."""
+        self._zoomed_frame: Path | None = None
+        """The frame the zoom was last set for; another one zooms to its aircraft again."""
         self._keypoint_library: KeypointLibrary | None = None
         self._unticked_keypoints: frozenset[str] = frozenset()
         """The names Show Keypoints leaves out; saved, so a new name is drawn."""
@@ -301,6 +315,7 @@ class MainWindow(QMainWindow):
         self.master.add_clicked.connect(self.add_prompt)
         self.master.focus_toggled.connect(self._on_focus_toggled)
         self.master.focus_changed.connect(self._on_focus_changed)
+        self.master.aircraft_changed.connect(self._zoom_to_aircraft)
 
         self.view = ImageView()
         self.view.zoom_changed.connect(self._on_zoom_changed)
@@ -354,7 +369,7 @@ class MainWindow(QMainWindow):
         open_action.triggered.connect(self.animations.browse)
         file_menu.addAction(open_action)
         reload_action = QAction("&Reload", self)
-        reload_action.setShortcut(QKeySequence(Qt.Key.Key_F5))
+        reload_action.setShortcut(QKeySequence("Ctrl+R"))  # F5 is aircraft 5
         reload_action.triggered.connect(self.reload)
         file_menu.addAction(reload_action)
         file_menu.addSeparator()
@@ -478,6 +493,7 @@ class MainWindow(QMainWindow):
         self.layers.set_layers([])
         self.layers.set_size_warning(None)
         self.view.set_image(None)
+        self._update_aircraft()
         self.load_prompts()
         self._update_keypoints()
         self._update_status()
@@ -498,14 +514,14 @@ class MainWindow(QMainWindow):
         self._scan_pool.start(_Task(token, lambda: _scan(Path(path)), self._scan_signals))
 
     def reload(self) -> None:
-        """F5: list the root again and rescan the open animation (new frames and files)."""
+        """Ctrl+R: list the root again and rescan the open animation (new frames and files)."""
         self.cancel_batch()
         self.animations.reload_root()
         self._rescan_open()
         self.load_prompts()
 
     def reload_all(self) -> None:
-        """The Reload button: like F5, but clears the deletion marks and goes to page 1."""
+        """The Reload button: like Ctrl+R, but clears the deletion marks and goes to page 1."""
         self.cancel_batch()
         self.animations.reload_all()
         self._rescan_open()
@@ -595,6 +611,7 @@ class MainWindow(QMainWindow):
             self._drop_focus()
             self._drop_mask()
             self.view.set_image(None)
+            self._update_aircraft()
             self._update_keypoints()
             self.view.set_message("No images in this animation")
             self._update_status()
@@ -648,6 +665,9 @@ class MainWindow(QMainWindow):
         self._settings.setValue("models_folder", str(folder) if folder is not None else "")
         self._keypoint_library = KeypointLibrary(folder) if folder is not None else None
         self._update_keypoints()
+        self._update_aircraft()
+        if self.master.aircraft() is not None:
+            self._zoom_to_aircraft()
         if self.layers.mask_button.isChecked():  # the models give the centres of the aircraft
             self._on_layers_changed()
 
@@ -777,6 +797,32 @@ class MainWindow(QMainWindow):
             self.view.clear_keypoints()
         self._set_note("keypoints", message)
 
+    # --- zoom to an aircraft -----------------------------------------------------------
+
+    def _update_aircraft(self) -> None:
+        """Find the aircraft in the frame shown and enable their buttons."""
+        self._aircraft_boxes = []
+        library, image = self._keypoint_library, self._image
+        if library is not None and image is not None and self._shown_index is not None:
+            try:
+                scene = read_scene(self._animation.frames[self._shown_index].path)
+                if scene is not None:
+                    size = (image.width(), image.height())
+                    self._aircraft_boxes = aircraft_boxes(scene, library, size)
+            except KeypointError:
+                pass  # no aircraft to zoom to; Show Keypoints and Show rectangle say why
+        self.master.set_aircraft_count(len(self._aircraft_boxes))
+
+    def _zoom_to_aircraft(self) -> None:
+        """Zoom to the chosen aircraft; without a choice or without it, to the whole image."""
+        number = self.master.aircraft()
+        if number is None or number > len(self._aircraft_boxes):
+            self.view.fit()
+            return
+        box = self._aircraft_boxes[number - 1]
+        rect = QRectF(box.left, box.top, box.right - box.left, box.bottom - box.top)
+        self.view.fit_rect(rect, AIRCRAFT_MARGIN)
+
     # --- frames ------------------------------------------------------------------------
 
     @property
@@ -843,10 +889,14 @@ class MainWindow(QMainWindow):
         image = self._with_mask(image)
         self._image = image
         self.view.set_image(image)
-        if self._fit_pending and image is not None:
-            self._fit_pending = False
-            self.view.fit()
         self._shown_index = self._index
+        self._update_aircraft()
+        if image is not None:
+            follow = self.master.aircraft() is not None and frame.path != self._zoomed_frame
+            if self._fit_pending or follow:
+                self._zoom_to_aircraft()
+            self._fit_pending = False
+            self._zoomed_frame = frame.path
         if frame.path != self._keypoint_follows:
             self._follow_shown_frame()
         self._update_keypoints()
@@ -1400,8 +1450,8 @@ class MainWindow(QMainWindow):
     # --- keys ----------------------------------------------------------------------------
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
-        """Window-wide keys: arrows, A, D, S, M, Alt+S and Ctrl+Space, whatever widget has
-        the focus.
+        """Window-wide keys: arrows, A, D, S, M, F1 to F6, Alt+S and Ctrl+Space, whatever
+        widget has the focus.
 
         Text fields keep the arrows and letters; popups and dialogs are left alone. While
         Alt+S runs, Esc and these keys only stop it.
@@ -1442,7 +1492,13 @@ class MainWindow(QMainWindow):
             return self.toggle_aircraft_layer
         if self._is_batch_key(event):
             return self.start_batch
-        if in_text_field or modifiers != Qt.KeyboardModifier.NoModifier:
+        if modifiers != Qt.KeyboardModifier.NoModifier:
+            return None
+        if key in AIRCRAFT_KEYS:
+            if event.isAutoRepeat():  # held down: one press, not on and off
+                return lambda: None
+            return lambda: self.master.toggle_aircraft(AIRCRAFT_KEYS.index(key) + 1)
+        if in_text_field:
             return None
         return {
             Qt.Key.Key_Up: lambda: self.animations.select_next(-1),

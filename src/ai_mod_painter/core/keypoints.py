@@ -45,7 +45,7 @@ import math
 import os
 from collections import OrderedDict
 from collections.abc import Collection, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 
@@ -463,15 +463,15 @@ def _centre(aircraft: SceneAircraft, library: KeypointLibrary | None) -> tuple[f
     return tuple((min(axis) + max(axis)) / 2 for axis in axes)  # type: ignore[return-value]
 
 
+def _distance(scene: Scene, aircraft: SceneAircraft, library: KeypointLibrary | None) -> float:
+    """Metres from the camera to the centre of an aircraft."""
+    eye = [scene.camera[i][3] for i in range(3)]
+    return math.dist(eye, transform(aircraft.matrix, _centre(aircraft, library))[:3])
+
+
 def aircraft_distances(scene: Scene, library: KeypointLibrary | None) -> dict[str, float]:
     """Metres from the camera to the centre of every aircraft, by its ``id`` in lower case."""
-    eye = [scene.camera[i][3] for i in range(3)]
-    return {
-        aircraft.id.casefold(): math.dist(
-            eye, transform(aircraft.matrix, _centre(aircraft, library))[:3]
-        )
-        for aircraft in scene.aircraft
-    }
+    return {a.id.casefold(): _distance(scene, a, library) for a in scene.aircraft}
 
 
 # --- projection ---------------------------------------------------------------------------
@@ -623,3 +623,23 @@ def project(
         if dots:
             result.boxes.append(_box(dots, complete and not any(dot.outside for dot in dots)))
     return result
+
+
+def aircraft_boxes(
+    scene: Scene, library: KeypointLibrary, image_size: tuple[float, float]
+) -> list[Box]:
+    """The boxes of the aircraft in the image, nearest first (the order of the mask colors).
+
+    A box may reach beside the image, but not lie wholly there. Aircraft without usable
+    keypoints are left out. Raises ``KeypointError`` as ``project`` does.
+    """
+    width, height = image_size
+    boxes = []
+    for aircraft in sorted(scene.aircraft, key=lambda a: _distance(scene, a, library)):
+        alone = replace(scene, aircraft=[aircraft])
+        boxes += project(alone, library, image_size, find_hidden=False).boxes
+    return [
+        box
+        for box in boxes
+        if box.right > 0 and box.left < width and box.bottom > 0 and box.top < height
+    ]

@@ -1,5 +1,9 @@
 """The main image area: wheel zoom 1/64x..64x anchored at the cursor, drag to pan.
 
+The gray area around the image can be zoomed into and dragged like the image itself, so there
+are no scrollbars. ``fit_rect`` shows a part of the image, or something reaching beside it, with
+free space around; it stays fitted when the view changes its size, until the user zooms or pans.
+
 Keypoints (Show Keypoints) are drawn on top like Blender's keypoint overlay: a point is a
 dot in a dark ring of the same size on screen at every zoom, green when it is visible, orange
 when its aircraft hides it and gray when that is not known, but red whenever it lies beside
@@ -41,6 +45,9 @@ MIN_ZOOM = 1 / 64
 MAX_ZOOM = 64.0
 ZOOM_STEP = 2 ** (1 / 4)  # one wheel notch
 BACKGROUND = QColor(48, 48, 48)
+FREE_SIZES = 2
+"""How far beside the image ``fit_rect`` goes, in image sizes; the rest of the rect is cut."""
+FIT_GAP = 2  # px on screen around the image fitted whole
 
 # Blender's keypoint overlay (draw_keypoint_overlay in the models' controls_ui.py); only the
 # sphere fill is 10 % instead of 16 %, and only hidden dots keep the overlay's orange.
@@ -88,15 +95,21 @@ class ImageView(QGraphicsView):
         self.setScene(self._scene)
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setBackgroundBrush(BACKGROUND)
-        self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
+        self.setTransformationAnchor(QGraphicsView.ViewportAnchor.NoAnchor)  # see _place
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setResizeAnchor(QGraphicsView.ViewportAnchor.AnchorViewCenter)
         self.setDragMode(QGraphicsView.DragMode.NoDrag)
         self.setMouseTracking(True)
         self.viewport().setMouseTracking(True)
 
+        self._placed: tuple[tuple[int, int], QPointF] | None = None
+        """The scroll position ``_place`` set last, and the exact centre it stands for."""
         self._pan_from: QPoint | None = None
         self._hover: QPoint | None = None
         self._last_pos: QPoint | None = None
+        self._fitted: tuple[QRectF, float] | None = None
+        """The rect and margin of ``fit_rect``, until the zoom or position changes otherwise."""
         self._dots: list[Dot] = []
         self._spheres: list[QPolygonF] = []
         self._boxes: list[Box] = []
@@ -114,12 +127,12 @@ class ImageView(QGraphicsView):
 
     def set_image(self, image: QImage | None) -> None:
         """Show an image; the zoom and scroll position are kept."""
+        centre = self._centre()
         if image is None or image.isNull():
             self._item.setPixmap(QPixmap())
-            self._scene.setSceneRect(QRectF())
         else:
             self._item.setPixmap(QPixmap.fromImage(image))
-            self._scene.setSceneRect(QRectF(image.rect()))
+        self._place(self.zoom(), centre)
         self._update_hover()
 
     def set_message(self, text: str) -> None:
@@ -206,30 +219,96 @@ class ImageView(QGraphicsView):
     def zoom(self) -> float:
         return self.transform().m11()
 
-    def set_zoom(self, zoom: float) -> None:
+    def set_zoom(self, zoom: float, anchor: QPoint | None = None) -> None:
+        """Zoom around a viewport position: ``anchor``, else the mouse, else the centre."""
         zoom = clamp_zoom(zoom)
-        current = self.zoom()
-        if math.isclose(zoom, current, rel_tol=1e-9):
+        if math.isclose(zoom, self.zoom(), rel_tol=1e-9):
             return
-        factor = zoom / current
-        self.scale(factor, factor)
+        self._fitted = None
+        if anchor is None:
+            anchor = self._last_pos
+        centre = self._centre()
+        if anchor is not None:
+            offset = QPointF(anchor) - self._half_size()
+            centre += offset / self.zoom() - offset / zoom
+        self._place(zoom, centre)
         self._after_zoom()
 
-    def zoom_by_steps(self, steps: float) -> None:
-        self.set_zoom(self.zoom() * ZOOM_STEP**steps)
+    def zoom_by_steps(self, steps: float, anchor: QPoint | None = None) -> None:
+        self.set_zoom(self.zoom() * ZOOM_STEP**steps, anchor)
 
     def fit(self) -> None:
         """Fit the whole image into the window (within the zoom range)."""
-        rect = self._scene.sceneRect()
-        if rect.isEmpty():
+        if not self.has_image():
             return
-        self.fitInView(rect, Qt.AspectRatioMode.KeepAspectRatio)
-        zoom = self.zoom()
-        if clamp_zoom(zoom) != zoom:
-            self.resetTransform()
-            self.scale(clamp_zoom(zoom), clamp_zoom(zoom))
-            self.centerOn(rect.center())
+        self._fitted = None
+        self._show_rect(self._image_rect(), FIT_GAP, FIT_GAP)
+
+    def fit_rect(self, rect: QRectF, margin: float) -> None:
+        """Show ``rect`` (image pixels) in the middle, as large as it goes.
+
+        At least ``margin`` of the width and height stays free on each side. What lies more
+        than ``FREE_SIZES`` image sizes beside the image is cut off.
+        """
+        if not self.has_image():
+            return
+        image = self._image_rect()
+        width, height = FREE_SIZES * image.width(), FREE_SIZES * image.height()
+        limits = image.adjusted(-width, -height, width, height)
+        rect = QRectF(
+            QPointF(max(rect.left(), limits.left()), max(rect.top(), limits.top())),
+            QPointF(min(rect.right(), limits.right()), min(rect.bottom(), limits.bottom())),
+        )
+        size = self.viewport().size()
+        self._show_rect(rect, margin * size.width(), margin * size.height())
+        self._fitted = (rect, margin)
+
+    def _show_rect(self, rect: QRectF, gap_x: float, gap_y: float) -> None:
+        """``rect`` in the middle, with at least this many pixels on screen around it."""
+        size = self.viewport().size()
+        zoom = min(
+            max(size.width() - 2 * gap_x, 1) / max(rect.width(), 1e-9),
+            max(size.height() - 2 * gap_y, 1) / max(rect.height(), 1e-9),
+        )
+        self._place(clamp_zoom(zoom), rect.center())
         self._after_zoom()
+
+    def _image_rect(self) -> QRectF:
+        return QRectF(self._item.pixmap().rect())
+
+    def _centre(self) -> QPointF:
+        """The image position in the middle of the view.
+
+        The view scrolls by whole pixels. Until it is moved otherwise, this is the position
+        ``_place`` was asked for: rounding errors would grow with every step of a zoom.
+        """
+        if self._placed is not None and self._placed[0] == self._scroll():
+            return QPointF(self._placed[1])
+        return self.mapToScene(QPoint(0, 0)) + self._half_size() / self.zoom()
+
+    def _half_size(self) -> QPointF:
+        size = self.viewport().size()
+        return QPointF(size.width() / 2, size.height() / 2)
+
+    def _scroll(self) -> tuple[int, int]:
+        return self.horizontalScrollBar().value(), self.verticalScrollBar().value()
+
+    def _place(self, zoom: float, centre: QPointF) -> None:
+        """Set the zoom and put ``centre`` (image pixels) in the middle of the view.
+
+        The area to scroll in goes around the image as far as ``fit_rect`` can get and one
+        more screen, so it depends on the zoom.
+        """
+        if zoom != self.zoom():
+            self.setTransform(QTransform.fromScale(zoom, zoom))
+        image, size = self._image_rect(), self.viewport().size()
+        width = FREE_SIZES * image.width() + size.width() / zoom
+        height = FREE_SIZES * image.height() + size.height() / zoom
+        self.setSceneRect(image.adjusted(-width, -height, width, height))
+        corner = centre * zoom - self._half_size()
+        self.horizontalScrollBar().setValue(round(corner.x()))
+        self.verticalScrollBar().setValue(round(corner.y()))
+        self._placed = (self._scroll(), QPointF(centre))
 
     def actual_size(self) -> None:
         self.set_zoom(1.0)
@@ -256,7 +335,7 @@ class ImageView(QGraphicsView):
         if delta == 0:
             event.ignore()
             return
-        self.zoom_by_steps(delta / 120)
+        self.zoom_by_steps(delta / 120, event.position().toPoint())
         event.accept()
 
     def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
@@ -272,6 +351,7 @@ class ImageView(QGraphicsView):
         if self._pan_from is not None:
             delta = pos - self._pan_from
             self._pan_from = pos
+            self._fitted = None
             self.horizontalScrollBar().setValue(self.horizontalScrollBar().value() - delta.x())
             self.verticalScrollBar().setValue(self.verticalScrollBar().value() - delta.y())
         self._last_pos = pos
@@ -297,6 +377,10 @@ class ImageView(QGraphicsView):
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
+        if self._fitted is not None:
+            self.fit_rect(*self._fitted)
+        else:
+            self._place(self.zoom(), self._centre())
         self._place_message()
 
     def _place_message(self) -> None:

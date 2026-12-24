@@ -476,7 +476,7 @@ class AnimationPanel(QWidget):
         return True
 
     def reload_root(self) -> None:
-        """F5: list the root again (new animations), keeping the page, selection and marks."""
+        """Ctrl+R: list the root again (new animations), keeping the page, selection and marks."""
         if self._root is None:
             return
         current = self.selected_animation()

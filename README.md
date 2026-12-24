@@ -55,8 +55,8 @@ command.
 | Where | What |
 |---|---|
 | Left panel | A path box and a **…** button to choose the folder. Animations are listed 100 per page, with **‹ ›** to change pages; the page number between them is a field: type a page and press Enter to jump there (Esc puts the current page back). Rows are gray; the **thumbs-up** near the end of a row approves the animation (green row, `ai-mod-config.json` is written; click again to take it back), the **trash**, the last icon, marks it for deletion (red row, nothing is deleted yet). The last one wins: marking an approved row takes the approval back, approving a marked row removes the mark. **Reload** lists the folder again, clears the deletion marks and goes to page 1. **Photo** is a toggle, off at every start: while it is pressed, every animation you open (click or ↑ / ↓) starts at its first frame with `render-photo.png`, and pressing it jumps there in the open animation too. **Delete Selected** asks once more and then deletes the marked animation folders **permanently** (no Recycle Bin). Below them, a second path box with **…** holds the folder with the aircraft models (remembered), and **Show Keypoints** draws the keypoints of the aircraft in the frame (the **…** next to it picks which ones), and **Show rectangle** a rectangle around each aircraft (see [Keypoints](#keypoints)). |
-| Bar above the image | **◧ / ◨** show or hide the side panels. **▶ / ■** plays the frames in a loop at 10 fps until Stop. The slider (up to 400 px wide) and its label show the current frame; a short colored line above a frame means a prompt was queued for it. The keypoint slider under it picks the frame whose keypoints are drawn (see Keypoints). The checkbox with two sliders simulates a focused camera (see [Camera focus](#camera-focus)). On the right, the prompt combo and **Add** put a prompt into the queue (see below). |
-| Image | Mouse wheel zooms (1/64×–64×) around the cursor. Drag with the left or middle button to pan. |
+| Bar above the image | **◧ / ◨** show or hide the side panels. **▶ / ■** plays the frames in a loop at 10 fps until Stop. The slider (up to 400 px wide) and its label show the current frame; a short colored line above a frame means a prompt was queued for it. The keypoint slider under it picks the frame whose keypoints are drawn (see Keypoints). The checkbox with two sliders simulates a focused camera (see [Camera focus](#camera-focus)). **F1** to **F6** zoom to an aircraft (see [Zoom to an aircraft](#zoom-to-an-aircraft)). On the right, the prompt combo and **Add** put a prompt into the queue (see below). |
+| Image | Mouse wheel zooms (1/64×–64×) around the cursor, also in the gray area around the image. Drag with the left or middle button to pan, also beside the image; F brings all of it back to the middle. |
 | Right panel | Layers, with the top row drawn on top. The combo next to the title shows **Default** or **Custom** (see below). Drag a row to reorder. The **eye** shows or hides a layer, and **R** draws its opaque pixels red with their alpha kept, which works as a mask. Rows dim when the layer is missing from the current frame. **Mask (M)** at the right end of the title row fills every aircraft with a color of its own (see [Aircraft mask](#aircraft-mask)). When the images of the animation are not all the same size (every image of every frame is compared), the whole panel turns dark red and its bottom line lists the sizes. |
 | Status line | The canvas size (from the bottom-most layer), the zoom, and the pixel under the cursor (`x,y #RRGGBBAA`), followed by its distance from the camera when the frame has `render.z.png` (see below). |
 
@@ -70,13 +70,13 @@ Defaults and rules:
   Without these names the layers simply follow the frame-count order, all visible.
 - **Custom:** any change of the eye, R or the order switches the combo to Custom.
   Choosing Default applies the preset again. Opening another animation always returns
-  to Default; F5 and Reload keep the set-up of the open animation.
+  to Default; Ctrl+R and Reload keep the set-up of the open animation.
 - **Canvas size:** the bottom-most layer present in a frame gives the size. Other
   layers are stretched to it.
 - **Switching animations:** playback keeps running. With **Photo** pressed the
   animation starts at its first frame with `render-photo.png`; otherwise (or without
   such a frame) the frame number stays when the new animation has that many frames,
-  else it starts at the first frame. F5 and Reload keep the current frame.
+  else it starts at the first frame. Ctrl+R and Reload keep the current frame.
 - **Distance from the camera:** when the frame shown has `render.z.png`, the status line
   adds the distance of the point under the cursor from the camera centre, in metres with
   two decimals (`0,0  #6E8FB4FF  distance 2177.29 m from camera`), whether the layer is
@@ -195,6 +195,23 @@ Its label names the frame, for example `keypoints: frame7  (8 / 40)`.
   the status line says why.
 - Dragging it alone keeps the image and draws the keypoints of the other frame over it.
 
+### Zoom to an aircraft
+
+The buttons **F1** to **F6** in the bar above the image, and the same keys, zoom to an aircraft
+of the frame shown. F1 is the one nearest to the camera, in the same order as the colors of the
+aircraft mask. Its rectangle (that of Show rectangle, which need not be on) goes to the middle, as
+large as it can be with at least 10 % of the width and height of the image area free on each side.
+
+- Only aircraft whose rectangle reaches into the image count. The buttons without an aircraft
+  are disabled, all of them without a `scene.json` or a models folder.
+- The button stays pressed: every other frame or animation shown, also while playing, zooms to the
+  aircraft with the same number. A frame without it is shown whole, and the choice stays.
+- Another button switches to its aircraft. The pressed one again releases it and shows the whole
+  image. Nothing is pressed after a start.
+- The mouse can change the zoom at any time; it holds until the next frame is shown.
+- An aircraft right at the camera can have a rectangle hundreds of images wide. What lies more
+  than two image sizes beside the image is cut off for the zoom.
+
 ### Camera focus
 
 The checkbox in the bar above the image, off at every start, shows the image as if a camera
@@ -274,15 +291,16 @@ entry per Add. Other keys in the file are kept.
 | D | Trash of the selected animation (gray or green row turns red, red turns gray), then the next animation |
 | S | Approve the selected animation (never takes an approval back), pick a random prompt for the season of the frame's `weather_time` (see [Prompt queue](#prompt-queue)) and Add it for the frame shown, then the next animation; without such a prompt, without `weather_time` or without `render.png` in the frame it only approves and moves on; while the animation is still loading it does nothing |
 | M | Show / hide the [aircraft mask](#aircraft-mask) |
+| F1 – F6 | [Zoom to an aircraft](#zoom-to-an-aircraft), F1 to the nearest one; again: the whole image |
 | Alt+S | S on every gray row of the page, top first (green and red rows are skipped), each with the first frame with `render.png` when the frame shown has none; see [Alt+S](#alts) |
 | Ctrl+Space | Show / hide `render_aircraft.png`, like a click on its eye; nothing when the frame shown has no such image (Watch Me Recorder also uses Ctrl+Space while it runs) |
 | F | Zoom to fit |
 | 1 | 100 % |
-| F5 | Reload (new animations, frames, files and prompts; keeps the page and the deletion marks) |
+| Ctrl+R | Reload (new animations, frames, files and prompts; keeps the page and the deletion marks) |
 | Ctrl+O | Open folder |
 
-The arrows, A, D, S, M, Alt+S and Ctrl+Space work wherever the focus is in the window; only
-the path boxes keep the arrows and letters for typing (Alt+S and Ctrl+Space work there too).
+The arrows, A, D, S, M, F1 to F6, Alt+S and Ctrl+Space work wherever the focus is in the window;
+only the path boxes keep the arrows and letters for typing (the others work there too).
 
 ### Alt+S
 
@@ -297,7 +315,7 @@ for its season. The status line shows how far it is.
   an airport without prompts) does not stop it. The final message names such rows.
 - After the last row it **selects the first row of the next page and stops** there.
   Press Alt+S again for that page. On the last page it stays where it is.
-- Esc, another key of the table above, a click on a row, a page change, Reload, F5,
+- Esc, another key of the table above, a click on a row, a page change, Reload, Ctrl+R,
   opening a folder or Delete Selected **cancels** it after the row it is on.
 
 ## Development
@@ -317,4 +335,4 @@ The source is in `src/ai_mod_painter`:
 - `ui/` holds the widgets.
 
 The design and the decisions behind it are in `implementation-plan.md` and
-`implementation-plan-2.md` to `implementation-plan-16.md`.
+`implementation-plan-2.md` to `implementation-plan-17.md`.

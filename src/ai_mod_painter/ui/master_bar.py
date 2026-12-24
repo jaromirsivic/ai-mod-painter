@@ -12,6 +12,10 @@ Between the labels and the prompt combo are the controls of the simulated camera
 (``core/focus.py``): a checkbox and, one above the other, the slider of the distance in
 focus and the slider of how much around it is sharp. They are always visible; the
 checkbox is enabled when the frame has distances, the sliders when it is also checked.
+
+In the free space after them, F1 to F6 in two rows zoom to an aircraft, F1 to the nearest one.
+At most one is pressed; pressing it again releases it. The buttons without an aircraft in the
+frame shown are disabled, but the pressed one stays pressed for the next frames.
 """
 
 from __future__ import annotations
@@ -54,6 +58,8 @@ MARK_WIDTH = 3
 MARK_HEIGHT = 8
 MARK_GAP = 2  # between the mark and the slider
 SWATCH = 12  # color square in the prompt combo
+AIRCRAFT_BUTTONS = 6
+AIRCRAFT_COLUMNS = 3
 
 
 class MarkedSlider(QSlider):
@@ -141,6 +147,8 @@ class MasterBar(QWidget):
     focus_toggled = Signal(bool)
     focus_changed = Signal()
     """A focus slider moved, or was released after dragging (see ``is_focus_dragged``)."""
+    aircraft_changed = Signal()
+    """Another aircraft to zoom to was chosen, or none (see ``aircraft``)."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -210,6 +218,27 @@ class MasterBar(QWidget):
         self.spread_label.setMinimumWidth(width)  # the sliders do not move with the text
         self._focus_available = False
 
+        self._aircraft: int | None = None
+        self.aircraft_buttons: list[QPushButton] = []
+        self.aircraft_box = QWidget()
+        self.aircraft_box.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        grid = QGridLayout(self.aircraft_box)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setSpacing(2)
+        for number in range(1, AIRCRAFT_BUTTONS + 1):
+            button = QPushButton(f"F{number}")
+            button.setCheckable(True)
+            button.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # Space plays the frames
+            button.setFixedSize(36, 22)
+            nearest = ", the nearest one" if number == 1 else ""
+            button.setToolTip(
+                f"Zoom to aircraft {number}{nearest} (F{number}), also in the next images.\n"
+                "Needs scene.json in the frame and the folder with aircraft models."
+            )
+            button.clicked.connect(lambda _on, n=number: self.toggle_aircraft(n))
+            grid.addWidget(button, *divmod(number - 1, AIRCRAFT_COLUMNS))
+            self.aircraft_buttons.append(button)
+
         self.prompt_combo = QComboBox()
         self.prompt_combo.setToolTip("Prompt template for the open animation")
         self.prompt_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
@@ -234,6 +263,7 @@ class MasterBar(QWidget):
         layout.addWidget(self.focus_check, 0, 4)
         layout.addWidget(self.focus_slider, 0, 5)
         layout.addWidget(self.focus_label, 0, 6)
+        layout.addWidget(self.aircraft_box, 0, 7, 2, 1, Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.prompt_combo, 0, 8)
         layout.addWidget(self.add_button, 0, 9)
         layout.addWidget(self.right_toggle, 0, 10)
@@ -248,6 +278,29 @@ class MasterBar(QWidget):
         self.set_frames([])
         self.set_keypoint_frames([])
         self._update_focus()
+        self.set_aircraft_count(0)
+
+    # --- aircraft to zoom to -----------------------------------------------------------
+
+    def aircraft(self) -> int | None:
+        """The number of the aircraft to zoom to, 1 for the nearest; it may be missing."""
+        return self._aircraft
+
+    def set_aircraft_count(self, count: int) -> None:
+        """How many aircraft the frame shown has: enables their buttons."""
+        for number, button in enumerate(self.aircraft_buttons, start=1):
+            button.setEnabled(number <= count)
+
+    def toggle_aircraft(self, number: int) -> None:
+        """A click on a button, or its key; nothing while the button is disabled."""
+        if not self.aircraft_buttons[number - 1].isEnabled():
+            return
+        self._aircraft = None if self._aircraft == number else number
+        for n, button in enumerate(self.aircraft_buttons, start=1):
+            button.setChecked(n == self._aircraft)
+        self.aircraft_changed.emit()
+
+    # --- prompts -----------------------------------------------------------------------
 
     def set_prompts(self, prompts: list[Path], select: str | None = None) -> None:
         """Fill the prompt combo (file names without ``.md``), keeping or choosing ``select``."""

@@ -15,6 +15,7 @@ from ai_mod_painter.core.keypoints import (
     KeypointLibrary,
     Scene,
     SceneAircraft,
+    aircraft_boxes,
     aircraft_distances,
     invert,
     multiply,
@@ -309,6 +310,19 @@ def test_every_aircraft_has_its_own_box(models):
         scene_of(plane(), plane(at=(500, 0, -50))), KeypointLibrary(models.folder), SIZE
     )
     assert [box.complete for box in result.boxes] == [True, False]
+
+
+def test_aircraft_boxes_are_those_in_the_image_nearest_first(models):
+    models("jet", [sample(0.0, ("A", -1, -1, 0, 0), ("B", 1, 1, 0, 0))])
+    library = KeypointLibrary(models.folder)
+    far, near = plane(at=(3, 0, -200)), plane(at=(0, 0, -50))
+    edge = plane(at=(100 / A, 0, -100))  # its middle on the right edge
+    scene = scene_of(far, plane(at=(500, 0, -50)), plane("ghost"), edge, near)
+    scene.aircraft.append(plane(at=(0, 0, 50)))  # behind the camera
+    boxes = aircraft_boxes(scene, library, SIZE)
+    expected = [project(scene_of(a), library, SIZE).boxes[0] for a in (near, edge, far)]
+    assert boxes == expected
+    assert [box.complete for box in boxes] == [True, False, True]
 
 
 def bending_wall():
