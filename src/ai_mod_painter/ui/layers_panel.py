@@ -8,7 +8,8 @@ The combo box next to the title shows the mode: Default (the preset of
 to Custom; choosing Default asks for the preset again (``default_requested``).
 
 The Mask toggle at the right end of the title row shows the aircraft mask. It changes neither
-the layers nor the mode; the main window draws the mask (``mask_toggled``).
+the layers nor the mode; the main window draws the mask (``mask_toggled``). The arrow on the
+button picks how: Mask, or Mask 2, which blinks. Picking one also presses the button.
 
 When the images of the animation are not all the same size, the whole panel turns
 dark red and the line at the bottom lists the sizes (``set_size_warning``).
@@ -19,7 +20,16 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 
 from PySide6.QtCore import QEvent, QModelIndex, QPoint, QRect, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QMouseEvent, QPainter, QPainterPath, QPen
+from PySide6.QtGui import (
+    QAction,
+    QActionGroup,
+    QColor,
+    QFont,
+    QMouseEvent,
+    QPainter,
+    QPainterPath,
+    QPen,
+)
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
@@ -27,10 +37,11 @@ from PySide6.QtWidgets import (
     QLabel,
     QListWidget,
     QListWidgetItem,
-    QPushButton,
+    QMenu,
     QStyle,
     QStyledItemDelegate,
     QStyleOptionViewItem,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -45,6 +56,10 @@ PRESENT_ROLE = Qt.ItemDataRole.UserRole + 4
 DEFAULT_MODE = "default"
 CUSTOM_MODE = "custom"
 MODES = ((DEFAULT_MODE, "Default"), (CUSTOM_MODE, "Custom"))
+
+MASK_STEADY = "mask"
+MASK_BLINKING = "mask 2"
+MASK_MODES = ((MASK_STEADY, "Mask"), (MASK_BLINKING, "Mask 2"))
 
 HINT = "Drag to reorder. The top row is drawn on top."
 WARNING_BACKGROUND = "#5A1A1A"  # dark red, not bright red
@@ -180,6 +195,7 @@ class LayersPanel(QWidget):
     changed = Signal()
     default_requested = Signal()
     mask_toggled = Signal(bool)
+    mask_mode_changed = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -200,12 +216,26 @@ class LayersPanel(QWidget):
         title_row.addWidget(self._title)
         title_row.addWidget(self.mode_combo)
         title_row.addStretch(1)
-        self.mask_button = QPushButton("Mask (M)")
+        self.mask_button = QToolButton()
+        self.mask_button.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
         self.mask_button.setCheckable(True)
         self.mask_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # Space plays
         self.mask_button.setToolTip(
-            "Fill every aircraft with a color of its own, the nearest first"
+            "Fill every aircraft with a color of its own, the nearest first.\n"
+            "The arrow picks Mask or Mask 2, which blinks: half a second on, half a second off."
         )
+        menu = QMenu(self.mask_button)
+        group = QActionGroup(menu)  # exclusive: one of them is ticked
+        self.mask_actions: dict[str, QAction] = {}
+        for mode, label in MASK_MODES:
+            action = menu.addAction(label)
+            action.setCheckable(True)
+            group.addAction(action)
+            action.triggered.connect(lambda _on, m=mode: self._pick_mask_mode(m))
+            self.mask_actions[mode] = action
+        self.mask_button.setMenu(menu)
+        self._mask_mode = ""
+        self._set_mask_mode(MASK_STEADY)
         self.mask_button.toggled.connect(self.mask_toggled)
         title_row.addWidget(self.mask_button)
         self._list = _LayerList(self)
@@ -256,6 +286,24 @@ class LayersPanel(QWidget):
     def _user_changed(self) -> None:
         self.set_mode(CUSTOM_MODE)
         self.changed.emit()
+
+    # --- mask --------------------------------------------------------------------------
+
+    def is_mask_blinking(self) -> bool:
+        """Mask 2 is picked and the button pressed."""
+        return self.mask_button.isChecked() and self._mask_mode == MASK_BLINKING
+
+    def _set_mask_mode(self, mode: str) -> None:
+        if mode == self._mask_mode:
+            return
+        self._mask_mode = mode
+        self.mask_actions[mode].setChecked(True)
+        self.mask_button.setText(f"{dict(MASK_MODES)[mode]} (M)")
+        self.mask_mode_changed.emit()
+
+    def _pick_mask_mode(self, mode: str) -> None:
+        self._set_mask_mode(mode)
+        self.mask_button.setChecked(True)
 
     # --- size warning ------------------------------------------------------------------
 

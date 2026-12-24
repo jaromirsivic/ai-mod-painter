@@ -4,6 +4,7 @@ import json
 import os
 import random
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -21,7 +22,13 @@ from ai_mod_painter.ui import animation_panel, image_view, main_window
 from ai_mod_painter.ui.animation_panel import GRADE_ROLE, grade_rect, thumb_rect, trash_rect
 from ai_mod_painter.ui.image_view import MAX_ZOOM, MIN_ZOOM
 from ai_mod_painter.ui.keypoints_dialog import KeypointsDialog
-from ai_mod_painter.ui.layers_panel import CUSTOM_MODE, DEFAULT_MODE, WARNING_BACKGROUND
+from ai_mod_painter.ui.layers_panel import (
+    CUSTOM_MODE,
+    DEFAULT_MODE,
+    MASK_BLINKING,
+    MASK_STEADY,
+    WARNING_BACKGROUND,
+)
 from ai_mod_painter.ui.main_window import MainWindow
 from ai_mod_painter.ui.master_bar import MARK_HEIGHT, SLIDER_MAX_WIDTH
 from tests.conftest import make_image
@@ -608,12 +615,14 @@ def test_delete_selected_asks_and_deletes_only_the_marked_folders(
     click_icon(qtbot, panel, 2, trash_rect)
 
     asked = []
-    monkeypatch.setattr(window, "_confirm_delete", lambda count: asked.append(count) or False)
+    monkeypatch.setattr(
+        window, "_confirm_delete", lambda count, hidden: asked.append(count) or False
+    )
     panel.delete_button.click()
     assert asked == [2]
     assert (root / "a1").exists() and (root / "a3").exists()
 
-    monkeypatch.setattr(window, "_confirm_delete", lambda count: True)
+    monkeypatch.setattr(window, "_confirm_delete", lambda count, hidden: True)
     panel.delete_button.click()
     assert not (root / "a1").exists()
     assert not (root / "a3").exists()
@@ -1717,8 +1726,11 @@ def test_the_keypoint_choice_button_sits_right_of_the_wider_show_keypoints(windo
     left, right = show.mapTo(panel, QPoint(0, 0)), choose.mapTo(panel, QPoint(0, 0))
     assert abs(left.y() - right.y()) <= 1
     assert right.x() >= left.x() + show.width() and show.width() > 2 * choose.width()
-    edge = panel.rectangle_button.mapTo(panel, QPoint(panel.rectangle_button.width(), 0)).x()
-    assert right.x() + choose.width() == edge
+    rectangle, funnel = panel.rectangle_button, panel.filter_button  # the row above
+    start, end = rectangle.mapTo(panel, QPoint(0, 0)), funnel.mapTo(panel, QPoint(0, 0))
+    assert start.x() == left.x() and end.x() > start.x() + rectangle.width() - 1
+    assert right.x() + choose.width() == end.x() + funnel.width()
+    assert rectangle.width() > funnel.width()
 
 
 def test_choosing_keypoints_without_any_says_why(window, monkeypatch, tmp_path):
@@ -2437,6 +2449,66 @@ def test_m_switches_the_mask_wherever_the_focus_is(qtbot, window, make_tree):
     press(qtbot, field, Qt.Key.Key_M)
     assert field.text() == "m"
     assert not window.layers.mask_button.isChecked()
+
+
+def pick_mask(qtbot, window, mode):
+    window.layers.mask_actions[mode].trigger()
+    shown(qtbot, window)
+
+
+def test_mask_2_blinks_every_half_second(qtbot, window, make_tree):
+    open_first(qtbot, window, mask_tree(make_tree))
+    plain = window.image.copy()
+    times = [time.perf_counter()]
+    pick_mask(qtbot, window, MASK_BLINKING)
+    masked = window.image.copy()
+    assert pixel(window, 15, 5) == mask_color(0)  # it starts with the mask
+    for expected in (plain, masked, plain):
+        qtbot.waitUntil(lambda image=expected: window.image == image, timeout=2000)
+        times.append(time.perf_counter())
+    assert all(0.35 < b - a < 0.8 for a, b in zip(times, times[1:], strict=False))
+
+    pick_mask(qtbot, window, MASK_STEADY)  # in the half without the mask
+    assert window.image == masked and not window._blink_timer.isActive()
+    pick_mask(qtbot, window, MASK_BLINKING)
+    window._on_blink()
+    press(qtbot, window.view, Qt.Key.Key_M)
+    shown(qtbot, window)
+    assert window.image == plain and not window._blink_timer.isActive()
+    press(qtbot, window.view, Qt.Key.Key_M)  # on again, still blinking
+    shown(qtbot, window)
+    assert window.image == masked and window._blink_timer.isActive()
+
+
+def test_blinking_goes_on_through_frames_and_keeps_the_view(qtbot, window, make_tree):
+    extra = {"anim/frame1/scene.json": mask_scene(one=20, two=50)}
+    open_first(qtbot, window, mask_tree(make_tree, frames=2, extra=extra))
+    pick_mask(qtbot, window, MASK_BLINKING)
+    window._blink_timer.stop()  # by hand from here
+    window.view.set_zoom(3.0)
+    window._on_blink()
+    assert pixel(window, 4, 5) == BLUE and window.view.zoom() == 3.0
+    window.set_frame(1)
+    shown(qtbot, window)
+    assert pixel(window, 4, 5) == BLUE  # a new frame keeps the rhythm
+    window._on_blink()
+    assert pixel(window, 4, 5) == mask_color(0) and window.view.zoom() == 3.0
+    window._close_animation()
+    window._on_blink()  # nothing to draw
+    assert window.image is None and not window.view.has_image()
+
+
+def test_blinking_draws_only_the_mask_of_the_frame_on_screen(qtbot, window, make_tree):
+    """The next frame waits for its focus while its mask is already made."""
+    extra = {"anim/frame1/scene.json": mask_scene(one=20, two=50)}
+    open_first(qtbot, window, mask_tree(make_tree, frames=2, extra=extra))
+    pick_mask(qtbot, window, MASK_BLINKING)
+    window._blink_timer.stop()
+    before = window.image.copy()
+    window._mask = None
+    window._on_blink()
+    window._on_blink()
+    assert window.image == before
 
 
 def test_space_plays_after_a_click_on_mask(qtbot, window, make_tree):

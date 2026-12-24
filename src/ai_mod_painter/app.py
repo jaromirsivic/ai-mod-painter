@@ -5,6 +5,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+from PySide6.QtCore import QStandardPaths
 from PySide6.QtWidgets import QApplication
 
 from ai_mod_painter import APP_NAME, __version__
@@ -27,7 +28,8 @@ def main(argv: list[str] | None = None) -> int:
     app.setApplicationName(APP_NAME)
     app.setApplicationVersion(__version__)
 
-    window = MainWindow()
+    cache = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.CacheLocation)
+    window = MainWindow(cache_dir=Path(cache) if cache else None)
     window.show()
     folders = [arg for arg in argv[1:] if not arg.startswith("-")]
     if folders:

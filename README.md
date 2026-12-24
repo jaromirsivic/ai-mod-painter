@@ -55,10 +55,10 @@ command.
 
 | Where | What |
 |---|---|
-| Left panel | A path box and a **…** button to choose the folder. Animations are listed 100 per page, with **‹ ›** to change pages; the page number between them is a field: type a page and press Enter to jump there (Esc puts the current page back). Rows are gray; the **thumbs-up** near the end of a row approves the animation (green row, `ai-mod-config.json` is written; click again to take it back), the **trash**, the last icon, marks it for deletion (red row, nothing is deleted yet). Left of them stands the **grade** of the image, when it has one (see [Grades](#grades)). The last one wins: marking an approved row takes the approval back, approving a marked row removes the mark. **Reload** lists the folder again, clears the deletion marks and goes to page 1. **Photo** is a toggle, off at every start: while it is pressed, every animation you open (click or ↑ / ↓) starts at its first frame with `render-photo.png`, and pressing it jumps there in the open animation too. **Delete Selected** asks once more and then deletes the marked animation folders **permanently** (no Recycle Bin). Below them, a second path box with **…** holds the folder with the aircraft models (remembered), and **Show Keypoints** draws the keypoints of the aircraft in the frame (the **…** next to it picks which ones and makes polygons of them), and **Show rectangle** a rectangle around each aircraft (see [Keypoints](#keypoints)). |
+| Left panel | A path box and a **…** button to choose the folder. Animations are listed 100 per page, with **‹ ›** to change pages; the page number between them is a field: type a page and press Enter to jump there (Esc puts the current page back). Rows are gray; the **thumbs-up** near the end of a row approves the animation (green row, `ai-mod-config.json` is written; click again to take it back), the **trash**, the last icon, marks it for deletion (red row, nothing is deleted yet). Left of them stands the **grade** of the image, when it has one (see [Grades](#grades)). The last one wins: marking an approved row takes the approval back, approving a marked row removes the mark. **Reload** lists the folder again, clears the deletion marks and goes to page 1. **Photo** is a toggle, off at every start: while it is pressed, every animation you open (click or ↑ / ↓) starts at its first frame with `render-photo.png`, and pressing it jumps there in the open animation too. **Delete Selected** asks once more and then deletes the marked animation folders **permanently** (no Recycle Bin). Below them, a second path box with **…** holds the folder with the aircraft models (remembered), and **Show Keypoints** draws the keypoints of the aircraft in the frame (the **…** next to it picks which ones and makes polygons of them), and **Show rectangle** a rectangle around each aircraft (see [Keypoints](#keypoints)). **Filter** picks which animations are listed (see [Filter](#filter)). |
 | Bar above the image | **◧ / ◨** show or hide the side panels. **▶ / ■** plays the frames in a loop at 10 fps until Stop. The slider (up to 400 px wide) and its label show the current frame; a short colored line above a frame means a prompt was queued for it. The keypoint slider under it picks the frame whose keypoints are drawn (see Keypoints). The checkbox with two sliders simulates a focused camera (see [Camera focus](#camera-focus)). **F1** to **F5** zoom to an aircraft, **F6** to all of them (see [Zoom to an aircraft](#zoom-to-an-aircraft)). On the right, the prompt combo and **Add** put a prompt into the queue (see below). |
 | Image | Mouse wheel zooms (1/64×–64×) around the cursor, also in the gray area around the image. Drag with the left or middle button to pan, also beside the image; F brings all of it back to the middle. |
-| Right panel | Layers, with the top row drawn on top. The combo next to the title shows **Default** or **Custom** (see below). Drag a row to reorder. The **eye** shows or hides a layer, and **R** draws its opaque pixels red with their alpha kept, which works as a mask. Rows dim when the layer is missing from the current frame. **Mask (M)** at the right end of the title row fills every aircraft with a color of its own (see [Aircraft mask](#aircraft-mask)). When the images of the animation are not all the same size (every image of every frame is compared), the whole panel turns dark red and its bottom line lists the sizes. |
+| Right panel | Layers, with the top row drawn on top. The combo next to the title shows **Default** or **Custom** (see below). Drag a row to reorder. The **eye** shows or hides a layer, and **R** draws its opaque pixels red with their alpha kept, which works as a mask. Rows dim when the layer is missing from the current frame. **Mask (M)** at the right end of the title row fills every aircraft with a color of its own; its arrow picks **Mask 2**, which blinks (see [Aircraft mask](#aircraft-mask)). When the images of the animation are not all the same size (every image of every frame is compared), the whole panel turns dark red and its bottom line lists the sizes. |
 | Status line | The canvas size (from the bottom-most layer), the zoom, and the pixel under the cursor (`x,y #RRGGBBAA`), followed by its distance from the camera when the frame has `render.z.png` (see below). |
 
 Defaults and rules:
@@ -282,6 +282,14 @@ alpha is kept. The mask exists only in memory and nothing is written to the disk
   `scene.json` the colors go by the aircraft number, and without the distances the aircraft
   are drawn whole.
 
+The arrow on the button picks how the mask is shown, and turns it on:
+
+- **Mask:** all the time.
+- **Mask 2:** it blinks, half a second with the mask and half a second without it, also while
+  playing.
+
+The button shows the one picked, and **M** switches it on and off. Every start begins with Mask.
+
 The mask stays sharp with the camera focus on, and keypoints are drawn over it.
 
 ### Review log
@@ -301,6 +309,39 @@ The mask stays sharp with the camera focus on, and keypoints are drawn over it.
 
 `approved_changed_at` changes with every approve and un-approve; `prompts` gets one
 entry per Add. Other keys in the file are kept.
+
+### Filter
+
+**Filter**, next to Show rectangle, asks which animations the list on the left shows. Its funnel is
+full while a filter is on and empty otherwise. Every row of the dialog starts with **All**.
+
+| Field | What it compares |
+|---|---|
+| Airport, Type | The end of the folder's name: `EGLL` and `approach` in `…-EGLL-approach` |
+| Main aircraft | The type of the aircraft the picture was made of (`target_slot` in `scene.json`) |
+| Aircraft in image | The types in `scene.json`. **All** the ticked ones must be there, others may be |
+| Aircraft count | How many aircraft `scene.json` has |
+| Main aircraft min. | Width and height in pixels of its rectangle (as Show rectangle draws it) within the image; 0 is any. It needs the models folder |
+| Grade | The [grade](#grades); **None** finds the images without one |
+| Date, Time | The local date and time **in the scene**, not those of the render. Both ends count. A range may go over the new year or midnight |
+
+- In a row one of the ticked values is enough (except for Aircraft in image), and all rows must
+  fit. The dialog counts the animations that do at every change.
+- **Apply** changes the list, **Cancel** does not. **Clear** empties the fields.
+- **Save as…** keeps the fields under a name. Choosing a saved filter fills the fields, **Delete**
+  removes it. The saved filters and the one applied last hold after a restart.
+- The pages, the arrows, A, D, S, the grades and Alt+S work with the animations listed. The open one
+  stays when it fits, otherwise the first one that fits opens.
+- The list never changes by itself: a row stays after a new grade until Apply, Reload or Ctrl+R.
+- **Delete Selected** deletes only marked animations that are listed. It says how many the filter
+  hides; those stay, marked.
+- An animation without what the filter asks for, such as `scene.json`, is left out. The first frame
+  with an image speaks for the animation.
+
+Everything but the airport and the type has to be read from the files first. That happens in the
+background, and the list or the dialog shows how far it is. For 17,000 animations the first time
+takes about 40 seconds, and the first filter by size about 20 more. The result is kept in the user's
+cache folder, so later starts take a few seconds: they only read the scenes that changed.
 
 ### Grades
 
@@ -373,10 +414,10 @@ uv run ruff format --check
 The source is in `src/ai_mod_painter`:
 
 - `core/` holds the folder model, the layer state, the Default layer preset, the
-  review file and deletion, the grades, the prompt queue, the image size check, the keypoint
+  review file and deletion, the grades, the filter and what it knows of the animations, the prompt queue, the image size check, the keypoint
   projection, which keypoints are hidden and the polygons made of them, the camera focus, the aircraft mask, the
   compositor and the image cache.
 - `ui/` holds the widgets.
 
 The design and the decisions behind it are in `implementation-plan.md` and
-`implementation-plan-2.md` to `implementation-plan-19.md`.
+`implementation-plan-2.md` to `implementation-plan-20.md`.

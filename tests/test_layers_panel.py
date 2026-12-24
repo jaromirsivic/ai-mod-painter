@@ -45,6 +45,27 @@ def test_the_mask_button_changes_neither_the_layers_nor_the_mode(qtbot):
     assert panel.states() == states and panel.mode() == DEFAULT_MODE
 
 
+def test_the_arrow_of_the_mask_button_picks_the_mode_and_presses_it(qtbot):
+    panel = LayersPanel()
+    qtbot.addWidget(panel)
+    button = panel.mask_button
+    steady, blinking = button.menu().actions()
+    assert [a.text() for a in (steady, blinking)] == ["Mask", "Mask 2"]
+    assert button.text() == "Mask (M)" and steady.isChecked()
+
+    blinking.trigger()
+    assert button.isChecked() and panel.is_mask_blinking() and button.text() == "Mask 2 (M)"
+    assert blinking.isChecked() and not steady.isChecked()
+    blinking.trigger()  # again: it stays on
+    assert button.isChecked() and blinking.isChecked()
+    button.click()
+    assert not button.isChecked() and not panel.is_mask_blinking()
+    button.click()  # the mode is kept
+    assert panel.is_mask_blinking()
+    steady.trigger()
+    assert button.isChecked() and not panel.is_mask_blinking() and button.text() == "Mask (M)"
+
+
 def test_the_mask_button_sits_at_the_right_end_of_the_title_row(qtbot):
     panel = LayersPanel()
     qtbot.addWidget(panel)

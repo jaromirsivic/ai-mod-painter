@@ -82,6 +82,7 @@ RAIN_WORD = "rain"
 RAIN_SEASONS = ("winter",)
 """The seasons in which ``season_prompts`` keeps the templates with ``rain`` in the name."""
 _NAME_WORDS = re.compile(r"[-_ ]+")
+_AIRPORT_AND_FLIGHT = re.compile(r"(?:^|[-_ ])([A-Z]{4})(?:[-_ ]+(.*))?$")
 
 
 def airport_code(animation_name: str) -> str | None:
@@ -90,6 +91,16 @@ def airport_code(animation_name: str) -> str | None:
         if word in AIRPORT_PROMPT_FOLDERS:
             return word
     return None
+
+
+def airport_and_flight(animation_name: str) -> tuple[str | None, str | None]:
+    """``EGLL`` and ``approach`` of ``2026-12-06-07-58-45-EGLL-approach``.
+
+    Any word of four capital letters is an airport, not only those with prompts; the flight is
+    what follows it. ``None`` for what the name does not have.
+    """
+    found = _AIRPORT_AND_FLIGHT.search(animation_name)
+    return (found[1], found[2] or None) if found is not None else (None, None)
 
 
 def prompt_folder(animation_name: str, prompts_root: Path = PROMPTS_DIR) -> Path | None:

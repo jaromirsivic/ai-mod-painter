@@ -126,6 +126,26 @@ def _frame_images(folder: Path) -> list[tuple[str, Path]]:
     return images
 
 
+def frames_with_images(folder: Path) -> list[str]:
+    """The names of the frame folders of an animation with an image, in natural order.
+
+    Quicker than ``scan_animation``: it stops at the first image of each folder. Raises
+    ``OSError`` when the animation folder cannot be listed.
+    """
+    frames = []
+    for entry in _subfolders(Path(folder)):
+        try:
+            with os.scandir(entry.path) as files:
+                if any(
+                    os.path.splitext(f.name)[1].casefold() in IMAGE_EXTENSIONS and _is_file(f)
+                    for f in files
+                ):
+                    frames.append(entry.name)
+        except OSError:
+            continue
+    return sorted(frames, key=natural_key)
+
+
 def scan_animation(folder: Path) -> Animation:
     """Frames (with images) and layers of one animation folder.
 

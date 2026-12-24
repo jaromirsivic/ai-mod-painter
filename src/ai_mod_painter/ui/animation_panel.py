@@ -1,5 +1,5 @@
 """Left panel: root folder path, Reload / Photo / Delete Selected, the models folder and
-Show Keypoints, the animations, the pager.
+Show Keypoints, the filter, the animations, the pager.
 
 Animations are listed 100 per page. Each row has a thumbs-up icon (approve: the row
 turns green and ``ai-mod-config.json`` is written into the animation folder) and, as the
@@ -12,6 +12,12 @@ memory only. Left of the icons stands the grade of the animation's image (keys 1
 
 Photo is a toggle (off at every start): while it is on, the main window shows the
 first frame with a processed photo of every animation it opens.
+
+Filter, next to Show rectangle, asks for the dialog that picks which animations are listed
+(``filter_dialog.py``); its funnel is full while a filter is on. The panel only gets a function
+that tells which ones fit (``set_filter``): everything here, from the pages to Delete Selected,
+then works with those. The list changes with ``refilter`` and Reload, never by itself, so a
+row stays when its new grade no longer fits.
 
 The models folder (the aircraft models with their keypoint files) has its own path box
 and **…** button. Show Keypoints is a toggle (off at every start): while it is on, the
@@ -27,6 +33,7 @@ the field put the current page back. Afterwards the focus goes to the list.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -35,12 +42,14 @@ from PySide6.QtGui import (
     QColor,
     QFocusEvent,
     QFont,
+    QIcon,
     QIntValidator,
     QKeyEvent,
     QMouseEvent,
     QPainter,
     QPainterPath,
     QPen,
+    QPixmap,
 )
 from PySide6.QtWidgets import (
     QFileDialog,
@@ -113,6 +122,24 @@ def _thumb_path(r: QRectF) -> QPainterPath:
     path.quadTo(p(14, 15.5), p(12.6, 15.5))
     path.closeSubpath()
     return path
+
+
+def funnel_icon(color: QColor, full: bool) -> QIcon:
+    """A funnel, filled or only its outline."""
+    scale = 4  # sharp on every screen
+    pixmap = QPixmap(16 * scale, 16 * scale)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    painter.scale(scale, scale)
+    pen = QPen(color, 1.4)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    painter.setPen(pen)
+    painter.setBrush(color if full else Qt.BrushStyle.NoBrush)
+    corners = ((1.5, 2), (14.5, 2), (9.7, 8), (9.7, 12.4), (6.3, 14.4), (6.3, 8))
+    painter.drawPolygon([QPointF(x, y) for x, y in corners])
+    painter.end()
+    return QIcon(pixmap)
 
 
 def _trash_path(r: QRectF) -> QPainterPath:
@@ -256,12 +283,18 @@ class AnimationPanel(QWidget):
     keypoints_toggled = Signal(bool)
     select_keypoints_clicked = Signal()
     rectangle_toggled = Signal(bool)
+    filter_clicked = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._root: Path | None = None
         self._models_folder: Path | None = None
+        self._all: list[Path] = []
         self._animations: list[Path] = []
+        """Those of ``_all`` that the filter lets through; what the panel works with."""
+        self._fits: Callable[[Path], bool] | None = None
+        self._waiting_for: Path | None = None
+        """The animation selected when the filter was set, until ``refilter``."""
         self._marked: set[Path] = set()
         self._page = 0
 
@@ -324,6 +357,14 @@ class AnimationPanel(QWidget):
             "green = all of them are inside the image, yellow = some are not"
         )
         self.rectangle_button.toggled.connect(self.rectangle_toggled)
+
+        self.filter_button = QPushButton("Filter")
+        self.filter_button.clicked.connect(self.filter_clicked)
+
+        rectangle_row = QHBoxLayout()
+        rectangle_row.setSpacing(4)
+        rectangle_row.addWidget(self.rectangle_button, 1)
+        rectangle_row.addWidget(self.filter_button)
 
         self.keypoints_button = QPushButton("Show Keypoints")
         self.keypoints_button.setCheckable(True)
@@ -388,10 +429,11 @@ class AnimationPanel(QWidget):
         layout.addLayout(path_row)
         layout.addLayout(button_row)
         layout.addLayout(models_row)
-        layout.addWidget(self.rectangle_button)
+        layout.addLayout(rectangle_row)
         layout.addLayout(keypoints_row)
         layout.addWidget(self._list, 1)
         layout.addLayout(pager)
+        self._update_filter_button()
         self._update_pager()
         self._update_buttons()
 
@@ -402,7 +444,13 @@ class AnimationPanel(QWidget):
         return self._root
 
     @property
+    def all_animations(self) -> list[Path]:
+        """Every animation of the root, filtered out or not."""
+        return list(self._all)
+
+    @property
     def animations(self) -> list[Path]:
+        """The animations listed, on every page."""
         return list(self._animations)
 
     @property
@@ -456,8 +504,12 @@ class AnimationPanel(QWidget):
         return self._page < self.page_total() - 1
 
     def marked_animations(self) -> list[Path]:
-        """The animations marked for deletion (on every page), in list order."""
+        """The listed animations marked for deletion (on every page), in list order."""
         return [p for p in self._animations if p in self._marked]
+
+    def hidden_marked_count(self) -> int:
+        """How many animations marked for deletion the filter hides."""
+        return len(self._marked) - len(self.marked_animations())
 
     # --- actions -----------------------------------------------------------------------
 
@@ -476,7 +528,9 @@ class AnimationPanel(QWidget):
             self.error.emit(f"Cannot open {root}: {error.strerror or error}")
             return False
         self._root = root
-        self._animations = animations
+        self._all = animations
+        self._animations = [] if self._fits is not None else animations  # until ``refilter``
+        self._waiting_for = None
         self._marked.clear()
         self._page = 0
         self._fill()
@@ -504,18 +558,82 @@ class AnimationPanel(QWidget):
             self.models_folder_changed.emit(folder)
         return True
 
-    def reload_root(self) -> None:
-        """Ctrl+R: list the root again (new animations), keeping the page, selection and marks."""
+    # --- filter ------------------------------------------------------------------------
+
+    def is_filtered(self) -> bool:
+        return self._fits is not None
+
+    def set_filter(self, fits: Callable[[Path], bool] | None) -> None:
+        """List only the animations that fit; the list is empty until ``refilter``."""
+        selected = self.selected_animation()
+        if selected is not None:
+            self._waiting_for = selected
+        self._fits = fits
+        self._animations = []
+        self._page = 0
+        self._fill()
+        self._update_filter_button()
+
+    def refilter(self) -> None:
+        """Ask again which animations fit.
+
+        The selected one stays selected. When it does not fit, the first one that does is
+        selected (and so opened); without a selection none is.
+        """
+        selected = self.selected_animation() or self._waiting_for
+        self._waiting_for = None
+        self._animations = self._filtered()
+        if selected in self._animations:
+            self._page = self._animations.index(selected) // PAGE_SIZE
+            self._fill(select=selected)
+            return
+        self._page = min(self._page, self.page_total() - 1)
+        self._fill()
+        if selected is not None and self._animations:
+            self.set_page(0)
+            self.select_row(0)
+
+    def show_progress(self, done: int, total: int) -> None:
+        """In place of the pages, while the filter waits for what it needs to know."""
+        self._page_label.setText(f"filtering… {done} / {total}")
+
+    def _filtered(self) -> list[Path]:
+        return [p for p in self._all if self._fits(p)] if self._fits is not None else self._all
+
+    def _update_filter_button(self) -> None:
+        on = self.is_filtered()
+        color = self.palette().buttonText().color()
+        self.filter_button.setIcon(funnel_icon(color, on))
+        state = "The list is filtered" if on else "Every animation is listed"
+        self.filter_button.setToolTip(f"Choose which animations are listed\n{state}")
+
+    def changeEvent(self, event: QEvent) -> None:  # noqa: N802
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.PaletteChange:
+            self._update_filter_button()
+
+    # --- reload ------------------------------------------------------------------------
+
+    def reload_root(self, refilter: bool = True) -> None:
+        """Ctrl+R: list the root again (new animations), keeping the page, selection and marks.
+
+        Without ``refilter`` a filtered list only loses the animations that are gone.
+        """
         if self._root is None:
             return
         current = self.selected_animation()
         page_index = self._page
         try:
-            self._animations = list_animations(self._root)
+            self._all = list_animations(self._root)
         except OSError as error:
             self.error.emit(f"Cannot open {self._root}: {error.strerror or error}")
             return
-        self._marked &= set(self._animations)
+        there = set(self._all)
+        if refilter or self._fits is None:
+            self._animations = self._filtered()
+        else:
+            self._animations = [p for p in self._animations if p in there]
+        self._marked &= there
         self._page = min(page_index, self.page_total() - 1)
         self._fill(select=current)
 
@@ -525,10 +643,11 @@ class AnimationPanel(QWidget):
             return
         current = self.selected_animation()
         try:
-            self._animations = list_animations(self._root)
+            self._all = list_animations(self._root)
         except OSError as error:
             self.error.emit(f"Cannot open {self._root}: {error.strerror or error}")
             return
+        self._animations = self._filtered()
         self._marked.clear()
         self._page = 0
         self._fill(select=current)
@@ -734,7 +853,11 @@ class AnimationPanel(QWidget):
         self._page_validator.setTop(pages)
         self.page_edit.setText(str(self._page + 1))
         self.page_edit.setEnabled(self._root is not None)
-        self._page_label.setText(f"/ {pages} · {total} animation{'s' if total != 1 else ''}")
+        if self._fits is None:
+            count = f"{total} animation{'s' if total != 1 else ''}"
+        else:
+            count = f"{total} of {len(self._all)}"
+        self._page_label.setText(f"/ {pages} · {count}")
         self._prev.setEnabled(self._page > 0)
         self._next.setEnabled(self._page < pages - 1)
 
@@ -754,7 +877,8 @@ class AnimationPanel(QWidget):
 
     def _update_buttons(self) -> None:
         self.reload_button.setEnabled(self._root is not None)
-        count = len(self._marked)
+        self.filter_button.setEnabled(self._root is not None)
+        count = len(self.marked_animations())
         self.delete_button.setEnabled(count > 0)
         self.delete_button.setText(f"Delete Selected ({count})" if count else "Delete Selected")
 

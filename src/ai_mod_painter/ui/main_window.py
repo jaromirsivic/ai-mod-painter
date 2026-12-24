@@ -16,6 +16,11 @@ change the zoom until then.
 1, 2 and 3 grade the image shown, 0 takes the grade away (``core/tags.py``); then comes the next
 animation, as after A, D and S.
 
+The filter of the animation list (Filter, ``filter_dialog.py``) needs to know things about every
+animation. ``FactsLoader`` reads them on a worker thread when the filter or its dialog asks for
+them; until then the list is empty and shows how far it is. The filter is saved when it is
+applied and holds again after a start.
+
 The status line names the pixel under the cursor and, when the frame shown has
 ``render.z.png`` (loaded even while hidden), its distance from the camera.
 
@@ -26,7 +31,8 @@ is shown once its first result is there, and playback waits for the full one. Ke
 are drawn over it and stay sharp.
 
 The aircraft mask (Mask in the layers panel, or M) is painted over the composed and refocused
-image, so it stays sharp too (``core/aircraft_mask.py``). It exists only in memory.
+image, so it stays sharp too (``core/aircraft_mask.py``). It exists only in memory. With Mask 2
+it blinks: a timer shows the image by turns with it and without it.
 """
 
 from __future__ import annotations
@@ -70,6 +76,13 @@ from PySide6.QtWidgets import (
 
 from ai_mod_painter import APP_NAME
 from ai_mod_painter.core.aircraft_mask import PALETTE, MaskPart, draw_mask
+from ai_mod_painter.core.animation_filter import (
+    AnimationFilter,
+    dump_filter,
+    dump_saved,
+    load_filter,
+    load_saved,
+)
 from ai_mod_painter.core.compositor import canvas_layer, compose, needed_paths, straight_color
 from ai_mod_painter.core.depth import distance_cm, distances_m, format_distance
 from ai_mod_painter.core.focus import refocus
@@ -122,8 +135,10 @@ from ai_mod_painter.core.prompt_queue import (
 )
 from ai_mod_painter.core.resolution import describe_sizes, image_sizes, is_uniform
 from ai_mod_painter.core.review import append_prompt_record, delete_folder, prompt_marks
-from ai_mod_painter.core.tags import GRADES
+from ai_mod_painter.core.tags import GRADES, animation_grade
 from ai_mod_painter.ui.animation_panel import AnimationPanel
+from ai_mod_painter.ui.facts_loader import FactsLoader
+from ai_mod_painter.ui.filter_dialog import FilterDialog
 from ai_mod_painter.ui.image_view import ImageView, Polygon, format_zoom
 from ai_mod_painter.ui.keypoints_dialog import KeypointsDialog
 from ai_mod_painter.ui.layers_panel import DEFAULT_MODE, LayersPanel
@@ -138,6 +153,8 @@ AIRCRAFT_KEYS = [Qt.Key(Qt.Key.Key_F1 + i) for i in range(AIRCRAFT_BUTTONS)]
 
 FPS = 10
 FRAME_INTERVAL_MS = 1000 // FPS
+MASK_BLINK_MS = 500
+"""How long Mask 2 shows the mask, and then the image without it."""
 PREFETCH_IDLE = 3  # frames on each side of the current one
 PREFETCH_PLAYING = 12  # frames ahead while playing (wraps around)
 
@@ -232,7 +249,9 @@ class MainWindow(QMainWindow):
         prompts_dir: Path = PROMPTS_DIR,
         queue_dir: Path = QUEUE_DIR,
         rng: random.Random | None = None,
+        cache_dir: Path | None = None,
     ) -> None:
+        """``cache_dir`` keeps what the filter knows about the animations; ``None``: nothing."""
         super().__init__()
         self.setWindowTitle(APP_NAME)
         self._settings = settings if settings is not None else QSettings()
@@ -266,8 +285,16 @@ class MainWindow(QMainWindow):
         self._mask: QImage | None = None
         """The aircraft mask over the current frame, while Mask is on."""
         self._last_mask: _Mask | None = None
+        self._unmasked: tuple[QImage, QImage | None] | None = None
+        """The image on screen without its mask, and that mask."""
+        self._mask_off = False
+        """Mask 2 is in the half of its blinking without the mask."""
+        self._blink_timer = QTimer(self)
+        self._blink_timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self._blink_timer.setInterval(MASK_BLINK_MS)
+        self._blink_timer.timeout.connect(self._on_blink)
         self._notes: dict[str, str] = {}
-        """What the status line says about the keypoints, the focus and the mask."""
+        """What the status line says about the filter, the keypoints, the focus and the mask."""
         self._fit_pending = False
         self._aircraft_boxes: list[Box] = []
         """The rectangles of the aircraft in the frame shown, nearest first (F1 to F5; F6: all)."""
@@ -278,6 +305,14 @@ class MainWindow(QMainWindow):
         """The names Show Keypoints leaves out; saved, so a new name is drawn."""
         self._polygons: tuple[KeypointPolygon, ...] = ()
         self._keypoints_dialog: KeypointsDialog | None = None
+        self._filter = AnimationFilter()
+        self._saved_filters: dict[str, AnimationFilter] = {}
+        self._filter_dialog: FilterDialog | None = None
+        self._filter_waits = False
+        """The list is to be filtered when the running load is done."""
+        self._facts = FactsLoader(cache_dir, self)
+        self._facts.progress.connect(self._on_facts_progress)
+        self._facts.finished.connect(self._on_facts_loaded)
         self._scene_frames: list[tuple[str, Path]] = []
         """Every frame folder of the open animation with ``scene.json``, images or not."""
         self._keypoint_index: int | None = None
@@ -323,6 +358,7 @@ class MainWindow(QMainWindow):
         self.animations.keypoints_toggled.connect(self._on_keypoints_toggled)
         self.animations.rectangle_toggled.connect(self._on_rectangle_toggled)
         self.animations.select_keypoints_clicked.connect(self.select_keypoints)
+        self.animations.filter_clicked.connect(self.choose_filter)
 
         self.master = MasterBar()
         self.master.frame_changed.connect(self.set_frame)
@@ -365,6 +401,7 @@ class MainWindow(QMainWindow):
         self.layers.changed.connect(self._on_layers_changed)
         self.layers.default_requested.connect(self.apply_default_preset)
         self.layers.mask_toggled.connect(self._on_mask_toggled)
+        self.layers.mask_mode_changed.connect(self._restart_blinking)
 
         self.splitter = QSplitter(Qt.Orientation.Horizontal)
         self.splitter.addWidget(self.animations)
@@ -487,10 +524,16 @@ class MainWindow(QMainWindow):
         self._settings.setValue("root", str(root))
         self._close_animation()
         self.message_label.setText("")
-        if not self.animations.animations:
+        if self._filter_dialog is not None:  # it lists the values of the folder before
+            self._filter_dialog.close()
+        self._facts.set_root(root)
+        self._filter_waits = False
+        if not self.animations.all_animations:
             self.view.set_message("No animation folders in this folder")
         else:
             self.view.set_message("Choose an animation on the left")
+        if self._filter.is_active():
+            self._apply_filter()
 
     def _close_animation(self) -> None:
         self.stop()
@@ -534,6 +577,7 @@ class MainWindow(QMainWindow):
         """Ctrl+R: list the root again and rescan the open animation (new frames and files)."""
         self.cancel_batch()
         self.animations.reload_root()
+        self._check_facts()
         self._rescan_open()
         self.load_prompts()
 
@@ -541,6 +585,7 @@ class MainWindow(QMainWindow):
         """The Reload button: like Ctrl+R, but clears the deletion marks and goes to page 1."""
         self.cancel_batch()
         self.animations.reload_all()
+        self._check_facts()
         self._rescan_open()
         self.load_prompts()
 
@@ -548,7 +593,8 @@ class MainWindow(QMainWindow):
         """Delete Selected: after a confirmation, permanently delete the marked animations."""
         self.cancel_batch()
         marked = self.animations.marked_animations()
-        if not marked or not self._confirm_delete(len(marked)):
+        hidden = self.animations.hidden_marked_count()
+        if not marked or not self._confirm_delete(len(marked), hidden):
             return
         if self._animation is not None and self._animation.path in marked:
             self._close_animation()
@@ -559,19 +605,22 @@ class MainWindow(QMainWindow):
                 delete_folder(path)
             except OSError as error:
                 failed.append(f"{path.name} ({error.strerror or error})")
-        self.animations.reload_root()
+        self.animations.reload_root(refilter=False)
+        if not self._facts.is_loading():
+            self._facts.outdate()  # there may be new animations
         if failed:
             self._show_error("Cannot delete " + ", ".join(failed))
         else:
             count = len(marked)
             self._show_info(f"Deleted {count} animation folder{'s' if count != 1 else ''}")
 
-    def _confirm_delete(self, count: int) -> bool:
+    def _confirm_delete(self, count: int, hidden: int) -> bool:
         folders = f"{count} animation folder{'s' if count != 1 else ''}"
+        kept = f"\n\nThe filter hides {hidden} more marked; they are not deleted." if hidden else ""
         answer = QMessageBox.question(
             self,
             "Delete Selected",
-            f"Permanently delete {folders}?\n\nThis cannot be undone.",
+            f"Permanently delete {folders}?\n\nThis cannot be undone.{kept}",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -676,9 +725,98 @@ class MainWindow(QMainWindow):
             if index is not None:
                 self.set_frame(index)
 
+    # --- filter ------------------------------------------------------------------------
+
+    def choose_filter(self) -> None:
+        """The Filter button: the dialog that picks which animations are listed."""
+        if self.animations.root is None:
+            return
+        self.cancel_batch()
+        can_measure = self.animations.models_folder is not None
+        dialog = FilterDialog(self._filter, self._saved_filters, can_measure, self)
+        dialog.applied.connect(self.set_filter)
+        dialog.saved_changed.connect(self._on_saved_filters_changed)
+        dialog.sizes_needed.connect(lambda: self._load_facts(sizes=True))
+        dialog.finished.connect(self._on_filter_dialog_closed)
+        self._filter_dialog = dialog
+        self._show_facts()
+        self._load_facts(self._filter.needs_sizes())
+        dialog.open()
+
+    def set_filter(self, chosen: AnimationFilter) -> None:
+        self._settings.setValue("filter", dump_filter(chosen))
+        self._filter = chosen
+        self.cancel_batch()
+        self._apply_filter()
+
+    def _apply_filter(self) -> None:
+        """List what fits the filter, now or when everything it needs is read."""
+        chosen, facts = self._filter, self._facts
+        self._set_note("filter", "")
+        active = chosen.is_active()
+        self.animations.set_filter((lambda p: chosen.matches(facts.facts(p))) if active else None)
+        self._filter_waits = chosen.needs_files() and self._load_facts(chosen.needs_sizes())
+        if self._filter_waits:
+            self.animations.show_progress(0, len(self.animations.all_animations))
+        else:
+            self._refilter()
+
+    def _refilter(self) -> None:
+        self._filter_waits = False
+        self.animations.refilter()
+        if self._filter.is_active() and not self.animations.animations:
+            note = "No animation matches the filter"
+            if self._filter.needs_sizes() and self.animations.models_folder is None:
+                note += ": the size needs the folder with aircraft models"
+            self._set_note("filter", note)
+        else:
+            self._set_note("filter", "")
+
+    def _load_facts(self, sizes: bool) -> bool:
+        """Read what is not known yet; ``False`` when that is nothing."""
+        animations = self.animations.all_animations
+        started = self._facts.load(animations, sizes)
+        if started and self._filter_dialog is not None:
+            self._filter_dialog.set_progress(0, len(animations))
+        return started
+
+    def _check_facts(self) -> None:
+        """After a reload: read again what changed, and filter by it."""
+        self._facts.outdate()
+        if self._filter.needs_files():
+            self._filter_waits = self._load_facts(self._filter.needs_sizes())
+
+    def _on_facts_progress(self, done: int, total: int) -> None:
+        if self._filter_waits:
+            self.animations.show_progress(done, total)
+        if self._filter_dialog is not None:
+            self._filter_dialog.set_progress(done, total)
+
+    def _on_facts_loaded(self) -> None:
+        self._show_facts()
+        if self._filter_waits:
+            self._refilter()
+
+    def _show_facts(self) -> None:
+        if self._filter_dialog is not None:
+            facts = self._facts.facts
+            self._filter_dialog.set_facts([facts(p) for p in self.animations.all_animations])
+
+    def _on_saved_filters_changed(self, saved: dict[str, AnimationFilter]) -> None:
+        self._saved_filters = saved
+        self._settings.setValue("saved_filters", dump_saved(saved))
+
+    def _on_filter_dialog_closed(self) -> None:
+        if self._filter_dialog is not None:
+            self._filter_dialog.deleteLater()
+            self._filter_dialog = None
+
     # --- keypoints ---------------------------------------------------------------------
 
     def _on_models_folder_changed(self, folder: Path | None) -> None:
+        self._facts.set_models_folder(folder)
+        if self._filter.needs_sizes() and self.animations.root is not None:
+            self._apply_filter()
         self._settings.setValue("models_folder", str(folder) if folder is not None else "")
         self._keypoint_library = KeypointLibrary(folder) if folder is not None else None
         if self._keypoints_dialog is not None:  # it lists the names of the folder before
@@ -943,9 +1081,7 @@ class MainWindow(QMainWindow):
     def _show_frame(self, image: QImage | None) -> None:
         """Put the current frame on screen, with the mask over it."""
         frame = self._animation.frames[self._index]
-        image = self._with_mask(image)
-        self._image = image
-        self.view.set_image(image)
+        self._show_image(image)
         self._shown_index = self._index
         self._update_aircraft()
         if image is not None:
@@ -1052,8 +1188,7 @@ class MainWindow(QMainWindow):
         if token == self._focus_token and self._composed is not None:
             image = result.image if result is not None else self._composed
             if self._shown_index == self._index:
-                self._image = self._with_mask(image)
-                self.view.set_image(self._image)
+                self._show_image(image)
             else:
                 self._show_frame(image)
             if result is not None:
@@ -1068,11 +1203,13 @@ class MainWindow(QMainWindow):
     # --- aircraft mask -----------------------------------------------------------------
 
     def _on_mask_toggled(self, _on: bool) -> None:
+        self._restart_blinking()
         self._on_layers_changed()
 
     def _drop_mask(self) -> None:
         self._mask = None
         self._last_mask = None
+        self._unmasked = None
         self._set_note("mask", "")
 
     def _mask_paths(self, frame: Frame) -> list[Path]:
@@ -1153,14 +1290,37 @@ class MainWindow(QMainWindow):
         files.sort(key=lambda file: distances.get(file.id, float("inf")))  # keeps ties by number
         return files, [f"{', '.join(unknown)} not in {SCENE_FILE}"] if unknown else []
 
-    def _with_mask(self, image: QImage | None) -> QImage | None:
-        if image is None or self._mask is None:
-            return image
-        masked = image.copy()
-        painter = QPainter(masked)
-        painter.drawImage(0, 0, self._mask)
-        painter.end()
-        return masked
+    def _show_image(self, image: QImage | None) -> None:
+        """Put an image of the current frame on screen, with the mask over it."""
+        self._unmasked = (image, self._mask) if image is not None else None
+        self._draw_image()
+
+    def _draw_image(self) -> None:
+        image, mask = self._unmasked if self._unmasked is not None else (None, None)
+        if image is not None and mask is not None and not self._mask_off:
+            image = image.copy()
+            painter = QPainter(image)
+            painter.drawImage(0, 0, mask)
+            painter.end()
+        self._image = image
+        self.view.set_image(image)
+
+    def _restart_blinking(self) -> None:
+        """Start with the mask shown; with Mask, or with the button released, stop."""
+        if self.layers.is_mask_blinking():
+            self._blink_timer.start()
+        else:
+            self._blink_timer.stop()
+        self._set_mask_off(False)
+
+    def _on_blink(self) -> None:
+        self._set_mask_off(not self._mask_off)
+
+    def _set_mask_off(self, off: bool) -> None:
+        if off != self._mask_off:
+            self._mask_off = off
+            if self._unmasked is not None and self._unmasked[1] is not None:
+                self._draw_image()
 
     # --- playback ----------------------------------------------------------------------
 
@@ -1515,6 +1675,7 @@ class MainWindow(QMainWindow):
         frame = animation.frames[self._shown_index]
         if self.animations.set_grade(frame.path, grade):
             done = "Grade removed" if grade is None else f"Grade {grade}"
+            self._facts.set_grade(path, animation_grade(path))
             self._show_info(f"{done}: {frame.name}")
             self.animations.select_next(1)
 
@@ -1706,6 +1867,8 @@ class MainWindow(QMainWindow):
             self._settings.value("unticked_keypoints", "", type=str)
         )
         self._polygons = load_polygons(self._settings.value("keypoint_polygons", "", type=str))
+        self._filter = load_filter(self._settings.value("filter", "", type=str))
+        self._saved_filters = load_saved(self._settings.value("saved_filters", "", type=str))
         models = self._settings.value("models_folder", "", type=str)
         if models and Path(models).is_dir():
             self.animations.set_models_folder(Path(models))
@@ -1724,6 +1887,7 @@ class MainWindow(QMainWindow):
         self.stop()
         if self._keypoints_dialog is not None:
             self._keypoints_dialog.close()
+        self._facts.shutdown()
         self._settings.setValue("geometry", self.saveGeometry())
         self._settings.setValue("splitter", self.splitter.saveState())
         self._settings.setValue("show_animations", self.show_animations_action.isChecked())

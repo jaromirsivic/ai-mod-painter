@@ -41,6 +41,7 @@ Nothing here needs Qt.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -97,6 +98,9 @@ class Scene:
     camera: Matrix
     projection: Matrix
     aircraft: list[SceneAircraft]
+    main: int | None = None
+    """Which of them is the main one, the one the camera was placed for."""
+    image_size: tuple[int, int] | None = None
 
 
 @dataclass(frozen=True)
@@ -273,6 +277,8 @@ def read_scene(frame_folder: Path) -> Scene | None:
             camera=_matrix(camera["position"], "camera position"),
             projection=_matrix(camera["projection_matrix"], "camera projection_matrix"),
             aircraft=aircraft,
+            main=_main_index(data),
+            image_size=_image_size(data),
         )
     except (KeyError, TypeError, ValueError, AttributeError):
         raise KeypointError(f"{SCENE_FILE} lacks the camera or aircraft data") from None
@@ -280,6 +286,89 @@ def read_scene(frame_folder: Path) -> Scene | None:
         _scene_cache.clear()
     _scene_cache[path] = (mtime, scene)
     return scene
+
+
+@dataclass(frozen=True)
+class SceneFacts:
+    aircraft: tuple[str, ...]
+    """The type of every aircraft, such as ``Airbus A380-861``."""
+    main: str | None
+    """The type of the main aircraft, the one the camera was placed for."""
+    time: datetime | None
+    """The local time of the scene."""
+
+
+def scene_mtime(frame_folder: Path) -> int | None:
+    try:
+        return (Path(frame_folder) / SCENE_FILE).stat().st_mtime_ns
+    except OSError:
+        return None
+
+
+def _main_index(data: dict) -> int | None:
+    """Which aircraft of the scene is the main one: ``target_slot``, or the only one."""
+    aircraft = data.get("aircraft") or []
+    slot = 0 if len(aircraft) == 1 else None
+    details = data.get("ue_lkpr")
+    details = details.get("generation") if isinstance(details, dict) else None
+    if isinstance(details, dict) and type(details.get("target_slot")) is int:
+        slot = details["target_slot"]
+    return slot if slot is not None and 0 <= slot < len(aircraft) else None
+
+
+def _image_size(data: dict) -> tuple[int, int] | None:
+    match data.get("output_size_px"):
+        case [int(width), int(height)] if width > 0 and height > 0:
+            return width, height
+    return None
+
+
+def read_scene_facts(frame_folder: Path) -> SceneFacts | None:
+    """What the animation filter needs of a scene; ``None`` without ``scene.json``.
+
+    Raises ``KeypointError`` for a file that cannot be used.
+    """
+    path = Path(frame_folder) / SCENE_FILE
+    if not path.is_file():
+        return None
+    data = _read_json(path)
+    try:
+        aircraft = tuple(
+            str(entry.get("type") or entry.get("model_id") or "") for entry in data["aircraft"]
+        )
+        weather = data.get("weather") or {}
+        main, local = _main_index(data), weather.get("sampled_local_time")
+    except (KeyError, TypeError, AttributeError):
+        raise KeypointError(f"{SCENE_FILE} lacks the aircraft data") from None
+    try:
+        time = datetime.fromisoformat(str(local)) if local else None
+    except ValueError:
+        time = None
+    return SceneFacts(aircraft, aircraft[main] if main is not None else None, time)
+
+
+def main_aircraft_size(frame_folder: Path, library: KeypointLibrary) -> tuple[int, int] | None:
+    """Width and height in pixels of the box of the main aircraft within the image.
+
+    ``None`` when the scene does not name it or its image size, or when it lies beside the
+    image. Raises ``KeypointError`` for files that cannot be used.
+    """
+    scene = read_scene(frame_folder)
+    if scene is None:
+        return None
+    if scene.main is None or scene.image_size is None:
+        return None
+    width, height = scene.image_size
+    alone = replace(scene, aircraft=[scene.aircraft[scene.main]])
+    boxes = project(alone, library, (width, height), find_hidden=False).boxes
+    if not boxes:
+        return None
+    box = boxes[0]
+    seen = (
+        min(box.right, width) - max(box.left, 0),
+        min(box.bottom, height) - max(box.top, 0),
+    )
+    return (round(seen[0]), round(seen[1])) if min(seen) > 0 else None
 
 
 def read_weather_time(frame_folder: Path) -> datetime | None:
@@ -420,6 +509,22 @@ class KeypointLibrary:
             raise KeypointError(f"{model_id}: {error}") from None
         self._cache[model_id] = (mtime, samples)
         return samples
+
+    def state(self) -> str:
+        """The folder and the times of its keypoint files: another state, other sizes."""
+        times = []
+        try:
+            with os.scandir(self.models_dir) as entries:
+                for entry in sorted(entries, key=lambda e: e.name):
+                    try:
+                        time = os.stat(os.path.join(entry.path, KEYPOINTS_FILE)).st_mtime_ns
+                    except OSError:
+                        continue
+                    times.append(f"{entry.name}={time}")
+        except OSError:
+            pass
+        text = "|".join([str(self.models_dir), *times])
+        return hashlib.sha256(text.encode()).hexdigest()
 
     def names(self) -> list[str]:
         """The keypoint names of all models, each once.
