@@ -8,7 +8,9 @@ from ai_mod_painter.core.animation_filter import AnimationFacts, AnimationFilter
 from ai_mod_painter.ui.filter_dialog import NO_SIZES, FilterDialog
 
 FACTS = [
-    AnimationFacts(airport="LKPR", flight="takeoff", aircraft=("B",), main="B", grade=1),
+    AnimationFacts(
+        airport="LKPR", flight="takeoff", aircraft=("B",), main="B", tags=frozenset({1})
+    ),
     AnimationFacts(airport="EGLL", flight="approach", aircraft=("A", "B"), main="A"),
     AnimationFacts(airport="EGLL", flight="flyby", aircraft=("C",), main="C", size=(90, 20)),
 ]
@@ -20,7 +22,7 @@ FULL = AnimationFilter(
     counts=frozenset({1, 3}),
     min_width=50,
     min_height=10,
-    grades=frozenset({0, 2}),
+    tags=frozenset({0, 2, 9}),
     days=((11, 1), (2, 28)),
     hours=((8, 0), (10, 30)),
 )
@@ -48,7 +50,7 @@ def test_the_values_are_those_of_the_animations(make_dialog):
     assert texts(dialog.flights) == ["approach", "flyby", "takeoff"]
     assert texts(dialog.main) == texts(dialog.aircraft) == ["A", "B", "C"]
     assert texts(dialog.counts) == ["1", "2", "3 or more"]
-    assert texts(dialog.grades) == ["1", "2", "3", "None"]
+    assert texts(dialog.tags) == [*"123456789", "None"]
     assert dialog.chosen_filter() == AnimationFilter()
     assert dialog.count_label.text() == "Matches 3 of 3"
 

@@ -6,7 +6,7 @@ from PySide6.QtWidgets import QMessageBox
 
 from ai_mod_painter.core import animation_index
 from ai_mod_painter.core.animation_filter import AnimationFilter
-from ai_mod_painter.core.tags import write_grade
+from ai_mod_painter.core.tags import toggle_tag
 from ai_mod_painter.ui import animation_panel
 from ai_mod_painter.ui.main_window import MainWindow
 from tests.scenes import flight_scene, write_jet
@@ -25,8 +25,8 @@ def airports(*codes):
     return AnimationFilter(airports=frozenset(codes))
 
 
-def grades(*values):
-    return AnimationFilter(grades=frozenset(values))
+def tags(*values):
+    return AnimationFilter(tags=frozenset(values))
 
 
 @pytest.fixture
@@ -118,7 +118,7 @@ def test_the_button_needs_a_folder_and_shows_whether_a_filter_is_on(qtbot, windo
         ({"aircraft": frozenset({BIG, SMALL})}, [3]),
         ({"counts": frozenset({1})}, [1, 2, 4]),
         ({"min_width": 13}, [1, 3]),
-        ({"grades": frozenset({0})}, [1, 2, 3, 4, 5]),
+        ({"tags": frozenset({0})}, [1, 2, 3, 4, 5]),
         ({"days": ((2, 1), (3, 31)), "hours": ((8, 0), (10, 0))}, [1, 4]),
     ],
 )
@@ -171,7 +171,7 @@ def test_a_minimum_size_typed_in_the_dialog_measures(qtbot, window, root, tmp_pa
 
 def test_the_list_is_empty_until_everything_is_read(qtbot, window, root, monkeypatch):
     window.open_root(root)
-    window.set_filter(grades(0))
+    window.set_filter(tags(0))
     assert listed(window) == [] and window.animations._page_label.text() == "filtering… 0 / 5"
     assert "No animation" not in window.message_label.text()
     window.set_filter(airports("LKPR"))  # needs nothing: at once
@@ -181,7 +181,7 @@ def test_the_list_is_empty_until_everything_is_read(qtbot, window, root, monkeyp
 def test_another_folder_while_the_first_is_read(qtbot, window, root, make_tree, tmp_path):
     other = make_tree({"99-EGLL-flyby/f/a.png": None}, root=tmp_path / "other")
     window.open_root(root)
-    window.set_filter(grades(0))
+    window.set_filter(tags(0))
     window.open_root(other)
     settle(qtbot, window)
     qtbot.wait(50)
@@ -217,24 +217,27 @@ def test_nothing_fits(qtbot, window, root):
     assert window.message_label.text() == ""
 
 
-def test_a_new_grade_leaves_the_row_until_the_filter_is_asked_again(qtbot, window, root):
+def test_a_new_tag_leaves_the_row_until_the_filter_is_asked_again(qtbot, window, root):
     for name in NAMES[:3]:
-        write_grade(root / name / "f", 1)
+        toggle_tag(root / name / "f", 1)
     window.open_root(root)
-    use(qtbot, window, grades(1))
+    use(qtbot, window, tags(1))
     window.animations.select_row(0)
     opened(qtbot, window, 1)
     window.layers.list_widget.setFocus()
-    qtbot.keyClick(window.layers.list_widget, Qt.Key.Key_2)
+    qtbot.keyClick(window.layers.list_widget, Qt.Key.Key_7)
+    use(qtbot, window, tags(1))
+    assert listed(window) == [1, 2, 3]  # it has both
+    window.layers.list_widget.setFocus()
+    qtbot.keyClick(window.layers.list_widget, Qt.Key.Key_1)
     assert listed(window) == [1, 2, 3]
-    assert window.animations.selected_animation().name == NAMES[1]
-    opened(qtbot, window, 2)
-    use(qtbot, window, grades(1))
+    assert window.animations.selected_animation().name == NAMES[0]
+    use(qtbot, window, tags(1))
     assert listed(window) == [2, 3]
-    use(qtbot, window, grades(2))
+    use(qtbot, window, tags(7))
     assert listed(window) == [1]
 
-    write_grade(root / NAMES[4] / "f", 2)  # by another program
+    toggle_tag(root / NAMES[4] / "f", 7)  # by another program
     window.reload()
     settle(qtbot, window)
     assert listed(window) == [1, 5]

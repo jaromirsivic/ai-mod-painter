@@ -13,8 +13,10 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, fields, replace
 from datetime import datetime
 
-NO_GRADE = 0
-"""The value among ``AnimationFilter.grades`` for an animation without a grade."""
+from ai_mod_painter.core.tags import TAGS
+
+NO_TAGS = 0
+"""The value among ``AnimationFilter.tags`` for an animation without a tag."""
 MANY_AIRCRAFT = 3
 """The value among ``AnimationFilter.counts`` for this many aircraft or more."""
 
@@ -45,7 +47,7 @@ class AnimationFacts:
     """``size`` is known, or known to be missing."""
     size: tuple[int, int] | None = None
     """Width and height of the main aircraft within the image, in pixels."""
-    grade: int | None = None
+    tags: frozenset[int] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -57,7 +59,7 @@ class AnimationFilter:
     counts: frozenset[int] = frozenset()
     min_width: int = 0
     min_height: int = 0
-    grades: frozenset[int] = frozenset()
+    tags: frozenset[int] = frozenset()
     days: tuple[Day, Day] | None = None
     """From and to, both included; from November to February goes over the new year."""
     hours: tuple[Clock, Clock] | None = None
@@ -81,7 +83,7 @@ class AnimationFilter:
             and (not self.aircraft or self.aircraft <= set(facts.aircraft or ()))
             and (not self.counts or self._count_fits(facts))
             and (not self.needs_sizes() or self._size_fits(facts))
-            and (not self.grades or (facts.grade or NO_GRADE) in self.grades)
+            and (not self.tags or not self.tags.isdisjoint(facts.tags or {NO_TAGS}))
             and (self.days is None or self._day_fits(facts))
             and (self.hours is None or self._hour_fits(facts))
         )
@@ -162,7 +164,7 @@ _READERS: dict[str, Callable] = {
     "counts": _numbers(range(1, MANY_AIRCRAFT + 1)),
     "min_width": _pixels,
     "min_height": _pixels,
-    "grades": _numbers(range(NO_GRADE, 4)),
+    "tags": _numbers(range(NO_TAGS, max(TAGS) + 1)),
     "days": _limits(lambda month, day: datetime(2020, month, day)),  # with 29 February
     "hours": _limits(lambda hour, minute: datetime(2020, 1, 1, hour, minute)),
 }

@@ -17,9 +17,9 @@ from ai_mod_painter.core.focus import INFINITY_STEP
 from ai_mod_painter.core.keypoints import Box, Dot
 from ai_mod_painter.core.prompt_queue import queue_file_name
 from ai_mod_painter.core.review import CONFIG_NAME, read_approved
-from ai_mod_painter.core.tags import TAGS_NAME, read_grade, write_grade
+from ai_mod_painter.core.tags import TAGS_NAME, read_tags, toggle_tag
 from ai_mod_painter.ui import animation_panel, image_view, main_window
-from ai_mod_painter.ui.animation_panel import GRADE_ROLE, grade_rect, thumb_rect, trash_rect
+from ai_mod_painter.ui.animation_panel import TAGS_ROLE, tags_rect, thumb_rect, trash_rect
 from ai_mod_painter.ui.image_view import MAX_ZOOM, MIN_ZOOM
 from ai_mod_painter.ui.keypoints_dialog import KeypointsDialog
 from ai_mod_painter.ui.layers_panel import (
@@ -893,14 +893,14 @@ def test_text_field_keeps_arrows_and_letters(qtbot, window, make_tree):
     assert not panel.is_approved(root / "a1")
 
 
-# --- grades -------------------------------------------------------------------------------
+# --- tags ---------------------------------------------------------------------------------
 
 
 @pytest.fixture
-def graded(qtbot, window, make_tree):
+def tagged(qtbot, window, make_tree):
     """Three animations with one image each; the first one is open."""
     root = make_tree({f"a{i}/frame{i}/base.png": {"size": (8, 4)} for i in range(3)})
-    window.graded = [root / f"a{i}" / f"frame{i}" for i in range(3)]
+    window.tagged = [root / f"a{i}" / f"frame{i}" for i in range(3)]
     open_first(qtbot, window, root)
     return window
 
@@ -919,9 +919,9 @@ def settle(qtbot, window):
     )
 
 
-def row_grades(window):
+def row_tags(window):
     view = window.animations.list_widget
-    return [view.item(i).data(GRADE_ROLE) for i in range(view.count())]
+    return [view.item(i).data(TAGS_ROLE) for i in range(view.count())]
 
 
 def send_key(window, key, modifiers=Qt.KeyboardModifier.NoModifier, vk=0, repeat=False):
@@ -931,42 +931,29 @@ def send_key(window, key, modifiers=Qt.KeyboardModifier.NoModifier, vk=0, repeat
     QApplication.sendEvent(window.layers.list_widget, event)
 
 
-def test_a_grade_is_stored_shown_in_its_row_and_the_next_animation_comes(qtbot, graded):
-    target = graded.layers.list_widget  # keys work wherever the focus is
-    press(qtbot, target, Qt.Key.Key_2)
-    assert selected_name(graded) == "a1"
-    assert [read_grade(folder) for folder in graded.graded] == [2, None, None]
-    settle(qtbot, graded)
-    press(qtbot, target, Qt.Key.Key_3)
-    settle(qtbot, graded)
-    press(qtbot, target, Qt.Key.Key_1)
-    assert row_grades(graded) == [2, 3, 1]
-    assert selected_name(graded) == "a2"  # the last one stays
-    assert graded.message_label.text() == "Grade 1: frame2"
-    assert not any(graded.animations.is_approved(f.parent) for f in graded.graded)
-
-
-def test_a_grade_is_replaced_and_0_takes_it_away(qtbot, graded):
-    target = graded.layers.list_widget
-    for key, grade in ((Qt.Key.Key_1, 1), (Qt.Key.Key_3, 3), (Qt.Key.Key_0, None)):
+def test_an_image_gets_several_tags_and_the_animation_stays(qtbot, tagged):
+    target = tagged.layers.list_widget  # keys work wherever the focus is
+    for key, tags in ((Qt.Key.Key_9, {9}), (Qt.Key.Key_2, {2, 9}), (Qt.Key.Key_4, {2, 4, 9})):
         press(qtbot, target, key)
-        assert read_grade(graded.graded[0]) == row_grades(graded)[0] == grade
-        assert selected_name(graded) == "a1"
-        press(qtbot, target, Qt.Key.Key_Up)
-        settle(qtbot, graded)
-    press(qtbot, target, Qt.Key.Key_0)  # without a grade too
-    assert selected_name(graded) == "a1"
-    assert [p.name for p in graded.graded[0].iterdir()] == ["base.png"]
+        assert read_tags(tagged.tagged[0]) == row_tags(tagged)[0] == tags
+        assert selected_name(tagged) == "a0"
+    assert tagged.message_label.text() == "Tags 2, 4, 9: frame0"
+    assert row_tags(tagged)[1:] == [set(), set()]
+    assert not any(tagged.animations.is_approved(f.parent) for f in tagged.tagged)
 
 
-def test_a_grade_goes_across_the_end_of_the_page(qtbot, window, make_tree, monkeypatch):
-    monkeypatch.setattr(animation_panel, "PAGE_SIZE", 1)
-    root = make_tree({f"a{i}/frame0/base.png": {"size": (8, 4)} for i in range(2)})
-    open_first(qtbot, window, root)
-    press(qtbot, window.layers.list_widget, Qt.Key.Key_2)
-    assert selected_name(window) == "a1" and row_grades(window) == [None]
-    window.animations.set_page(0)
-    assert row_grades(window) == [2]
+def test_the_same_key_takes_the_tag_away_and_0_all_of_them(qtbot, tagged):
+    target = tagged.layers.list_widget
+    for key in (Qt.Key.Key_1, Qt.Key.Key_3, Qt.Key.Key_1):
+        press(qtbot, target, key)
+    assert read_tags(tagged.tagged[0]) == row_tags(tagged)[0] == {3}
+    press(qtbot, target, Qt.Key.Key_3)
+    assert tagged.message_label.text() == "No tags: frame0"
+    assert [p.name for p in tagged.tagged[0].iterdir()] == ["base.png"]
+    for key in (Qt.Key.Key_5, Qt.Key.Key_6, Qt.Key.Key_0, Qt.Key.Key_0):
+        press(qtbot, target, key)
+    assert row_tags(tagged)[0] == set() and selected_name(tagged) == "a0"
+    assert [p.name for p in tagged.tagged[0].iterdir()] == ["base.png"]
 
 
 @pytest.mark.parametrize(
@@ -983,106 +970,108 @@ def test_a_grade_goes_across_the_end_of_the_page(qtbot, window, make_tree, monke
     ],
     ids=["keypad", "czech", "czech with shift"],
 )
-def test_the_digit_keys_of_other_keyboards_grade_too(graded, key, modifiers, vk):
-    send_key(graded, key, modifiers, vk)
-    assert read_grade(graded.graded[0]) == 2
+def test_the_digit_keys_of_other_keyboards_tag_too(tagged, key, modifiers, vk):
+    send_key(tagged, key, modifiers, vk)
+    assert read_tags(tagged.tagged[0]) == {2}
 
 
-def test_other_digits_modifiers_and_a_held_key_do_not_grade(graded):
-    send_key(graded, Qt.Key.Key_4, vk=0x34)
-    send_key(graded, Qt.Key.Key_2, Qt.KeyboardModifier.AltModifier, 0x32)
-    send_key(graded, Qt.Key.Key_2, Qt.KeyboardModifier.ControlModifier, 0x32)
-    send_key(graded, Qt.Key.Key_2, vk=0x32, repeat=True)
-    assert row_grades(graded) == [None] * 3 and selected_name(graded) == "a0"
+def test_modifiers_and_a_held_key_do_not_tag(tagged):
+    send_key(tagged, Qt.Key.Key_2, Qt.KeyboardModifier.AltModifier, 0x32)
+    send_key(tagged, Qt.Key.Key_2, Qt.KeyboardModifier.ControlModifier, 0x32)
+    send_key(tagged, Qt.Key.Key_2, vk=0x32, repeat=True)
+    assert row_tags(tagged) == [set()] * 3 and selected_name(tagged) == "a0"
 
 
-def test_digits_are_typed_into_the_page_field(qtbot, graded):
-    field = graded.animations.page_edit
+def test_digits_are_typed_into_the_page_field(qtbot, tagged):
+    field = tagged.animations.page_edit
     field.clear()
     press(qtbot, field, Qt.Key.Key_1)
     assert field.text() == "1"
-    assert row_grades(graded) == [None] * 3 and selected_name(graded) == "a0"
+    assert row_tags(tagged) == [set()] * 3 and selected_name(tagged) == "a0"
 
 
-def test_1_leaves_the_zoom_and_ctrl_1_shows_100_percent(graded):
-    view = graded.view
+def test_1_leaves_the_zoom_and_ctrl_1_shows_100_percent(tagged):
+    view = tagged.view
     view.set_zoom(4.0)
-    send_key(graded, Qt.Key.Key_1, vk=0x31)
+    send_key(tagged, Qt.Key.Key_1, vk=0x31)
     assert view.zoom() == 4.0
-    send_key(graded, Qt.Key.Key_1, Qt.KeyboardModifier.ControlModifier, 0x31)
+    send_key(tagged, Qt.Key.Key_1, Qt.KeyboardModifier.ControlModifier, 0x31)
     assert view.zoom() == 1.0
-    shortcuts = [a.shortcut().toString() for a in graded.findChildren(QAction)]
+    shortcuts = [a.shortcut().toString() for a in tagged.findChildren(QAction)]
     assert "Ctrl+1" in shortcuts and "1" not in shortcuts
 
 
-def test_nothing_is_graded_while_the_animation_is_loading(qtbot, graded):
-    graded.animations.select_row(1)
-    graded.grade_and_next(2)  # the picture is still the one before
-    assert row_grades(graded) == [None] * 3 and selected_name(graded) == "a1"
-    assert "still loading" in graded.message_label.text()
-    settle(qtbot, graded)
-    graded.grade_and_next(2)
-    assert row_grades(graded) == [None, 2, None]
+def test_nothing_is_tagged_while_the_animation_is_loading(qtbot, tagged):
+    tagged.animations.select_row(1)
+    tagged.toggle_tag(2)  # the picture is still the one before
+    assert row_tags(tagged) == [set()] * 3 and selected_name(tagged) == "a1"
+    assert "still loading" in tagged.message_label.text()
+    settle(qtbot, tagged)
+    tagged.toggle_tag(2)
+    assert row_tags(tagged) == [set(), {2}, set()]
 
 
-def test_an_animation_without_images_has_nothing_to_grade(qtbot, window, make_tree):
+def test_an_animation_without_images_has_nothing_to_tag(qtbot, window, make_tree):
     assert window.open_root(make_tree({"a1/": None, "a2/": None}))
-    window.grade_and_next(1)  # nothing selected
+    window.toggle_tag(1)  # nothing selected
     with qtbot.waitSignal(window.animation_loaded, timeout=5000):
         window.animations.select_row(0)
-    window.grade_and_next(1)
-    assert "No image to grade in a1" in window.message_label.text()
+    window.toggle_tag(1)
+    assert "No image to tag in a1" in window.message_label.text()
     assert selected_name(window) == "a1"
 
 
-def test_a_grade_that_cannot_be_stored_stays_on_the_row_and_says_why(qtbot, graded, monkeypatch):
-    path = graded.graded[0] / TAGS_NAME
+def test_a_tag_that_cannot_be_stored_stays_on_the_row_and_says_why(qtbot, tagged, monkeypatch):
+    path = tagged.tagged[0] / TAGS_NAME
     path.write_text("mine", encoding="utf-8")
-    press(qtbot, graded.layers.list_widget, Qt.Key.Key_2)
+    press(qtbot, tagged.layers.list_widget, Qt.Key.Key_2)
     assert path.read_text(encoding="utf-8") == "mine"
-    assert "not valid JSON" in graded.message_label.text()
+    assert "not valid JSON" in tagged.message_label.text()
     path.unlink()
 
-    def fail(folder, grade):
+    def fail(folder, tag):
         raise PermissionError(13, "Permission denied")
 
-    monkeypatch.setattr(animation_panel, "write_grade", fail)
-    press(qtbot, graded.layers.list_widget, Qt.Key.Key_2)
-    assert "Cannot write the grade of a0: Permission denied" in graded.message_label.text()
-    assert row_grades(graded) == [None] * 3 and selected_name(graded) == "a0"
+    monkeypatch.setattr(animation_panel, "toggle_tag", fail)
+    press(qtbot, tagged.layers.list_widget, Qt.Key.Key_2)
+    assert "Cannot write the tags of a0: Permission denied" in tagged.message_label.text()
+    assert row_tags(tagged) == [set()] * 3 and selected_name(tagged) == "a0"
 
 
-def test_grades_are_read_again_by_reload(graded):
-    write_grade(graded.graded[1], 3)
-    assert row_grades(graded) == [None] * 3
-    graded.reload()
-    assert row_grades(graded) == [None, 3, None]
-    write_grade(graded.graded[1], None)
-    graded.reload_all()
-    assert row_grades(graded) == [None] * 3
+def test_tags_are_read_again_by_reload(tagged):
+    toggle_tag(tagged.tagged[1], 3)
+    assert row_tags(tagged) == [set()] * 3
+    tagged.reload()
+    assert row_tags(tagged) == [set(), {3}, set()]
+    toggle_tag(tagged.tagged[1], 3)
+    tagged.reload_all()
+    assert row_tags(tagged) == [set()] * 3
 
 
-def test_the_grade_is_drawn_left_of_the_thumb_and_moves_nothing(qtbot, graded):
-    graded.show()
-    view = graded.animations.list_widget
+def test_the_tags_are_drawn_left_of_the_thumb_and_leave_the_icons(qtbot, tagged):
+    tagged.show()
+    view = tagged.animations.list_widget
     row = view.visualItemRect(view.item(1))
-    rect = grade_rect(row)
-    assert rect.right() < thumb_rect(row).left() and rect.size() == thumb_rect(row).size()
+    one, nine = tags_rect(row), tags_rect(row, 9)
+    assert one == tags_rect(row, 0) and one.right() == nine.right() < thumb_rect(row).left()
+    assert one.size() == thumb_rect(row).size() and one.width() < nine.width() < row.width() / 2
 
-    def parts():
+    def parts(rect):
         image = view.viewport().grab().toImage()
         name = QRect(row.left(), row.top(), rect.left() - row.left(), row.height())
         icons = QRect(rect.right() + 1, row.top(), row.right() - rect.right(), row.height())
         return [image.copy(part) for part in (name, rect, icons)]
 
-    before = parts()
-    for grade in (1, 2, 3):
-        assert graded.animations.set_grade(graded.graded[1], grade)
-        name, picture, icons = parts()
-        assert name == before[0] and icons == before[2]
-        assert picture != before[1]  # which number it is cannot be seen: no fonts offscreen
-    click_icon(qtbot, graded.animations, 1, thumb_rect)
-    assert graded.animations.is_approved(graded.graded[1].parent)
+    before, before_nine = parts(one), parts(nine)
+    for tag in range(1, 10):
+        assert tagged.animations.toggle_tag(tagged.tagged[1], tag) == set(range(1, tag + 1))
+        if tag == 1:  # the name does not move
+            name, picture, icons = parts(one)
+            assert name == before[0] and picture != before[1] and icons == before[2]
+    _, picture, icons = parts(nine)
+    assert picture != before_nine[1] and icons == before_nine[2]
+    click_icon(qtbot, tagged.animations, 1, thumb_rect)
+    assert tagged.animations.is_approved(tagged.tagged[1].parent)
 
 
 def test_a_digit_only_stops_alt_s(qtbot, window, make_tree, tmp_path):
@@ -1091,7 +1080,7 @@ def test_a_digit_only_stops_alt_s(qtbot, window, make_tree, tmp_path):
     press_alt_s(qtbot, window)
     assert window.is_batch_running
     press(qtbot, window.layers.list_widget, Qt.Key.Key_2)
-    assert not window.is_batch_running and row_grades(window) == [None] * 3
+    assert not window.is_batch_running and row_tags(window) == [set()] * 3
 
 
 def test_a_narrow_panel_shortens_the_names_and_keeps_the_icons(window, make_tree):

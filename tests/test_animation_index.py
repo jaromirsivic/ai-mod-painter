@@ -12,7 +12,7 @@ from ai_mod_painter.core.animation_index import load_facts, save_facts, update_f
 from ai_mod_painter.core.keypoints import KeypointLibrary
 from ai_mod_painter.core.library import frames_with_images, scan_animation
 from ai_mod_painter.core.prompt_queue import airport_and_flight
-from ai_mod_painter.core.tags import write_grade
+from ai_mod_painter.core.tags import toggle_tag
 from tests.scenes import NAME, flight_scene, write_jet
 
 
@@ -65,10 +65,11 @@ def test_the_first_frame_with_an_image_gives_the_facts(make_tree, library):
         }
     )
     path = root / NAME
-    write_grade(path / "frame5", 3)
+    toggle_tag(path / "frame5", 3)
+    toggle_tag(path / "frame5", 8)
     (facts,) = facts_of(root, library).values()
     assert (facts.airport, facts.flight, facts.frames) == ("EGLL", "approach", ("frame5",))
-    assert facts.aircraft == ("Far", "Near") and facts.main == "Near" and facts.grade == 3
+    assert facts.aircraft == ("Far", "Near") and facts.main == "Near" and facts.tags == {3, 8}
     assert facts.time == datetime(2020, 2, 10, 9, 30, tzinfo=timezone(timedelta(hours=1)))
     # 2 m x 1 m at 10 m, an image of 400 x 200: see PROJECTION
     assert facts.measured and facts.size == (26, 12)
@@ -98,9 +99,11 @@ def test_an_animation_without_a_usable_scene_keeps_its_name(make_tree, library, 
     if scene is not None:
         spec[f"{NAME}/f/scene.json"] = scene
     root = make_tree(spec)
-    write_grade(root / NAME / "f", 1)
+    toggle_tag(root / NAME / "f", 1)
     (facts,) = facts_of(root, library).values()
-    assert facts == AnimationFacts(airport="EGLL", flight="approach", frames=("f",), grade=1)
+    assert facts == AnimationFacts(
+        airport="EGLL", flight="approach", frames=("f",), tags=frozenset({1})
+    )
 
 
 def test_a_folder_without_images_and_a_missing_one(make_tree, tmp_path):
@@ -110,7 +113,7 @@ def test_a_folder_without_images_and_a_missing_one(make_tree, tmp_path):
     assert set(facts.values()) == {AnimationFacts()}
 
 
-def test_only_a_changed_scene_is_read_again_but_the_grade_every_time(
+def test_only_a_changed_scene_is_read_again_but_the_tags_every_time(
     make_tree, library, monkeypatch
 ):
     root = make_tree({f"a{i}/f/a.png": None for i in range(3)})
@@ -122,11 +125,11 @@ def test_only_a_changed_scene_is_read_again_but_the_grade_every_time(
     scene = root / "a1/f/scene.json"
     scene.write_text(flight_scene(("New", 0, 20)), encoding="utf-8")
     os.utime(scene, ns=(1, 1))
-    write_grade(root / "a2/f", 2)
+    toggle_tag(root / "a2/f", 2)
     facts_of(root, library, facts)
     assert read == ["a1"]
     assert facts[root / "a1"].main == "New" and facts[root / "a1"].size == (13, 6)
-    assert facts[root / "a2"].main == "T2" and facts[root / "a2"].grade == 2
+    assert facts[root / "a2"].main == "T2" and facts[root / "a2"].tags == {2}
 
 
 def test_a_cancelled_reading_keeps_what_it_has(make_tree, monkeypatch):
@@ -147,13 +150,13 @@ def test_the_facts_are_kept_in_a_file(make_tree, library, tmp_path):
             "bare/f/a.png": None,
         }
     )
-    write_grade(root / NAME / "f", 2)
+    toggle_tag(root / NAME / "f", 2)
     facts, cache = facts_of(root, library), tmp_path / "cache"
     assert load_facts(cache, root, "m") == {}
     save_facts(cache, root, "m", facts)
     (known,) = load_facts(cache, root, "m").items()
     assert known[0] == root / NAME
-    assert known[1].size == (26, 12) and known[1].grade is None  # grades are not kept
+    assert known[1].size == (26, 12) and not known[1].tags  # tags are not kept
     assert facts_of(root, library, dict([known])) == facts
     (other,) = load_facts(cache, root, "other models").values()
     assert not other.measured and other.size is None and other.main == "T"

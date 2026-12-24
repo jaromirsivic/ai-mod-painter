@@ -22,6 +22,7 @@ from ai_mod_painter.core.animation_index import (
     update_facts,
 )
 from ai_mod_painter.core.keypoints import KeypointLibrary
+from ai_mod_painter.core.tags import Tags
 
 
 class _Load(QRunnable):
@@ -55,8 +56,8 @@ class FactsLoader(QObject):
         """Whether the running load measures; ``None`` when none runs."""
         self._loaded: bool | None = None
         """Whether the last finished load measured; ``None``: load again."""
-        self._regraded: dict[Path, int | None] = {}
-        """The grades given while a load runs, which may have read the ones before."""
+        self._retagged: dict[Path, Tags] = {}
+        """The tags changed while a load runs, which may have read the ones before."""
         self._pool = QThreadPool(self)
         self._pool.setMaxThreadCount(1)
         self._reported.connect(self._on_reported)
@@ -109,11 +110,11 @@ class FactsLoader(QObject):
         """What is known now; before the first load only what the name says."""
         return self._facts.get(animation) or name_facts(animation)
 
-    def set_grade(self, animation: Path, grade: int | None) -> None:
+    def set_tags(self, animation: Path, tags: Tags) -> None:
         if self._loading is not None:
-            self._regraded[animation] = grade
+            self._retagged[animation] = tags
         if animation in self._facts:
-            self._facts[animation] = replace(self._facts[animation], grade=grade)
+            self._facts[animation] = replace(self._facts[animation], tags=tags)
 
     def shutdown(self) -> None:
         self._stop()
@@ -122,7 +123,7 @@ class FactsLoader(QObject):
     def _stop(self) -> None:
         self._token += 1
         self._loading = None
-        self._regraded = {}
+        self._retagged = {}
 
     def _on_reported(self, token: int, done: int, total: int) -> None:
         if token == self._token:
@@ -131,11 +132,11 @@ class FactsLoader(QObject):
     def _on_done(self, token: int, facts: Facts) -> None:
         if token != self._token:
             return
-        for animation, grade in self._regraded.items():
+        for animation, tags in self._retagged.items():
             if animation in facts:
-                facts[animation] = replace(facts[animation], grade=grade)
+                facts[animation] = replace(facts[animation], tags=tags)
         self._facts, self._loaded = facts, self._loading
-        self._loading, self._regraded = None, {}
+        self._loading, self._retagged = None, {}
         self.finished.emit()
 
     # --- worker thread -----------------------------------------------------------------

@@ -7,8 +7,8 @@ last item, a trash icon (mark for deletion: the row turns red, nothing is delete
 Delete Selected). Rows are gray otherwise (``gray_animations``: what Alt+S goes
 through). Both icons are switches and the last one wins: marking an approved row takes
 the approval back, approving a marked row removes the mark. Deletion marks are kept in
-memory only. Left of the icons stands the grade of the animation's image (keys 1 to 3, see
-``core/tags.py``); without a grade that place stays empty.
+memory only. Left of the icons stand the tags of the animation's image (keys 1 to 9, see
+``core/tags.py``); the more there are, the shorter is the name.
 
 Photo is a toggle (off at every start): while it is on, the main window shows the
 first frame with a processed photo of every animation it opens.
@@ -17,7 +17,7 @@ Filter, next to Show rectangle, asks for the dialog that picks which animations 
 (``filter_dialog.py``); its funnel is full while a filter is on. The panel only gets a function
 that tells which ones fit (``set_filter``): everything here, from the pages to Delete Selected,
 then works with those. The list changes with ``refilter`` and Reload, never by itself, so a
-row stays when its new grade no longer fits.
+row stays when its new tags no longer fit.
 
 The models folder (the aircraft models with their keypoint files) has its own path box
 and **…** button. Show Keypoints is a toggle (off at every start): while it is on, the
@@ -33,7 +33,7 @@ the field put the current page back. Afterwards the focus goes to the list.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -69,17 +69,19 @@ from PySide6.QtWidgets import (
 
 from ai_mod_painter.core.library import PAGE_SIZE, list_animations, page, page_count
 from ai_mod_painter.core.review import read_approved, write_approved
-from ai_mod_painter.core.tags import TagsError, animation_grade, write_grade
+from ai_mod_painter.core.tags import Tags, TagsError, animation_tags, clear_tags, toggle_tag
 
 PATH_ROLE = Qt.ItemDataRole.UserRole + 1
 APPROVED_ROLE = Qt.ItemDataRole.UserRole + 2
 MARKED_ROLE = Qt.ItemDataRole.UserRole + 3
-GRADE_ROLE = Qt.ItemDataRole.UserRole + 4
+TAGS_ROLE = Qt.ItemDataRole.UserRole + 4
 
 ROW_HEIGHT = 26
 ICON = 18
 TRASH_RIGHT = 4  # gap between the trash icon and the row's right edge
 ICON_GAP = 6
+DIGIT = 9
+"""The width a tag takes in its row."""
 READERS = 8
 """Threads that read the files of a page: the first read of each takes some milliseconds."""
 
@@ -97,9 +99,11 @@ def thumb_rect(row: QRect) -> QRect:
     return QRect(trash.left() - ICON_GAP - ICON, trash.top(), ICON, ICON)
 
 
-def grade_rect(row: QRect) -> QRect:
+def tags_rect(row: QRect, count: int = 1) -> QRect:
+    """The place of ``count`` tags; that of one stays free without any."""
     thumb = thumb_rect(row)
-    return QRect(thumb.left() - ICON_GAP - ICON, thumb.top(), ICON, ICON)
+    width = ICON + DIGIT * max(0, count - 1)
+    return QRect(thumb.left() - ICON_GAP - width, thumb.top(), width, ICON)
 
 
 def _thumb_path(r: QRectF) -> QPainterPath:
@@ -192,8 +196,9 @@ class _AnimationDelegate(QStyledItemDelegate):
         color = palette.highlightedText().color() if selected else palette.text().color()
         painter.setPen(color)
         trash = trash_rect(row)
-        grade = grade_rect(row)  # its place stays free without one: the names do not move
-        text_width = grade.left() - row.left() - 10
+        tags = index.data(TAGS_ROLE) or ()
+        tags_place = tags_rect(row, len(tags))
+        text_width = tags_place.left() - row.left() - 10
         text_rect = QRect(row.left() + 6, row.top(), text_width, row.height())
         elided = opt.fontMetrics.elidedText(text, Qt.TextElideMode.ElideMiddle, text_rect.width())
         align = Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft
@@ -202,13 +207,12 @@ class _AnimationDelegate(QStyledItemDelegate):
         self._paint_icon(painter, _trash_path(QRectF(trash).adjusted(1, 1, -1, -1)), marked, opt)
         thumb = QRectF(thumb_rect(row)).adjusted(1, 1, -1, -1)
         self._paint_icon(painter, _thumb_path(thumb), approved, opt)
-        value = index.data(GRADE_ROLE)
-        if value is not None:
-            self._paint_grade(painter, grade, value, opt)
+        if tags:
+            self._paint_tags(painter, tags_place, tags, opt)
         painter.restore()
 
     @staticmethod
-    def _paint_grade(painter: QPainter, rect: QRect, value: int, opt) -> None:
+    def _paint_tags(painter: QPainter, rect: QRect, tags: Iterable[int], opt) -> None:
         painter.setPen(QPen(opt.palette.text().color(), 1.2))
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawRoundedRect(QRectF(rect).adjusted(1, 1, -1, -1), 4, 4)
@@ -216,7 +220,10 @@ class _AnimationDelegate(QStyledItemDelegate):
         font.setPixelSize(12)
         font.setBold(True)
         painter.setFont(font)
-        painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, str(value))
+        first = rect.left() + (ICON - DIGIT) // 2
+        for number, tag in enumerate(sorted(tags)):
+            place = QRect(first + number * DIGIT, rect.top(), DIGIT, rect.height())
+            painter.drawText(place, Qt.AlignmentFlag.AlignCenter, str(tag))
 
     @staticmethod
     def _paint_icon(painter: QPainter, path: QPainterPath, active: bool, opt) -> None:
@@ -720,22 +727,22 @@ class AnimationPanel(QWidget):
                 return
         self._set_marked(path, marked)
 
-    def set_grade(self, frame_folder: Path, grade: int | None) -> bool:
-        """0 to 3: grade the image in a frame folder (``None``: take the grade away).
+    def toggle_tag(self, frame_folder: Path, tag: int | None) -> Tags | None:
+        """0 to 9: switch a tag of the image in a frame folder (``None``: take all away).
 
-        Returns ``False`` and reports why when that cannot be stored.
+        Returns the tags it has then, or ``None`` and reports why when that cannot be stored.
         """
         animation = Path(frame_folder).parent
         try:
-            write_grade(frame_folder, grade)
+            tags = clear_tags(frame_folder) if tag is None else toggle_tag(frame_folder, tag)
         except (OSError, TagsError) as error:
             reason = getattr(error, "strerror", None) or error
-            self.error.emit(f"Cannot write the grade of {animation.name}: {reason}")
-            return False
+            self.error.emit(f"Cannot write the tags of {animation.name}: {reason}")
+            return None
         item = self._item_of(animation)
         if item is not None:
-            item.setData(GRADE_ROLE, animation_grade(animation))
-        return True
+            item.setData(TAGS_ROLE, animation_tags(animation))
+        return tags
 
     def toggle_approved_selected(self) -> None:
         path = self.selected_animation()
@@ -832,12 +839,12 @@ class AnimationPanel(QWidget):
         paths = page(self._animations, self._page, PAGE_SIZE)
         with ThreadPoolExecutor(READERS) as readers:
             approvals = readers.map(read_approved, paths)
-            grades = readers.map(animation_grade, paths)
-        for path, approved, grade in zip(paths, approvals, grades, strict=True):
+            tagged = readers.map(animation_tags, paths)
+        for path, approved, tags in zip(paths, approvals, tagged, strict=True):
             item = QListWidgetItem(path.name)
             item.setData(PATH_ROLE, path)
             item.setData(APPROVED_ROLE, approved)
-            item.setData(GRADE_ROLE, grade)
+            item.setData(TAGS_ROLE, tags)
             item.setData(MARKED_ROLE, path in self._marked)
             item.setToolTip(str(path))
             self._list.addItem(item)

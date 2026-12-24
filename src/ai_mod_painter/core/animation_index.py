@@ -2,8 +2,8 @@
 
 The name of the folder gives the airport and the flight, ``scene.json`` of its first frame with
 images the aircraft and the time, the keypoints of the model the size, and ``tags.json`` the
-grade. Reading thousands of scenes takes seconds, so the facts are kept in a file outside the
-render output. Those of an animation hold until its ``scene.json`` changes; the grade is
+tags. Reading thousands of scenes takes seconds, so the facts are kept in a file outside the
+render output. Those of an animation hold until its ``scene.json`` changes; the tags are
 read every time.
 """
 
@@ -28,7 +28,7 @@ from ai_mod_painter.core.keypoints import (
 )
 from ai_mod_painter.core.library import frames_with_images
 from ai_mod_painter.core.prompt_queue import airport_and_flight
-from ai_mod_painter.core.tags import read_grade
+from ai_mod_painter.core.tags import Tags, read_tags
 
 READERS = 8
 """Threads that read files; most of the time they wait for the disk."""
@@ -69,9 +69,9 @@ def _read(animation: Path) -> AnimationFacts:
     )
 
 
-def _grade(animation: Path, facts: AnimationFacts) -> int | None:
-    grades = (read_grade(animation / name) for name in facts.frames)
-    return next((grade for grade in grades if grade is not None), None)
+def _tags(animation: Path, facts: AnimationFacts) -> Tags:
+    tagged = (read_tags(animation / name) for name in facts.frames)
+    return next((tags for tags in tagged if tags), frozenset())
 
 
 def _update(animation: Path, known: AnimationFacts | None) -> AnimationFacts:
@@ -82,7 +82,7 @@ def _update(animation: Path, known: AnimationFacts | None) -> AnimationFacts:
         or scene_mtime(animation / facts.frames[0]) != facts.scene_mtime
     ):
         facts = _read(animation)
-    return replace(facts, grade=_grade(animation, facts))
+    return replace(facts, tags=_tags(animation, facts))
 
 
 def _measure(animation: Path, facts: AnimationFacts, library: KeypointLibrary) -> AnimationFacts:

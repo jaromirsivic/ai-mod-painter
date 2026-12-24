@@ -33,11 +33,11 @@ from PySide6.QtWidgets import (
 
 from ai_mod_painter.core.animation_filter import (
     MANY_AIRCRAFT,
-    NO_GRADE,
+    NO_TAGS,
     AnimationFacts,
     AnimationFilter,
 )
-from ai_mod_painter.core.tags import GRADES
+from ai_mod_painter.core.tags import TAGS
 
 YEAR = 2020
 """Of the date fields, which show none: a year with 29 February."""
@@ -192,8 +192,9 @@ class FilterDialog(QDialog):
         many = f"{MANY_AIRCRAFT} or more"
         self.counts.offer([*((n, str(n)) for n in range(1, MANY_AIRCRAFT)), (MANY_AIRCRAFT, many)])
         self.width_box, self.height_box = self._make_pixels(), self._make_pixels()
-        self.grades = Choices()
-        self.grades.offer([*((grade, str(grade)) for grade in GRADES), (NO_GRADE, "None")])
+        self.tags = Choices()
+        self.tags.setToolTip("One of the ticked ones is enough")
+        self.tags.offer([*((tag, str(tag)) for tag in TAGS), (NO_TAGS, "None")])
         self.days = Range(self._make_date, (1, 1), (12, 31))
         self.hours = Range(self._make_time, (0, 0), (23, 59))
         self.days.setToolTip("The date in the scene, not that of the render")
@@ -217,7 +218,7 @@ class FilterDialog(QDialog):
             ("Aircraft in image", self.aircraft),
             ("Aircraft count", self.counts),
             ("Main aircraft min.", size_row),
-            ("Grade", self.grades),
+            ("Tags", self.tags),
             ("Date", self.days),
             ("Time", self.hours),
         )
@@ -301,7 +302,7 @@ class FilterDialog(QDialog):
             counts=self.counts.chosen(),
             min_width=self.width_box.value(),
             min_height=self.height_box.value(),
-            grades=self.grades.chosen(),
+            tags=self.tags.chosen(),
             days=self.days.values(),
             hours=self.hours.values(),
         )
@@ -315,7 +316,7 @@ class FilterDialog(QDialog):
         self.counts.choose(chosen.counts)
         self.width_box.setValue(chosen.min_width)
         self.height_box.setValue(chosen.min_height)
-        self.grades.choose(chosen.grades)
+        self.tags.choose(chosen.tags)
         self.days.set_values(chosen.days)
         self.hours.set_values(chosen.hours)
         self._filling = False

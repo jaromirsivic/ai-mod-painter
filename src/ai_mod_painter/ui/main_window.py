@@ -13,8 +13,8 @@ F1 to F5 (the buttons in the bar) zoom to an aircraft of the frame shown, F1 to 
 F6 to all of them together, and do it again for every new frame while pressed. The mouse can
 change the zoom until then.
 
-1, 2 and 3 grade the image shown, 0 takes the grade away (``core/tags.py``); then comes the next
-animation, as after A, D and S.
+1 to 9 switch the tags of the image shown on and off, 0 takes them all away (``core/tags.py``).
+Unlike after A, D and S the animation stays selected: an image can get several.
 
 The filter of the animation list (Filter, ``filter_dialog.py``) needs to know things about every
 animation. ``FactsLoader`` reads them on a worker thread when the filter or its dialog asks for
@@ -135,7 +135,7 @@ from ai_mod_painter.core.prompt_queue import (
 )
 from ai_mod_painter.core.resolution import describe_sizes, image_sizes, is_uniform
 from ai_mod_painter.core.review import append_prompt_record, delete_folder, prompt_marks
-from ai_mod_painter.core.tags import GRADES, animation_grade
+from ai_mod_painter.core.tags import animation_tags
 from ai_mod_painter.ui.animation_panel import AnimationPanel
 from ai_mod_painter.ui.facts_loader import FactsLoader
 from ai_mod_painter.ui.filter_dialog import FilterDialog
@@ -450,7 +450,7 @@ class MainWindow(QMainWindow):
         fit_action.setShortcut(QKeySequence(Qt.Key.Key_F))
         fit_action.triggered.connect(self.view.fit)
         actual_action = QAction("&100 %", self)
-        actual_action.setShortcut(QKeySequence("Ctrl+1"))  # 1 is a grade
+        actual_action.setShortcut(QKeySequence("Ctrl+1"))  # 1 is a tag
         actual_action.triggered.connect(self.view.actual_size)
         view_menu.addAction(fit_action)
         view_menu.addAction(actual_action)
@@ -1654,9 +1654,9 @@ class MainWindow(QMainWindow):
             self.animations.toggle_marked_selected()
             self.animations.select_next(1)
 
-    def grade_and_next(self, grade: int | None) -> None:
-        """1, 2, 3 (0: ``None``): grade the image shown, or take its grade away; then the next
-        animation. When the grade cannot be stored it stays on this one."""
+    def toggle_tag(self, tag: int | None) -> None:
+        """1 to 9: give the image shown a tag or take it away again; 0 (``None``): take all
+        away. The animation stays selected, so that more tags can follow."""
         path = self.animations.selected_animation()
         if path is None:
             return
@@ -1667,17 +1667,18 @@ class MainWindow(QMainWindow):
             or animation.path != path
             or (animation.frames and self._shown_index is None)
         ):
-            self._show_error(f"{path.name} is still loading: no grade written")
+            self._show_error(f"{path.name} is still loading: no tag written")
             return
         if not animation.frames:
-            self._show_error(f"No image to grade in {path.name}")
+            self._show_error(f"No image to tag in {path.name}")
             return
         frame = animation.frames[self._shown_index]
-        if self.animations.set_grade(frame.path, grade):
-            done = "Grade removed" if grade is None else f"Grade {grade}"
-            self._facts.set_grade(path, animation_grade(path))
-            self._show_info(f"{done}: {frame.name}")
-            self.animations.select_next(1)
+        tags = self.animations.toggle_tag(frame.path, tag)
+        if tags is None:
+            return
+        self._facts.set_tags(path, animation_tags(path))
+        what = f"Tags {', '.join(map(str, sorted(tags)))}" if tags else "No tags"
+        self._show_info(f"{what}: {frame.name}")
 
     def toggle_aircraft_layer(self) -> None:
         """Ctrl+Space: show or hide ``render_aircraft.png``, like a click on its eye.
@@ -1692,7 +1693,7 @@ class MainWindow(QMainWindow):
     # --- keys ----------------------------------------------------------------------------
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
-        """Window-wide keys: arrows, A, D, S, M, 0 to 3, F1 to F6, Alt+S and Ctrl+Space, whatever
+        """Window-wide keys: arrows, A, D, S, M, 0 to 9, F1 to F6, Alt+S and Ctrl+Space, whatever
         widget has the focus.
 
         Text fields keep the arrows and letters; popups and dialogs are left alone. While
@@ -1751,13 +1752,12 @@ class MainWindow(QMainWindow):
             return self.view.actual_size  # where the menu's shortcut would need Shift
         if (
             digit is not None
-            and digit <= max(GRADES)
             and not in_text_field
             and modifiers in (Qt.KeyboardModifier.NoModifier, Qt.KeyboardModifier.ShiftModifier)
         ):
-            if event.isAutoRepeat():  # held down: one press, not a whole row of animations
+            if event.isAutoRepeat():  # held down: one press, not on and off
                 return lambda: None
-            return lambda: self.grade_and_next(digit or None)
+            return lambda: self.toggle_tag(digit or None)
         if modifiers != Qt.KeyboardModifier.NoModifier:
             return None
         if key in AIRCRAFT_KEYS:
