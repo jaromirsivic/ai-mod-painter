@@ -54,7 +54,7 @@ command.
 
 | Where | What |
 |---|---|
-| Left panel | A path box and a **…** button to choose the folder. Animations are listed 100 per page, with **‹ ›** to change pages; the page number between them is a field: type a page and press Enter to jump there (Esc puts the current page back). Rows are gray; the **thumbs-up** near the end of a row approves the animation (green row, `ai-mod-config.json` is written; click again to take it back), the **trash**, the last icon, marks it for deletion (red row, nothing is deleted yet). The last one wins: marking an approved row takes the approval back, approving a marked row removes the mark. **Reload** lists the folder again, clears the deletion marks and goes to page 1. **Photo** is a toggle, off at every start: while it is pressed, every animation you open (click or ↑ / ↓) starts at its first frame with `render-photo.png`, and pressing it jumps there in the open animation too. **Delete Selected** asks once more and then deletes the marked animation folders **permanently** (no Recycle Bin). Below them, a second path box with **…** holds the folder with the aircraft models (remembered), and **Show Keypoints** draws the keypoints of the aircraft in the frame, and **Show rectangle** a rectangle around each aircraft (see [Keypoints](#keypoints)). |
+| Left panel | A path box and a **…** button to choose the folder. Animations are listed 100 per page, with **‹ ›** to change pages; the page number between them is a field: type a page and press Enter to jump there (Esc puts the current page back). Rows are gray; the **thumbs-up** near the end of a row approves the animation (green row, `ai-mod-config.json` is written; click again to take it back), the **trash**, the last icon, marks it for deletion (red row, nothing is deleted yet). The last one wins: marking an approved row takes the approval back, approving a marked row removes the mark. **Reload** lists the folder again, clears the deletion marks and goes to page 1. **Photo** is a toggle, off at every start: while it is pressed, every animation you open (click or ↑ / ↓) starts at its first frame with `render-photo.png`, and pressing it jumps there in the open animation too. **Delete Selected** asks once more and then deletes the marked animation folders **permanently** (no Recycle Bin). Below them, a second path box with **…** holds the folder with the aircraft models (remembered), and **Show Keypoints** draws the keypoints of the aircraft in the frame (the **…** next to it picks which ones), and **Show rectangle** a rectangle around each aircraft (see [Keypoints](#keypoints)). |
 | Bar above the image | **◧ / ◨** show or hide the side panels. **▶ / ■** plays the frames in a loop at 10 fps until Stop. The slider (up to 400 px wide) and its label show the current frame; a short colored line above a frame means a prompt was queued for it. The keypoint slider under it picks the frame whose keypoints are drawn (see Keypoints). The checkbox with two sliders simulates a focused camera (see [Camera focus](#camera-focus)). On the right, the prompt combo and **Add** put a prompt into the queue (see below). |
 | Image | Mouse wheel zooms (1/64×–64×) around the cursor. Drag with the left or middle button to pan. |
 | Right panel | Layers, with the top row drawn on top. The combo next to the title shows **Default** or **Custom** (see below). Drag a row to reorder. The **eye** shows or hides a layer, and **R** draws its opaque pixels red with their alpha kept, which works as a mask. Rows dim when the layer is missing from the current frame. **Mask (M)** at the right end of the title row fills every aircraft with a color of its own (see [Aircraft mask](#aircraft-mask)). When the images of the animation are not all the same size (every image of every frame is compared), the whole panel turns dark red and its bottom line lists the sizes. |
@@ -157,6 +157,14 @@ size on screen at every zoom, and its color tells whether the camera sees it:
 - **gray**: not known, because the model has no usable `mesh-simple.json` (the status line
   says so);
 - **red**: outside the image, hidden or not. Zoom out to see the area around the image.
+
+The **…** button next to Show Keypoints opens a list of all keypoint names in the models folder
+with a checkbox for each; only the ticked ones are drawn. **All** and **None** set them all.
+Every change is drawn and saved at once, holds for every aircraft and is still there after a
+restart. All are ticked at first, and so is a name that appears in the models later. Some names
+lie at the same place (a twin-engine aircraft has `MOTOR_0` and `MOTOR_1` in one point), and
+that point goes only when all of them are unticked. The rectangle and the mask always use all
+points.
 
 **Show rectangle** above it is a toggle of its own, also off at every start, and works with or
 without Show Keypoints: the smallest upright rectangle around all points of each aircraft. It is
@@ -309,4 +317,4 @@ The source is in `src/ai_mod_painter`:
 - `ui/` holds the widgets.
 
 The design and the decisions behind it are in `implementation-plan.md` and
-`implementation-plan-2.md` to `implementation-plan-15.md`.
+`implementation-plan-2.md` to `implementation-plan-16.md`.

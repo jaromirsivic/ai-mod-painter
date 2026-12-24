@@ -44,7 +44,7 @@ import json
 import math
 import os
 from collections import OrderedDict
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -396,6 +396,27 @@ class KeypointLibrary:
         self._cache[model_id] = (mtime, samples)
         return samples
 
+    def names(self) -> list[str]:
+        """The keypoint names of all models, each once.
+
+        The model with the most of them gives the order; names only others have follow. A
+        model whose file cannot be used is left out.
+        """
+        try:
+            with os.scandir(self.models_dir) as entries:
+                models = sorted((e.name for e in entries if _is_dir(e)), key=natural_key)
+        except OSError:
+            return []
+        found: list[dict[str, None]] = []
+        for model_id in models:
+            try:
+                samples = self.samples(model_id)
+            except KeypointError:
+                continue
+            found.append(dict.fromkeys(p.name for _bend, points in samples for p in points))
+        found.sort(key=len, reverse=True)
+        return list(dict.fromkeys(name for names in found for name in names))
+
     def occluder(self, model_id: str, bend: float) -> Occluder:
         """The surface of a model at ``bend`` rounded to 0.25 degrees, as its keypoints."""
         path = self.models_dir / model_id / MESH_FILE
@@ -536,13 +557,15 @@ def project(
     library: KeypointLibrary,
     image_size: tuple[float, float],
     find_hidden: bool = True,
+    skip: Collection[str] = (),
 ) -> Projection:
     """Dots, sphere outlines and the box of every aircraft, in pixels of an image of ``image_size``.
 
     Positions stay floats. A dot knows whether its own aircraft hides it. Problems with
     single aircraft go to ``notes``; a scene whose camera cannot be inverted raises
     ``KeypointError``. Without ``find_hidden`` no surface is read and every ``hidden`` is
-    ``None``: the boxes do not need it.
+    ``None``: the boxes do not need it. The points and spheres named in ``skip`` are left out
+    of ``dots`` and ``spheres``; the boxes still go around all points.
     """
     result = Projection()
     camera = _Camera(scene, image_size)
@@ -567,6 +590,7 @@ def project(
                 if str(error) not in result.notes:
                     result.notes.append(str(error))
         dots: list[Dot] = []
+        """All points in front of the camera, also the skipped ones: the box needs them."""
         complete = True
         drawn_spheres: set[tuple[float, float, float, float]] = set()
         for point in nearest_sample(samples, aircraft.bend):
@@ -579,10 +603,15 @@ def project(
                     x, y = position
                     outside = not (0 <= x <= image_size[0] and 0 <= y <= image_size[1])
                     hidden = None
-                    if occluder is not None:
+                    skipped = point.name in skip
+                    if occluder is not None and not skipped:
                         local = (point.x, point.y, point.z)
                         hidden = occluder.hides(eye, local, HIDDEN_TOLERANCE / scale)
                     dots.append(Dot(x, y, hidden, outside))
+                    if not skipped:
+                        result.dots.append(dots[-1])
+                continue
+            if point.name in skip:
                 continue
             key = (round(world[0], 6), round(world[1], 6), round(world[2], 6), point.r)
             if key in drawn_spheres:  # alias names of one physical sphere
@@ -593,5 +622,4 @@ def project(
                 result.spheres.append(outline)
         if dots:
             result.boxes.append(_box(dots, complete and not any(dot.outside for dot in dots)))
-        result.dots += dots
     return result

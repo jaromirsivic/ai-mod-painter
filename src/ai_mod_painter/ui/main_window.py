@@ -5,7 +5,8 @@ a time, as the scans of the animations come back.
 
 Show Keypoints and Show rectangle, each on its own, draw the scene of the keypoint slider's
 frame over the image shown. The slider follows every newly shown frame; dragging it alone
-changes only them.
+changes only them. The names unticked in the dialog of the … button (``keypoints_dialog.py``)
+are not drawn; they are saved at every change and hold for every aircraft.
 
 The status line names the pixel under the cursor and, when the frame shown has
 ``render.z.png`` (loaded even while hidden), its distance from the camera.
@@ -22,6 +23,7 @@ image, so it stays sharp too (``core/aircraft_mask.py``). It exists only in memo
 
 from __future__ import annotations
 
+import json
 import random
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -102,6 +104,7 @@ from ai_mod_painter.core.resolution import describe_sizes, image_sizes, is_unifo
 from ai_mod_painter.core.review import append_prompt_record, delete_folder, prompt_marks
 from ai_mod_painter.ui.animation_panel import AnimationPanel
 from ai_mod_painter.ui.image_view import ImageView, format_zoom
+from ai_mod_painter.ui.keypoints_dialog import KeypointsDialog
 from ai_mod_painter.ui.layers_panel import DEFAULT_MODE, LayersPanel
 from ai_mod_painter.ui.master_bar import MasterBar
 
@@ -161,6 +164,19 @@ def _scan(path: Path) -> tuple[Animation, dict, list[tuple[str, Path]]]:
     """Worker thread: the animation, the sizes of all its images, its frames with scenes."""
     animation = scan_animation(path)
     return animation, image_sizes(animation), scene_frames(path)
+
+
+def _read_names(text: str) -> frozenset[str]:
+    """A saved JSON list of names; anything else gives none."""
+    try:
+        names = json.loads(text)
+    except ValueError:
+        return frozenset()
+    return (
+        frozenset(n for n in names if isinstance(n, str))
+        if isinstance(names, list)
+        else frozenset()
+    )
 
 
 class _Focused(NamedTuple):
@@ -229,6 +245,8 @@ class MainWindow(QMainWindow):
         """What the status line says about the keypoints, the focus and the mask."""
         self._fit_pending = False
         self._keypoint_library: KeypointLibrary | None = None
+        self._unticked_keypoints: frozenset[str] = frozenset()
+        """The names Show Keypoints leaves out; saved, so a new name is drawn."""
         self._scene_frames: list[tuple[str, Path]] = []
         """Every frame folder of the open animation with ``scene.json``, images or not."""
         self._keypoint_index: int | None = None
@@ -273,6 +291,7 @@ class MainWindow(QMainWindow):
         self.animations.models_folder_changed.connect(self._on_models_folder_changed)
         self.animations.keypoints_toggled.connect(self._on_keypoints_toggled)
         self.animations.rectangle_toggled.connect(self._on_rectangle_toggled)
+        self.animations.select_keypoints_clicked.connect(self.select_keypoints)
 
         self.master = MasterBar()
         self.master.frame_changed.connect(self.set_frame)
@@ -651,16 +670,44 @@ class MainWindow(QMainWindow):
             button.blockSignals(True)
             button.setChecked(False)
             button.blockSignals(False)
-            QMessageBox.information(
-                self,
-                button.text(),
-                "Choose the folder with the aircraft models first.\n\n"
-                "Use the … button next to “Folder with aircraft models”.",
-            )
+            self._ask_for_models_folder(button.text())
             return
         self.master.set_keypoints_on(on or other_on)
         if on and not other_on:
             self._follow_shown_frame()
+        self._update_keypoints()
+
+    def _ask_for_models_folder(self, title: str) -> None:
+        QMessageBox.information(
+            self,
+            title,
+            "Choose the folder with the aircraft models first.\n\n"
+            "Use the … button next to “Folder with aircraft models”.",
+        )
+
+    def select_keypoints(self) -> None:
+        """Open the dialog with a checkbox for every keypoint name in the models folder."""
+        library = self._keypoint_library
+        if library is None:
+            self._ask_for_models_folder("Keypoints")
+            return
+        names = library.names()
+        if not names:
+            QMessageBox.information(
+                self, "Keypoints", f"No aircraft model with keypoints in\n{library.models_dir}"
+            )
+            return
+        dialog = KeypointsDialog(names, self._unticked_keypoints, self)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        # Names this models folder does not have keep their state.
+        others = self._unticked_keypoints.difference(names)
+        dialog.unticked_changed.connect(lambda names: self._set_unticked_keypoints(names | others))
+        dialog.open()
+
+    def _set_unticked_keypoints(self, names: frozenset[str]) -> None:
+        self._unticked_keypoints = names
+        # As JSON: QSettings does not give back a list of no or one item as a list.
+        self._settings.setValue("unticked_keypoints", json.dumps(sorted(names)))
         self._update_keypoints()
 
     def _follow_shown_frame(self) -> None:
@@ -711,13 +758,17 @@ class MainWindow(QMainWindow):
                     message = f"Keypoints: no scene.json in {name}"
                 else:
                     size = (image.width(), image.height())
-                    projection = project(scene, library, size, find_hidden=keypoints_on)
+                    unticked = self._unticked_keypoints
+                    projection = project(scene, library, size, keypoints_on, unticked)
                     if keypoints_on:
                         dots, spheres = projection.dots, projection.spheres
                     if rectangle_on:
                         boxes = projection.boxes
                     if projection.notes:
                         message = "Keypoints: " + "; ".join(projection.notes)
+                    elif keypoints_on and unticked and not (dots or spheres):
+                        if unticked.issuperset(library.names()):
+                            message = "Keypoints: none is ticked (the … next to Show Keypoints)"
             except KeypointError as error:
                 message = f"Keypoints: {error}"
         if dots or spheres or boxes:
@@ -1490,6 +1541,9 @@ class MainWindow(QMainWindow):
         )
         self.show_layers_action.setChecked(self._settings.value("show_layers", True, type=bool))
         self._prompt_name = self._settings.value("prompt", "", type=str)
+        self._unticked_keypoints = _read_names(
+            self._settings.value("unticked_keypoints", "", type=str)
+        )
         models = self._settings.value("models_folder", "", type=str)
         if models and Path(models).is_dir():
             self.animations.set_models_folder(Path(models))

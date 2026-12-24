@@ -6,7 +6,7 @@ import random
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QEvent, QPoint, Qt
+from PySide6.QtCore import QEvent, QPoint, QSettings, Qt
 from PySide6.QtGui import QColor, QMouseEvent
 from PySide6.QtWidgets import QApplication, QLineEdit
 
@@ -18,6 +18,7 @@ from ai_mod_painter.core.review import CONFIG_NAME, read_approved
 from ai_mod_painter.ui import animation_panel, image_view, main_window
 from ai_mod_painter.ui.animation_panel import thumb_rect, trash_rect
 from ai_mod_painter.ui.image_view import MAX_ZOOM, MIN_ZOOM
+from ai_mod_painter.ui.keypoints_dialog import KeypointsDialog
 from ai_mod_painter.ui.layers_panel import CUSTOM_MODE, DEFAULT_MODE, WARNING_BACKGROUND
 from ai_mod_painter.ui.main_window import MainWindow
 from ai_mod_painter.ui.master_bar import MARK_HEIGHT, SLIDER_MAX_WIDTH
@@ -1492,6 +1493,94 @@ def test_show_keypoints_without_a_models_folder_asks_for_one(window, monkeypatch
     window.animations.keypoints_button.click()
     assert len(shown) == 1 and "aircraft models first" in shown[0]
     assert not window.animations.is_keypoints_on()
+
+
+def test_the_keypoint_choice_button_sits_right_of_the_wider_show_keypoints(window):
+    panel = window.animations
+    window.show()
+    show, choose = panel.keypoints_button, panel.select_keypoints_button
+    left, right = show.mapTo(panel, QPoint(0, 0)), choose.mapTo(panel, QPoint(0, 0))
+    assert abs(left.y() - right.y()) <= 1
+    assert right.x() >= left.x() + show.width() and show.width() > 2 * choose.width()
+    edge = panel.rectangle_button.mapTo(panel, QPoint(panel.rectangle_button.width(), 0)).x()
+    assert right.x() + choose.width() == edge
+
+
+def test_choosing_keypoints_without_any_says_why(window, monkeypatch, tmp_path):
+    shown = []
+    monkeypatch.setattr(
+        "ai_mod_painter.ui.main_window.QMessageBox.information",
+        lambda parent, title, text: shown.append(text),
+    )
+    window.animations.select_keypoints_button.click()
+    (tmp_path / "empty").mkdir()
+    window.animations.set_models_folder(tmp_path / "empty")
+    window.animations.select_keypoints_button.click()
+    assert "aircraft models first" in shown[0] and "No aircraft model" in shown[1]
+    assert window.findChild(KeypointsDialog) is None
+
+
+def test_unticked_keypoints_are_not_drawn_and_the_rectangle_stays(
+    qtbot, window, make_tree, models_dir
+):
+    open_first(qtbot, window, keypoint_tree(make_tree))
+    window.animations.set_models_folder(models_dir)
+    window.animations.keypoints_button.click()
+    window.animations.rectangle_button.click()
+    window.master.keypoint_slider.setValue(1)  # the nose at 4.8, the wing at 4.9
+    boxes = window.view.boxes()
+
+    window.animations.select_keypoints_button.click()
+    dialog = window.findChild(KeypointsDialog)
+    nose, wing, sphere = dialog.boxes
+    assert [box.text() for box in dialog.boxes] == ["NOSE", "WING", "SPHERE"]
+    assert all(box.isChecked() for box in dialog.boxes)
+    nose.click()  # drawn at once, with the dialog still open
+    assert dots(window) == [pytest.approx((4.9, 2.0))] and len(window.view.keypoints()[1]) == 1
+    sphere.click()
+    assert window.view.keypoints()[1] == []
+    wing.click()
+    assert window.view.keypoints() == ([], []) and window.view.boxes() == boxes
+    assert "none is ticked" in window.message_label.text()
+    dialog.all_button.click()
+    assert len(dots(window)) == 2 and window.message_label.text() == ""
+
+
+@pytest.mark.parametrize("unticked", [[], ["WING"], ["NOSE", "SPHERE", "WING"]])
+def test_the_keypoint_choice_is_saved_at_once_and_restored(
+    qtbot, window, settings, models_dir, unticked
+):
+    window.animations.set_models_folder(models_dir)
+    window.select_keypoints()
+    dialog = window.findChild(KeypointsDialog)
+    dialog.none_button.click()
+    for box in dialog.boxes:
+        box.setChecked(box.text() not in unticked)
+    settings.sync()  # the first window is still open: nothing waits for its end
+    again = MainWindow(settings=QSettings(settings.fileName(), QSettings.Format.IniFormat))
+    qtbot.addWidget(again)
+    again.select_keypoints()
+    boxes = again.findChild(KeypointsDialog).boxes
+    assert [box.text() for box in boxes if not box.isChecked()] == sorted(
+        unticked, key=["NOSE", "WING", "SPHERE"].index
+    )
+    again.close()
+
+
+@pytest.mark.parametrize(
+    ("saved", "left"), [("no json", []), ("5", []), ('["OTHER", 3]', ["OTHER"])]
+)
+def test_an_odd_saved_choice_and_names_of_other_models(qtbot, settings, models_dir, saved, left):
+    settings.setValue("unticked_keypoints", saved)
+    window = MainWindow(settings=settings)
+    qtbot.addWidget(window)
+    window.animations.set_models_folder(models_dir)
+    window.select_keypoints()
+    dialog = window.findChild(KeypointsDialog)
+    assert all(box.isChecked() for box in dialog.boxes)
+    dialog.boxes[0].click()
+    assert json.loads(settings.value("unticked_keypoints")) == sorted(["NOSE", *left])
+    window.close()
 
 
 def test_the_models_folder_is_checked_saved_and_restored(qtbot, window, settings, models_dir):

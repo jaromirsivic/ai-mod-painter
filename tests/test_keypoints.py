@@ -189,6 +189,38 @@ def test_an_invalid_keypoint_file_is_a_note(models):
     assert result.dots == [] and "jet" in result.notes[0]
 
 
+# --- a choice of names --------------------------------------------------------------------
+
+
+def test_names_come_once_from_all_models_in_the_order_of_the_richest(models):
+    models("a jet", [sample(0.0, ("X", 0, 0, 0, 0), ("NOSE", 0, 0, 0, 0))])
+    points = [("NOSE", 0, 0, 0, 0), ("WING", 0, 0, 0, 0), ("BALL", 0, 0, 0, 1.0)]
+    models("b jet", [sample(b, *points) for b in (0.0, 0.25)])
+    models("broken", {"keypoints": []})
+    (models.folder / "no keypoints").mkdir()
+    assert KeypointLibrary(models.folder).names() == ["NOSE", "WING", "BALL", "X"]
+    assert KeypointLibrary(models.folder / "missing").names() == []
+
+
+def test_skipped_points_are_not_drawn_but_count_for_the_box(models):
+    points = [("A", -3, 1, 0, 0), ("B", 5, -2, 0, 0), ("S", 0, 0, 0, 1.0)]
+    models("jet", [sample(0.0, *points)])
+    library = KeypointLibrary(models.folder)
+    everything = project(scene_of(plane()), library, SIZE)
+    some = project(scene_of(plane()), library, SIZE, skip={"B", "S"})
+    assert some.dots == everything.dots[:1] and some.spheres == []
+    none = project(scene_of(plane()), library, SIZE, skip={"A", "B", "S"})
+    assert none.dots == [] and none.spheres == []
+    assert everything.boxes == some.boxes == none.boxes and len(none.boxes) == 1
+
+
+def test_a_skipped_name_does_not_take_another_one_at_the_same_place_with_it(models):
+    points = [("M0", 0, 0, 0, 0), ("M1", 0, 0, 0, 0), ("S0", 0, 0, 0, 1.0), ("S1", 0, 0, 0, 1.0)]
+    models("jet", [sample(0.0, *points)])
+    result = project(scene_of(plane()), KeypointLibrary(models.folder), SIZE, skip={"M0", "S0"})
+    assert len(result.dots) == 1 and len(result.spheres) == 1
+
+
 # --- hidden points ------------------------------------------------------------------------
 
 

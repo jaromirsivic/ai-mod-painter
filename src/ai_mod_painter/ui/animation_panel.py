@@ -14,7 +14,8 @@ first frame with a processed photo of every animation it opens.
 
 The models folder (the aircraft models with their keypoint files) has its own path box
 and **…** button. Show Keypoints is a toggle (off at every start): while it is on, the
-main window draws the keypoints of the aircraft in the frame. Show rectangle above it is a
+main window draws the keypoints of the aircraft in the frame. The **…** next to it asks for
+the dialog that picks which ones (``keypoints_dialog.py``). Show rectangle above it is a
 toggle of its own (off at every start too): a rectangle around the keypoints of each aircraft,
 with or without the keypoints themselves.
 
@@ -226,6 +227,7 @@ class AnimationPanel(QWidget):
     photo_toggled = Signal(bool)
     models_folder_changed = Signal(object)  # Path or None
     keypoints_toggled = Signal(bool)
+    select_keypoints_clicked = Signal()
     rectangle_toggled = Signal(bool)
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -304,6 +306,15 @@ class AnimationPanel(QWidget):
             "red = outside the image (zoom out to see it)"
         )
         self.keypoints_button.toggled.connect(self.keypoints_toggled)
+        self.select_keypoints_button = QPushButton("…")
+        self.select_keypoints_button.setToolTip("Choose which keypoints are drawn")
+        self.select_keypoints_button.setFixedWidth(50)
+        self.select_keypoints_button.clicked.connect(self.select_keypoints_clicked)
+
+        keypoints_row = QHBoxLayout()
+        keypoints_row.setSpacing(4)
+        keypoints_row.addWidget(self.keypoints_button, 1)
+        keypoints_row.addWidget(self.select_keypoints_button)
 
         self._list = QListWidget()
         self._list.setUniformItemSizes(True)
@@ -349,7 +360,7 @@ class AnimationPanel(QWidget):
         layout.addLayout(button_row)
         layout.addLayout(models_row)
         layout.addWidget(self.rectangle_button)
-        layout.addWidget(self.keypoints_button)
+        layout.addLayout(keypoints_row)
         layout.addWidget(self._list, 1)
         layout.addLayout(pager)
         self._update_pager()
