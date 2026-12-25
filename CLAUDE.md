@@ -15,8 +15,8 @@ file is ignored. See `src/ai_mod_painter/core/library.py`.
 
 Rules that depend on image names (`render_scene.png`, `render.png`, `render-photo.png`,
 `aircraft`, `aircraft-<number>`, `.z.png`) live only in `core/layer_presets.py` and `core/prompt_queue.py`. The
-airport code in an animation folder's name (`EGLL`, `LKPR`, `LOWI`, `OMDB`), which picks the
-prompt folder, the airport and flight type the filter reads from that name, and the season and rain words in prompt names live only in
+airport code in an animation folder's name (`EGLL`, `FACT`, `GCRR`, `LKPR`, `LOWI`, `LSZH`,
+`OMDB`), which picks the prompt folder and the hemisphere of the seasons, the airport and flight type the filter reads from that name, and the season and rain words in prompt names live only in
 `core/prompt_queue.py`.
 Rules that depend on the render's `scene.json` (including `random.weather_time` and what the
 filter asks of it) and the

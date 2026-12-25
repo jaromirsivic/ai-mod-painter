@@ -52,6 +52,9 @@ def test_list_prompts_sorted_naturally_md_only(tmp_path):
         ("2026-12-11-14-14-36-2-LKPR-takeoff", "LKPR"),
         ("2026-12-11-14-14-36-LOWI-flyby", "LOWI"),
         ("2026-12-11-14-14-36-OMDB-approach", "OMDB"),
+        ("2026-12-24-19-25-50-FACT-flyby", "FACT"),
+        ("2026-12-25-02-48-30-GCRR-takeoff", "GCRR"),
+        ("2026-12-25-03-36-56-LSZH-approach", "LSZH"),
         ("2026-12-11-14-14-36-PANC-approach", None),  # Anchorage: no prompts
         ("lkpr", None),
         ("anim", None),
@@ -66,13 +69,24 @@ def test_prompt_folder_is_the_city_of_the_airport(tmp_path):
     assert prompt_folder("x-LKPR-approach", tmp_path) == tmp_path / "prague"
     assert prompt_folder("x-LOWI-approach", tmp_path) == tmp_path / "insbruck"
     assert prompt_folder("x-OMDB-approach", tmp_path) == tmp_path / "dubai"
+    assert prompt_folder("x-FACT-approach", tmp_path) == tmp_path / "cape_town"
+    assert prompt_folder("x-GCRR-approach", tmp_path) == tmp_path / "lanzarote"
+    assert prompt_folder("x-LSZH-approach", tmp_path) == tmp_path / "zurich"
     assert prompt_folder("anim", tmp_path) is None
 
 
-def test_meteorological_seasons():
-    assert [season_of(m) for m in range(1, 13)] == [
+@pytest.mark.parametrize("airport", [None, *sorted(set(AIRPORT_PROMPT_FOLDERS) - {"FACT"})])
+def test_meteorological_seasons(airport):
+    assert [season_of(m, airport) for m in range(1, 13)] == [
         "winter", "winter", "spring", "spring", "spring", "summer",
         "summer", "summer", "autumn", "autumn", "autumn", "winter",
+    ]  # fmt: skip
+
+
+def test_seasons_are_the_other_way_round_in_cape_town():
+    assert [season_of(m, "FACT") for m in range(1, 13)] == [
+        "summer", "summer", "autumn", "autumn", "autumn", "winter",
+        "winter", "winter", "spring", "spring", "spring", "summer",
     ]  # fmt: skip
 
 
@@ -108,9 +122,13 @@ def test_every_city_has_a_prompt_for_each_season_with_every_placeholder(city):
             assert placeholder in text, (prompt.name, placeholder)
 
 
-def test_dubai_has_no_snow():
-    stems = [p.stem for p in list_prompts(PROMPTS_DIR / "dubai")]
-    assert not [s for s in stems if "light_snow" in s or "deep_snow" in s]
+@pytest.mark.parametrize("city", sorted(AIRPORT_PROMPT_FOLDERS.values()))
+def test_winter_prompts_have_snow_only_where_it_snows(city):
+    winter = {p.stem for p in season_prompts(list_prompts(PROMPTS_DIR / city), "winter")}
+    expected = {"convert_winter_no_snow", "convert_winter_light_rain"}
+    if city not in ("cape_town", "dubai", "lanzarote"):
+        expected |= {"convert_winter_light_snow", "convert_winter_deep_snow"}
+    assert winter == expected
 
 
 def test_format_utc():

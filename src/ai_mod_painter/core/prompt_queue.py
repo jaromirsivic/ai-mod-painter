@@ -8,8 +8,9 @@ without a known code has no templates.
 
 A template whose name has a season as a ``_`` separated word (``convert_winter_light_snow``)
 is for that season. ``season_of`` turns the month of the render's weather time into a
-meteorological season of the northern hemisphere, and ``season_prompts`` picks the
-templates for it (what S chooses from). It leaves out the templates with the word
+meteorological season at the airport (the seasons of ``SOUTHERN_AIRPORTS`` are half a year
+away from those of the others), and ``season_prompts`` picks the templates for it (what S
+chooses from). It leaves out the templates with the word
 ``rain`` outside ``RAIN_SEASONS`` (winter); they can still be chosen in the combo.
 
 A template names the input image ``{SOURCE_IMAGE}``, the output image
@@ -29,8 +30,8 @@ The processed image is written next to ``render.png`` as ``render-photo.png``;
 the first frame with ``render.png`` (Alt+S stops on an animation without one).
 
 This module (with ``layer_presets.py``) is the only place where layer names, the airport
-codes in folder names and the season and rain words in template names matter; see
-CLAUDE.md.
+codes in folder names, the hemisphere of an airport and the season and rain words in
+template names matter; see CLAUDE.md.
 """
 
 from __future__ import annotations
@@ -65,11 +66,17 @@ ANIMATION_PROMPT_NAME = "prompt.md"
 
 AIRPORT_PROMPT_FOLDERS: dict[str, str] = {
     "EGLL": "london",  # London Heathrow
+    "FACT": "cape_town",  # Cape Town International
+    "GCRR": "lanzarote",  # Lanzarote
     "LKPR": "prague",  # Praha
     "LOWI": "insbruck",  # Innsbruck
+    "LSZH": "zurich",  # Zurich
     "OMDB": "dubai",  # Dubai International
 }
 """ICAO code in the animation folder's name -> the city folder in ``assets/prompts``."""
+
+SOUTHERN_AIRPORTS = frozenset({"FACT"})
+"""The airports of the southern hemisphere, where December to February is summer."""
 
 SEASONS = ("spring", "summer", "autumn", "winter")
 _SEASON_OF_MONTH = {
@@ -109,8 +116,13 @@ def prompt_folder(animation_name: str, prompts_root: Path = PROMPTS_DIR) -> Path
     return None if code is None else Path(prompts_root) / AIRPORT_PROMPT_FOLDERS[code]
 
 
-def season_of(month: int) -> str:
-    """Month 1-12 -> ``spring``, ``summer``, ``autumn`` or ``winter`` (December is winter)."""
+def season_of(month: int, airport: str | None = None) -> str:
+    """Month 1-12 -> ``spring``, ``summer``, ``autumn`` or ``winter`` at ``airport``.
+
+    December is winter, but summer at ``SOUTHERN_AIRPORTS``.
+    """
+    if airport in SOUTHERN_AIRPORTS:
+        month = (month + 5) % 12 + 1  # half a year later
     return _SEASON_OF_MONTH[month]
 
 

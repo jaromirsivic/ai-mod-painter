@@ -123,6 +123,7 @@ from ai_mod_painter.core.prompt_queue import (
     QUEUE_DIR,
     SOURCE_LAYER,
     UTC_PLACEHOLDER,
+    airport_code,
     copy_to_animation,
     enqueue,
     first_photo_frame,
@@ -1475,10 +1476,10 @@ class MainWindow(QMainWindow):
     def approve_and_add_random(self) -> SOutcome:
         """S: approve the animation (never un-approve), then Add a prompt for its season.
 
-        The season comes from ``weather_time`` in the frame's ``scene.json``; the prompt is
-        a random one of the templates for that season, without rain outside winter (see
-        ``season_prompts``). Without a weather time, or without a template for the season,
-        it only approves.
+        The season at the animation's airport comes from ``weather_time`` in the frame's
+        ``scene.json``; the prompt is a random one of the templates for that season,
+        without rain outside winter (see ``season_prompts``). Without a weather time, or
+        without a template for the season, it only approves.
 
         Does nothing while the selected animation is still loading, so the prompt can
         never go to a frame of the animation shown before. The outcome says whether the
@@ -1505,7 +1506,7 @@ class MainWindow(QMainWindow):
         if weather_time is None:
             self._show_error(f"Approved; no prompt added: {why}")
             return only_approved
-        season = season_of(weather_time.month)
+        season = season_of(weather_time.month, airport_code(self._animation.name))
         candidates = season_prompts(prompts, season)
         if not candidates:
             self._show_error(f"Approved; no prompt for {season} in {self._prompt_folder()}")

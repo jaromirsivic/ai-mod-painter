@@ -1290,6 +1290,27 @@ def test_s_picks_rain_only_in_winter(qtbot, window, make_tree, tmp_path, weather
     assert {p["prompt"] for p in config(root / A1)["prompts"]} == picked
 
 
+@pytest.mark.parametrize(
+    ("weather_time", "picked"),
+    [
+        ("2020-01-15T12:00Z", {"convert_summer.md"}),
+        ("2020-07-15T12:00Z", {"convert_winter_no_snow.md", "convert_winter_light_rain.md"}),
+    ],
+)
+def test_s_picks_the_season_of_the_southern_hemisphere_in_cape_town(
+    qtbot, window, make_tree, tmp_path, weather_time, picked
+):
+    for name in ("summer", "summer_light_rain", "winter_no_snow", "winter_light_rain"):
+        write_prompt(tmp_path, name=f"convert_{name}", city="cape_town")
+    window._rng = random.Random(3)
+    name = "a1-FACT-approach"
+    root = render_tree(make_tree, names=(name,), weather_time=weather_time)
+    open_first(qtbot, window, root)
+    for _ in range(8):
+        press(qtbot, window.layers.list_widget, Qt.Key.Key_S)
+    assert {p["prompt"] for p in config(root / name)["prompts"]} == picked
+
+
 def test_s_without_weather_time_only_approves(qtbot, window, make_tree, tmp_path):
     write_prompt(tmp_path)
     root = render_tree(make_tree, names=(A1,), weather_time="")  # sun not drawn at random

@@ -96,8 +96,11 @@ stamp>-<ICAO code>-<operation>`, e.g. `2026-12-06-07-58-45-EGLL-approach`):
 | Code | Airport | Prompt folder |
 |---|---|---|
 | EGLL | London Heathrow | `assets/prompts/london` |
+| FACT | Cape Town International | `assets/prompts/cape_town` |
+| GCRR | Lanzarote | `assets/prompts/lanzarote` |
 | LKPR | Praha | `assets/prompts/prague` |
 | LOWI | Innsbruck | `assets/prompts/insbruck` |
+| LSZH | Zurich | `assets/prompts/zurich` |
 | OMDB | Dubai International | `assets/prompts/dubai` |
 
 An animation without one of these codes (e.g. PANC, Anchorage) has no prompts, so Add is
@@ -107,10 +110,12 @@ A template whose name has a season as a word between `_` (`convert_winter_light_
 `convert_summer`) is for that season. **S** takes the month of `weather_time` from the
 frame's `scene.json` (`random.weather_time`, UTC) and picks a random template for its
 season: December to February is winter, March to May spring, June to August summer and
-September to November autumn. Outside winter it leaves out the templates with `rain` in
+September to November autumn. Cape Town (FACT) is in the southern hemisphere, so its
+seasons are half a year away: June to August is winter there and December to February
+summer. Outside winter it leaves out the templates with `rain` in
 the name (`convert_summer_light_rain`); you can still choose them in the combo and Add
-them. Dubai has no snow templates, so its winter is `convert_winter_no_snow` or
-`convert_winter_light_rain`.
+them. Dubai, Lanzarote and Cape Town have no snow templates, so their winter is
+`convert_winter_no_snow` or `convert_winter_light_rain`.
 
 **Add** is enabled when the current frame has `render.png`. It
 takes the chosen template, replaces `{SOURCE_IMAGE}` with the absolute path of that
