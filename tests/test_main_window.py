@@ -21,7 +21,14 @@ from ai_mod_painter.core.prompt_queue import queue_file_name
 from ai_mod_painter.core.review import CONFIG_NAME, read_approved
 from ai_mod_painter.core.tags import TAGS_NAME, read_tags, toggle_tag
 from ai_mod_painter.ui import animation_panel, image_view, main_window
-from ai_mod_painter.ui.animation_panel import TAGS_ROLE, tags_rect, thumb_rect, trash_rect
+from ai_mod_painter.ui.animation_panel import (
+    KEYPOINTS_ROLE,
+    TAGS_ROLE,
+    keypoints_rect,
+    tags_rect,
+    thumb_rect,
+    trash_rect,
+)
 from ai_mod_painter.ui.image_view import MAX_ZOOM, MIN_ZOOM
 from ai_mod_painter.ui.keypoints_dialog import KeypointsDialog
 from ai_mod_painter.ui.layers_panel import (
@@ -2981,6 +2988,62 @@ def test_the_menu_sets_the_visibility_of_all_and_resets_only_its_points(editing)
     assert set(saved_points(editing)) == {WING}
     reset = editing._keypoint_menu(frozenset({NOSE})).actions()[-1]
     assert reset.text() == "Reset" and not reset.isEnabled()
+
+
+def test_a_changed_point_is_drawn_darker_until_it_is_reset(editing):
+    def color():
+        at = editing.view.mapFromScene(4.8, 2.0)
+        return editing.view.viewport().grab().toImage().pixelColor(at).name()
+
+    choose(editing, {NOSE}, "Visible")
+    assert color() == image_view.DOT_VISIBLE_CHANGED.name()
+    choose(editing, {NOSE}, "Hidden")
+    assert color() == image_view.DOT_HIDDEN_CHANGED.name()
+    assert [dot.changed for dot in editing.view.keypoints()[0]] == [True, False]
+    choose(editing, {NOSE}, "Reset")
+    assert color() in (image_view.DOT_VISIBLE.name(), image_view.DOT_UNKNOWN.name())
+
+
+def has_badge(window):
+    return window.animations.list_widget.item(0).data(KEYPOINTS_ROLE)
+
+
+def test_an_animation_with_a_changed_point_has_a_k_in_its_row(qtbot, editing, monkeypatch):
+    monkeypatch.setattr(QMessageBox, "question", lambda *_a: QMessageBox.StandardButton.Yes)
+    assert not has_badge(editing)
+    drag_point(editing, (4.8, 2.0), (-1.5, 0.5), release=False)
+    assert not has_badge(editing)  # not saved yet
+    drag_point(editing, (3.3, 2.5), (0, 0))
+    assert has_badge(editing)
+    undo(editing)
+    assert not has_badge(editing)
+
+    choose(editing, {NOSE}, "Hidden")
+    editing.master.slider.setValue(0)
+    qtbot.waitUntil(lambda: editing.shown_index == 0, timeout=5000)
+    choose(editing, {NOSE}, "Hidden")
+    editing.animations.reset_keypoints_button.click()
+    assert saved_points(editing, 0) == {} and has_badge(editing)  # frame1 still has one
+    (editing.folders[1] / MANUAL_FILE).unlink()
+    editing.reload()
+    assert not has_badge(editing)
+
+
+def test_the_k_is_drawn_left_of_the_tags(editing):
+    view = editing.animations.list_widget
+    row = view.visualItemRect(view.item(0))
+    one, nine = keypoints_rect(row), keypoints_rect(row, 9)
+    assert one.right() < tags_rect(row).left() and nine.right() < tags_rect(row, 9).left()
+
+    def parts():
+        image = view.viewport().grab().toImage()
+        rest = QRect(one.right() + 1, row.top(), row.right() - one.right(), row.height())
+        return image.copy(one), image.copy(rest)
+
+    before = parts()
+    choose(editing, {NOSE}, "Hidden")
+    after = parts()
+    assert after[0] != before[0] and after[1] == before[1]
 
 
 def test_the_right_button_opens_the_menu(editing, monkeypatch):

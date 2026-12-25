@@ -616,6 +616,7 @@ def test_a_changed_point_lies_where_it_was_put_with_its_label_and_box(models):
     after = project(scene, library, SIZE, manual=manual)
     moved = dots_by_name(after)["A"]
     assert (moved.x, moved.y, moved.hidden, moved.outside) == (100.25, 1000.0, False, True)
+    assert moved.changed and not a.changed
     assert dots_by_name(after)["B"] == b
     assert (after.labels[0].x, after.labels[0].y) == (100.25, 1000.0)
     assert after.boxes == [Box(100.25, b.y, b.x, 1000.0, False)]

@@ -124,6 +124,8 @@ class Dot:
     """What a change by hand is saved under; ``None`` for a point that cannot be changed."""
     number: int = 0
     """Its place in the keypoint file."""
+    changed: bool = False
+    """The user moved it or set its visibility."""
 
 
 @dataclass(frozen=True)
@@ -797,7 +799,8 @@ def project(
                 elif occluder is not None and has_dot:
                     local = (point.x, point.y, point.z)
                     hidden = occluder.hides(eye, local, HIDDEN_TOLERANCE / scale)
-                dot = Dot(x, y, hidden, outside, changes.key(aircraft, point), number)
+                key = changes.key(aircraft, point)
+                dot = Dot(x, y, hidden, outside, key, number, change is not None)
                 if not is_sphere:
                     dots.append(dot)
                 if has_dot:
@@ -806,10 +809,10 @@ def project(
                     labels.append((number, Label(x, y, point.name)))
             if not is_sphere or not ticked:
                 continue
-            key = (*(round(v, 6) for v in world[:3]), point.r, *shift)
-            if key in drawn_spheres:  # alias names of one physical sphere
+            place = (*(round(v, 6) for v in world[:3]), point.r, *shift)
+            if place in drawn_spheres:  # alias names of one physical sphere
                 continue
-            drawn_spheres.add(key)
+            drawn_spheres.add(place)
             outline = _sphere_outline(camera, world, point.r * scale)
             if outline is not None:
                 result.spheres.append([(x + shift[0], y + shift[1]) for x, y in outline])

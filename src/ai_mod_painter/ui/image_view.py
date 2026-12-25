@@ -7,9 +7,10 @@ free space around; it stays fitted when the view changes its size, until the use
 Keypoints (Show Keypoints) are drawn on top like Blender's keypoint overlay: a point is a
 dot in a dark ring of the same size on screen at every zoom, green when it is visible, orange
 when its aircraft hides it and gray when that is not known, but red whenever it lies beside
-the image; a sphere is its outline in image pixels, so it scales with the zoom, filled at 10 %
-with a cyan rim. A box (Show rectangle) is green when all points of its aircraft are inside
-the image, otherwise yellow. What lies beside the image shows when it is zoomed out.
+the image. One changed by hand has a darker shade of that color. A sphere is its outline in
+image pixels, so it scales with the zoom, filled at 10 % with a cyan rim. A box (Show
+rectangle) is green when all points of its aircraft are inside the image, otherwise yellow.
+What lies beside the image shows when it is zoomed out.
 
 The polygons made of keypoints lie under all of these, in their own colors. While the mouse is
 near keypoints, a tooltip lists the names of all of them.
@@ -70,6 +71,11 @@ DOT_HIDDEN = QColor.fromRgbF(1.0, 0.63, 0.12, 1.0)
 DOT_VISIBLE = QColor.fromRgbF(0.16, 0.86, 0.27, 1.0)
 DOT_UNKNOWN = QColor.fromRgbF(0.70, 0.70, 0.70, 1.0)
 DOT_OUTSIDE = QColor.fromRgbF(0.95, 0.13, 0.13, 1.0)
+# The same for the points changed by hand.
+DOT_HIDDEN_CHANGED = QColor.fromRgbF(0.66, 0.42, 0.0, 1.0)
+DOT_VISIBLE_CHANGED = QColor.fromRgbF(0.05, 0.50, 0.13, 1.0)
+DOT_UNKNOWN_CHANGED = QColor.fromRgbF(0.42, 0.42, 0.42, 1.0)
+DOT_OUTSIDE_CHANGED = QColor.fromRgbF(0.58, 0.04, 0.04, 1.0)
 DOT_RIM = QColor.fromRgbF(0.075, 0.035, 0.012, 0.94)
 DOT_INNER = 3.1  # px on screen
 DOT_OUTER = 4.7
@@ -103,10 +109,12 @@ class Polygon(NamedTuple):
 
 def dot_color(dot: Dot) -> QColor:
     if dot.outside:
-        return DOT_OUTSIDE
+        return DOT_OUTSIDE_CHANGED if dot.changed else DOT_OUTSIDE
     if dot.hidden is None:
-        return DOT_UNKNOWN
-    return DOT_HIDDEN if dot.hidden else DOT_VISIBLE
+        return DOT_UNKNOWN_CHANGED if dot.changed else DOT_UNKNOWN
+    if dot.hidden:
+        return DOT_HIDDEN_CHANGED if dot.changed else DOT_HIDDEN
+    return DOT_VISIBLE_CHANGED if dot.changed else DOT_VISIBLE
 
 
 def names_html(names: Sequence[str]) -> str:

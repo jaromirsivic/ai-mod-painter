@@ -1152,6 +1152,7 @@ class MainWindow(QMainWindow):
                     before = None
                 else:
                     write_manual(self._edit_folder, after)
+                    self.animations.update_keypoint_badge(self._edit_folder.parent)
             except (ManualError, OSError) as error:
                 before, problem = None, f"Cannot save the keypoints: {error}"
         self._update_keypoints()

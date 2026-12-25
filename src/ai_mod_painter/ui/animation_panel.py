@@ -8,7 +8,8 @@ Delete Selected). Rows are gray otherwise (``gray_animations``: what Alt+S goes
 through). Both icons are switches and the last one wins: marking an approved row takes
 the approval back, approving a marked row removes the mark. Deletion marks are kept in
 memory only. Left of the icons stand the tags of the animation's image (keys 1 to 9, see
-``core/tags.py``); the more there are, the shorter is the name.
+``core/tags.py``); the more there are, the shorter is the name. Left of them stands a filled **K**
+when a keypoint was changed by hand in any frame of the animation (``core/manual_keypoints.py``).
 
 Photo is a toggle (off at every start): while it is on, the main window shows the
 first frame with a processed photo of every animation it opens.
@@ -68,6 +69,7 @@ from PySide6.QtWidgets import (
 )
 
 from ai_mod_painter.core.library import PAGE_SIZE, list_animations, page, page_count
+from ai_mod_painter.core.manual_keypoints import has_changes
 from ai_mod_painter.core.review import read_approved, write_approved
 from ai_mod_painter.core.tags import Tags, TagsError, animation_tags, clear_tags, toggle_tag
 
@@ -75,6 +77,7 @@ PATH_ROLE = Qt.ItemDataRole.UserRole + 1
 APPROVED_ROLE = Qt.ItemDataRole.UserRole + 2
 MARKED_ROLE = Qt.ItemDataRole.UserRole + 3
 TAGS_ROLE = Qt.ItemDataRole.UserRole + 4
+KEYPOINTS_ROLE = Qt.ItemDataRole.UserRole + 5
 
 ROW_HEIGHT = 26
 ICON = 18
@@ -104,6 +107,12 @@ def tags_rect(row: QRect, count: int = 1) -> QRect:
     thumb = thumb_rect(row)
     width = ICON + DIGIT * max(0, count - 1)
     return QRect(thumb.left() - ICON_GAP - width, thumb.top(), width, ICON)
+
+
+def keypoints_rect(row: QRect, count: int = 1) -> QRect:
+    """The place of the K, left of ``count`` tags."""
+    tags = tags_rect(row, count)
+    return QRect(tags.left() - ICON_GAP - ICON, tags.top(), ICON, ICON)
 
 
 def _thumb_path(r: QRectF) -> QPainterPath:
@@ -163,6 +172,13 @@ def _trash_path(r: QRectF) -> QPainterPath:
     return path
 
 
+def _badge_font(opt: QStyleOptionViewItem) -> QFont:
+    font = QFont(opt.font)
+    font.setPixelSize(12)
+    font.setBold(True)
+    return font
+
+
 class _AnimationDelegate(QStyledItemDelegate):
     approve_clicked = Signal(QModelIndex)
     mark_clicked = Signal(QModelIndex)
@@ -198,7 +214,9 @@ class _AnimationDelegate(QStyledItemDelegate):
         trash = trash_rect(row)
         tags = index.data(TAGS_ROLE) or ()
         tags_place = tags_rect(row, len(tags))
-        text_width = tags_place.left() - row.left() - 10
+        changed = bool(index.data(KEYPOINTS_ROLE))
+        badge = keypoints_rect(row, len(tags))
+        text_width = (badge if changed else tags_place).left() - row.left() - 10
         text_rect = QRect(row.left() + 6, row.top(), text_width, row.height())
         elided = opt.fontMetrics.elidedText(text, Qt.TextElideMode.ElideMiddle, text_rect.width())
         align = Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft
@@ -209,17 +227,26 @@ class _AnimationDelegate(QStyledItemDelegate):
         self._paint_icon(painter, _thumb_path(thumb), approved, opt)
         if tags:
             self._paint_tags(painter, tags_place, tags, opt)
+        if changed:
+            self._paint_keypoints(painter, badge, opt)
         painter.restore()
+
+    @staticmethod
+    def _paint_keypoints(painter: QPainter, rect: QRect, opt) -> None:
+        """A filled badge, so that it does not look like one of the tags."""
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(opt.palette.text().color())
+        painter.drawRoundedRect(QRectF(rect).adjusted(1, 1, -1, -1), 4, 4)
+        painter.setFont(_badge_font(opt))
+        painter.setPen(opt.palette.base().color())
+        painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, "K")
 
     @staticmethod
     def _paint_tags(painter: QPainter, rect: QRect, tags: Iterable[int], opt) -> None:
         painter.setPen(QPen(opt.palette.text().color(), 1.2))
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawRoundedRect(QRectF(rect).adjusted(1, 1, -1, -1), 4, 4)
-        font = QFont(opt.font)
-        font.setPixelSize(12)
-        font.setBold(True)
-        painter.setFont(font)
+        painter.setFont(_badge_font(opt))
         first = rect.left() + (ICON - DIGIT) // 2
         for number, tag in enumerate(sorted(tags)):
             place = QRect(first + number * DIGIT, rect.top(), DIGIT, rect.height())
@@ -379,7 +406,8 @@ class AnimationPanel(QWidget):
         self.keypoints_button.setToolTip(
             "While pressed, the keypoints of every aircraft in the frame's scene.json are drawn:\n"
             "green = visible, orange = hidden by the aircraft, gray = not known,\n"
-            "red = outside the image (zoom out to see it).\n"
+            "red = outside the image (zoom out to see it),\n"
+            "a darker shade = changed by hand.\n"
             "Drag a point, or a rectangle around several; the right button sets the visibility"
         )
         self.keypoints_button.toggled.connect(self.keypoints_toggled)
@@ -754,6 +782,12 @@ class AnimationPanel(QWidget):
             item.setData(TAGS_ROLE, animation_tags(animation))
         return tags
 
+    def update_keypoint_badge(self, animation: Path) -> None:
+        """The points of a frame changed: look whether the animation still has a changed one."""
+        item = self._item_of(animation)
+        if item is not None:
+            item.setData(KEYPOINTS_ROLE, has_changes(animation))
+
     def toggle_approved_selected(self) -> None:
         path = self.selected_animation()
         if path is not None:
@@ -850,11 +884,13 @@ class AnimationPanel(QWidget):
         with ThreadPoolExecutor(READERS) as readers:
             approvals = readers.map(read_approved, paths)
             tagged = readers.map(animation_tags, paths)
-        for path, approved, tags in zip(paths, approvals, tagged, strict=True):
+            changes = readers.map(has_changes, paths)
+        for path, approved, tags, changed in zip(paths, approvals, tagged, changes, strict=True):
             item = QListWidgetItem(path.name)
             item.setData(PATH_ROLE, path)
             item.setData(APPROVED_ROLE, approved)
             item.setData(TAGS_ROLE, tags)
+            item.setData(KEYPOINTS_ROLE, changed)
             item.setData(MARKED_ROLE, path in self._marked)
             item.setToolTip(str(path))
             self._list.addItem(item)

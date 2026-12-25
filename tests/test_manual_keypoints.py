@@ -10,6 +10,7 @@ from ai_mod_painter.core.manual_keypoints import (
     Manual,
     ManualError,
     ManualPoint,
+    has_changes,
     read_manual,
     write_manual,
 )
@@ -94,6 +95,21 @@ def test_a_file_with_other_content_is_refused(tmp_path, text):
     (tmp_path / MANUAL_FILE).write_text(text, encoding="utf-8")
     with pytest.raises(ManualError, match=MANUAL_FILE):
         read_manual(tmp_path, SIZE)
+
+
+def test_an_animation_has_changes_when_any_frame_has_a_changed_point(tmp_path):
+    for name in ("frame1", "frame2", "frame10"):
+        (tmp_path / name).mkdir()
+    (tmp_path / "animation.json").write_text("{}", encoding="utf-8")
+    assert not has_changes(tmp_path) and not has_changes(tmp_path / "missing")
+    (tmp_path / "frame1" / MANUAL_FILE).write_text("[]", encoding="utf-8")  # not ours
+    (tmp_path / "frame2" / MANUAL_FILE).write_text(data(), encoding="utf-8")  # no point
+    assert not has_changes(tmp_path)
+    manual = Manual(SIZE).with_points({TIP: ManualPoint(1, 2, True)}, SIZE)
+    write_manual(tmp_path / "frame10", manual)
+    assert has_changes(tmp_path)
+    write_manual(tmp_path / "frame10", manual.without({TIP}))
+    assert not has_changes(tmp_path)
 
 
 def test_a_failed_write_keeps_the_file(tmp_path, monkeypatch):

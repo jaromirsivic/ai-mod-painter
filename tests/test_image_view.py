@@ -6,7 +6,7 @@ from PySide6.QtGui import QColor, QImage, QMouseEvent, QWheelEvent
 from PySide6.QtWidgets import QApplication, QToolTip
 
 from ai_mod_painter.core.keypoints import Area, Dot, Label
-from ai_mod_painter.ui.image_view import ImageView, Polygon, names_html
+from ai_mod_painter.ui.image_view import ImageView, Polygon, dot_color, names_html
 
 
 @pytest.fixture
@@ -266,6 +266,17 @@ def test_a_polygon_wholly_off_the_screen_draws_nothing(view):
 LEFT, RIGHT = Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton
 MIDDLE = Qt.MouseButton.MiddleButton
 CTRL = Qt.KeyboardModifier.ControlModifier
+
+
+@pytest.mark.parametrize(
+    ("hidden", "outside"), [(False, False), (True, False), (None, False), (False, True)]
+)
+def test_a_changed_dot_has_a_darker_shade_of_the_same_color(hidden, outside):
+    normal = dot_color(Dot(0, 0, hidden, outside))
+    changed = dot_color(Dot(0, 0, hidden, outside, changed=True))
+    assert changed.value() < 0.75 * normal.value()
+    if normal.hue() >= 0:  # gray has none
+        assert abs((changed.hue() - normal.hue() + 180) % 360 - 180) <= 10
 
 
 def key(name):

@@ -97,6 +97,24 @@ def read_manual(folder: Path, image_size: Size) -> Manual:
         raise ManualError(f"{MANUAL_FILE} has an unexpected shape") from None
 
 
+def has_changes(animation: Path) -> bool:
+    """Whether a frame of an animation folder has a changed point; unusable files do not count."""
+
+    def changed(folder: str) -> bool:
+        if not os.path.exists(os.path.join(folder, MANUAL_FILE)):
+            return False  # nearly every frame, and faster than a failed read
+        try:
+            return bool(read_manual(Path(folder), (1, 1)).points)
+        except (ManualError, OSError):
+            return False
+
+    try:
+        with os.scandir(animation) as entries:
+            return any(changed(entry.path) for entry in entries)
+    except OSError:
+        return False
+
+
 def _only(entry: dict, *keys: str) -> list:
     """The values of an object with exactly these keys: others would be lost when saving."""
     if set(entry) != set(keys):
