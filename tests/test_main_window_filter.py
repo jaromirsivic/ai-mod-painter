@@ -155,7 +155,7 @@ def test_the_dialog_applies_and_the_filter_holds_after_a_start(qtbot, make_windo
     assert listed(again) == [1, 4] and filled(again) and again.animation is None
     again.choose_filter()
     dialog = again._filter_dialog
-    assert dialog.main.chosen() == {BIG} and dialog.saved_combo.currentText() == "big"
+    assert dialog.main.chosen() == {BIG} and dialog.saved_row.combo.currentText() == "big"
 
 
 def test_a_minimum_size_typed_in_the_dialog_measures(qtbot, window, root, tmp_path):

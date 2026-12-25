@@ -99,6 +99,8 @@ class SceneAircraft:
     model_id: str
     matrix: Matrix
     bend: float
+    type: str = ""
+    """Such as ``Airbus A380-861``, for the user."""
 
 
 @dataclass(frozen=True)
@@ -138,6 +140,13 @@ class Box:
     bottom: float
     complete: bool
     """Every point of the aircraft is inside the image (hidden or not)."""
+    aircraft: str = ""
+    """Its type."""
+
+    def reaches_into(self, image_size: tuple[float, float]) -> bool:
+        """Whether a part of it lies in the image."""
+        width, height = image_size
+        return self.right > 0 and self.left < width and self.bottom > 0 and self.top < height
 
 
 @dataclass(frozen=True)
@@ -147,6 +156,8 @@ class Label:
     x: float
     y: float
     name: str
+    aircraft: str = ""
+    """The type of its aircraft."""
 
 
 @dataclass(frozen=True)
@@ -167,7 +178,8 @@ class Projection:
     spheres: list[list[Point]] = field(default_factory=list)
     """One closed outline of ``SPHERE_SEGMENTS`` image points per sphere."""
     boxes: list[Box] = field(default_factory=list)
-    """One per aircraft with a point in front of the camera; it may reach beside the image."""
+    """One per aircraft with a point in front of the camera, the nearest aircraft first (the
+    order of the mask colors); it may reach or lie beside the image."""
     notes: list[str] = field(default_factory=list)
 
 
@@ -259,6 +271,11 @@ def _is_dir(entry: os.DirEntry) -> bool:
 _scene_cache: dict[Path, tuple[int, Scene]] = {}
 
 
+def _type(entry: dict) -> str:
+    """The type of an aircraft of the scene; without one the name of its model."""
+    return str(entry.get("type") or entry.get("model_id") or "")
+
+
 def read_scene(frame_folder: Path) -> Scene | None:
     """The scene of a frame folder, or ``None`` when it has no ``scene.json``.
 
@@ -284,6 +301,7 @@ def read_scene(frame_folder: Path) -> Scene | None:
                 model_id=str(entry["model_id"]),
                 matrix=_matrix(entry["position"], "aircraft position"),
                 bend=_bend(entry.get("rig_controls")),
+                type=_type(entry),
             )
             for entry in data.get("aircraft", [])  # type: ignore[union-attr]
         ]
@@ -347,9 +365,7 @@ def read_scene_facts(frame_folder: Path) -> SceneFacts | None:
         return None
     data = _read_json(path)
     try:
-        aircraft = tuple(
-            str(entry.get("type") or entry.get("model_id") or "") for entry in data["aircraft"]
-        )
+        aircraft = tuple(_type(entry) for entry in data["aircraft"])
         weather = data.get("weather") or {}
         main, local = _main_index(data), weather.get("sampled_local_time")
     except (KeyError, TypeError, AttributeError):
@@ -724,9 +740,9 @@ def _sphere_outline(camera: _Camera, centre: Sequence[float], radius: float) -> 
     return outline
 
 
-def _box(dots: list[Dot], complete: bool) -> Box:
+def _box(dots: list[Dot], complete: bool, aircraft: str) -> Box:
     xs, ys = [dot.x for dot in dots], [dot.y for dot in dots]
-    return Box(min(xs), min(ys), max(xs), max(ys), complete)
+    return Box(min(xs), min(ys), max(xs), max(ys), complete, aircraft)
 
 
 def project(
@@ -751,6 +767,7 @@ def project(
     """
     result = Projection()
     labels: list[tuple[int, Label]] = []
+    boxes: list[tuple[float, Box]] = []
     camera = _Camera(scene, image_size)
     changes = _Changes(scene, manual or {})
     missing: list[str] = []
@@ -806,7 +823,7 @@ def project(
                 if has_dot:
                     result.dots.append(dot)
                 if has_dot or ticked:
-                    labels.append((number, Label(x, y, point.name)))
+                    labels.append((number, Label(x, y, point.name, aircraft.type)))
             if not is_sphere or not ticked:
                 continue
             place = (*(round(v, 6) for v in world[:3]), point.r, *shift)
@@ -817,8 +834,11 @@ def project(
             if outline is not None:
                 result.spheres.append([(x + shift[0], y + shift[1]) for x, y in outline])
         if dots:
-            result.boxes.append(_box(dots, complete and not any(dot.outside for dot in dots)))
+            complete = complete and not any(dot.outside for dot in dots)
+            box = _box(dots, complete, aircraft.type)
+            boxes.append((_distance(scene, aircraft, library), box))
     result.labels = [label for _number, label in sorted(labels, key=lambda item: item[0])]
+    result.boxes = [box for _distance, box in sorted(boxes, key=lambda item: item[0])]
     return result
 
 
@@ -877,13 +897,5 @@ def aircraft_boxes(
     A box may reach beside the image, but not lie wholly there. Aircraft without usable
     keypoints are left out. Raises ``KeypointError`` as ``project`` does.
     """
-    width, height = image_size
-    boxes = []
-    for aircraft in sorted(scene.aircraft, key=lambda a: _distance(scene, a, library)):
-        alone = replace(scene, aircraft=[aircraft])
-        boxes += project(alone, library, image_size, find_hidden=False).boxes
-    return [
-        box
-        for box in boxes
-        if box.right > 0 and box.left < width and box.bottom > 0 and box.top < height
-    ]
+    boxes = project(scene, library, image_size, find_hidden=False).boxes
+    return [box for box in boxes if box.reaches_into(image_size)]

@@ -6,7 +6,17 @@ from PySide6.QtGui import QColor, QImage, QMouseEvent, QWheelEvent
 from PySide6.QtWidgets import QApplication, QToolTip
 
 from ai_mod_painter.core.keypoints import Area, Dot, Label
-from ai_mod_painter.ui.image_view import ImageView, Polygon, dot_color, names_html
+from ai_mod_painter.ui.image_view import (
+    DOT_BLINK_MS,
+    DOT_CHANGED,
+    DOT_HIDDEN,
+    DOT_OUTSIDE,
+    DOT_UNKNOWN,
+    DOT_VISIBLE,
+    ImageView,
+    Polygon,
+    names_html,
+)
 
 
 @pytest.fixture
@@ -183,6 +193,15 @@ def test_the_tooltip_lists_every_name_once_and_works_beside_the_image(view):
     assert "M_0<br>M_1<br>&lt;b&gt;" in QToolTip.text()
 
 
+def test_the_tooltip_names_the_type_of_the_aircraft(view):
+    places = [("NOSE", "A380"), ("NOSE", "A380"), ("NOSE", "B&W <1>"), ("WING", "A380")]
+    labels = [Label(800.0, 400.0, name, aircraft) for name, aircraft in places]
+    view.set_keypoints([], [], labels=labels)
+    hover(view, label_pos(view, labels[0]))
+    assert view.names_at_mouse() == ["NOSE (A380)", "NOSE (B&W <1>)", "WING (A380)"]
+    assert "NOSE (A380)<br>NOSE (B&amp;W &lt;1&gt;)<br>" in QToolTip.text()
+
+
 def test_the_tooltip_follows_the_zoom_and_new_keypoints(view):
     labels = [Label(800.0, 400.0, "A"), Label(810.0, 400.0, "B")]
     view.set_keypoints([], [], labels=labels)
@@ -269,14 +288,43 @@ CTRL = Qt.KeyboardModifier.ControlModifier
 
 
 @pytest.mark.parametrize(
-    ("hidden", "outside"), [(False, False), (True, False), (None, False), (False, True)]
+    ("hidden", "outside", "color"),
+    [
+        (False, False, DOT_VISIBLE),
+        (True, False, DOT_HIDDEN),
+        (None, False, DOT_UNKNOWN),
+        (False, True, DOT_OUTSIDE),
+    ],
 )
-def test_a_changed_dot_has_a_darker_shade_of_the_same_color(hidden, outside):
-    normal = dot_color(Dot(0, 0, hidden, outside))
-    changed = dot_color(Dot(0, 0, hidden, outside, changed=True))
-    assert changed.value() < 0.75 * normal.value()
-    if normal.hue() >= 0:  # gray has none
-        assert abs((changed.hue() - normal.hue() + 180) % 360 - 180) <= 10
+def test_a_changed_dot_blinks_between_its_color_and_sharp_violet(view, hidden, outside, color):
+    def colors():
+        image = view.viewport().grab().toImage()
+        return [image.pixelColor(view.mapFromScene(x, 470)).name() for x in (836, 936)]
+
+    assert DOT_CHANGED.hslSaturation() == 255 and 265 <= DOT_CHANGED.hue() <= 285
+    still, changed = Dot(836, 470, hidden, outside), Dot(936, 470, hidden, outside, changed=True)
+    view.set_keypoints([still, changed], [])
+    assert view._blink_timer.isActive() and view._blink_timer.interval() == DOT_BLINK_MS == 1000
+    view._blink_timer.stop()  # by hand from here
+    assert colors() == [color.name()] * 2
+    view._on_blink()
+    assert colors() == [color.name(), DOT_CHANGED.name()]
+    view._on_blink()
+    assert colors() == [color.name()] * 2
+
+
+def test_blinking_keeps_its_rhythm_during_a_drag_and_ends_with_the_last_changed_dot(qtbot, view):
+    changed = Dot(836, 470, False, changed=True)
+    view._blink_timer.setInterval(20)
+    view.set_keypoints([changed], [])
+    with qtbot.waitSignal(view._blink_timer.timeout, timeout=2000):
+        pass
+    view._blink_timer.setInterval(DOT_BLINK_MS)
+    on, left = view._blink_on, view._blink_timer.remainingTime()
+    view.set_keypoints([changed], [])
+    assert view._blink_on == on and view._blink_timer.remainingTime() <= left
+    view.set_keypoints([Dot(836, 470, False)], [])
+    assert not view._blink_timer.isActive() and not view._blink_on
 
 
 def key(name):

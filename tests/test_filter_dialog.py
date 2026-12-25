@@ -145,20 +145,20 @@ def test_filters_are_saved_chosen_replaced_and_deleted(qtbot, make_dialog, monke
     dialog = make_dialog()
     saved = []
     dialog.saved_changed.connect(saved.append)
-    combo = dialog.saved_combo
-    assert not combo.isEnabled() and not dialog.delete_button.isEnabled()
+    combo = dialog.saved_row.combo
+    assert not combo.isEnabled() and not dialog.saved_row.delete_button.isEnabled()
 
     answer(monkeypatch, "")  # cancelled
-    dialog.save_button.click()
+    dialog.saved_row.save_button.click()
     assert saved == []
     egll = AnimationFilter(airports=frozenset({"EGLL"}))
     dialog.show_filter(egll)
     answer(monkeypatch, " London ")
-    dialog.save_button.click()
+    dialog.saved_row.save_button.click()
     dialog.show_filter(FULL)
     assert combo.currentIndex() == -1  # no saved one has these fields
     answer(monkeypatch, "all of it")
-    dialog.save_button.click()
+    dialog.saved_row.save_button.click()
     assert saved[-1] == {"London": egll, "all of it": FULL}
     assert combo.currentText() == "all of it"
 
@@ -166,19 +166,19 @@ def test_filters_are_saved_chosen_replaced_and_deleted(qtbot, make_dialog, monke
     combo.activated.emit(1)
     assert combo.currentText() == "London" and dialog.chosen_filter() == egll
     dialog.airports.boxes["LKPR"].click()
-    assert combo.currentIndex() == -1 and not dialog.delete_button.isEnabled()
+    assert combo.currentIndex() == -1 and not dialog.saved_row.delete_button.isEnabled()
 
     both = AnimationFilter(airports=frozenset({"EGLL", "LKPR"}))
     answer(monkeypatch, "London", yes=False)
-    dialog.save_button.click()
+    dialog.saved_row.save_button.click()
     assert saved[-1]["London"] == egll
     answer(monkeypatch, "London")
-    dialog.save_button.click()
+    dialog.saved_row.save_button.click()
     assert saved[-1]["London"] == both
 
     answer(monkeypatch, yes=False)
-    dialog.delete_button.click()
+    dialog.saved_row.delete_button.click()
     assert "London" in saved[-1]
     answer(monkeypatch)
-    dialog.delete_button.click()
+    dialog.saved_row.delete_button.click()
     assert saved[-1] == {"all of it": FULL} and dialog.chosen_filter() == both

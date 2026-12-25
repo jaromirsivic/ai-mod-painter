@@ -5,11 +5,14 @@ right. There is no OK: every change is reported at once with ``unticked_changed`
 ``polygons_changed``, so the picture behind the dialog follows, also while a color is being
 picked. The dialog does not block the main window: the names of the points can be read in the
 picture meanwhile. It knows the names and polygons only from its caller.
+
+The row on top saves the ticks and polygons under a name (``saved_row.py``). Choosing a name shows
+them at once, but asks first when that would lose something not saved under any name.
 """
 
 from __future__ import annotations
 
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
 
 from PySide6.QtCore import QRectF, QSize, Qt, Signal
@@ -22,6 +25,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QListWidget,
     QListWidgetItem,
+    QMessageBox,
     QPushButton,
     QScrollArea,
     QVBoxLayout,
@@ -29,6 +33,8 @@ from PySide6.QtWidgets import (
 )
 
 from ai_mod_painter.core.keypoint_polygons import KeypointPolygon, new_polygon
+from ai_mod_painter.core.keypoint_sets import KeypointSet
+from ai_mod_painter.ui.saved_row import SavedRow
 
 SWATCH = QSize(28, 16)
 
@@ -52,20 +58,35 @@ def swatch(fill: str, line: str | None = None) -> QIcon:
 
 
 class KeypointsDialog(QDialog):
-    unticked_changed = Signal(object)  # frozenset[str], only names of this dialog
+    unticked_changed = Signal(object)  # frozenset[str]
     polygons_changed = Signal(object)  # tuple[KeypointPolygon, ...]
+    saved_changed = Signal(object)  # dict[str, KeypointSet]
 
     def __init__(
         self,
         names: Sequence[str],
         unticked: Collection[str],
         polygons: Sequence[KeypointPolygon] = (),
+        saved: Mapping[str, KeypointSet] | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Keypoints")
-        self.resize(620, 570)
+        self.resize(620, 610)
         self._polygons = list(polygons)
+        self._others = frozenset(unticked).difference(names)
+        """Unticked names of other models: they have no box and keep their state."""
+
+        self.saved_row = SavedRow(
+            "Keypoints",
+            "keypoints",
+            "Saved keypoints",
+            "Choose saved keypoints",
+            saved or {},
+            self.chosen_set,
+        )
+        self.saved_row.chosen.connect(self._load)
+        self.saved_row.saved_changed.connect(self.saved_changed)
 
         self.all_button = self._button("All", "Tick every keypoint", lambda: self._set_all(True))
         self.none_button = self._button(
@@ -85,10 +106,13 @@ class KeypointsDialog(QDialog):
         halves.addWidget(self._make_names(names, unticked), 1)
         halves.addLayout(self._make_polygons(), 1)
         layout = QVBoxLayout(self)
+        layout.setSpacing(10)
+        layout.addWidget(self.saved_row)
         layout.addLayout(halves, 1)
         layout.addLayout(buttons)
 
         self._show_polygons(0)
+        self.saved_row.show_current()
 
     def _button(self, text: str, tip: str, clicked) -> QPushButton:
         button = QPushButton(text)
@@ -157,28 +181,58 @@ class KeypointsDialog(QDialog):
         layout.addLayout(_row(self.line_button, self.fill_button))
         return layout
 
+    # --- saved sets --------------------------------------------------------------------
+
+    def chosen_set(self) -> KeypointSet:
+        return KeypointSet(self.unticked(), self.polygons())
+
+    def _load(self, chosen: KeypointSet) -> None:
+        """Show a saved set, unless the user wants to keep what no set has."""
+        current = self.chosen_set()
+        if current != KeypointSet() and not self.saved_row.is_saved(current):
+            question = "The current ticks and polygons are not saved under a name. Replace them?"
+            answer = QMessageBox.question(self, "Keypoints", question)
+            if answer != QMessageBox.StandardButton.Yes:
+                self.saved_row.show_current()
+                return
+        self._others = chosen.unticked.difference(box.text() for box in self.boxes)
+        self._tick(chosen.unticked)
+        self._polygons = list(chosen.polygons)
+        self._show_polygons(0)
+        self._report()
+        self._report_polygons()
+
     # --- checkboxes --------------------------------------------------------------------
 
     def unticked(self) -> frozenset[str]:
-        return frozenset(box.text() for box in self.boxes if not box.isChecked())
+        return self._others.union(box.text() for box in self.boxes if not box.isChecked())
+
+    def _tick(self, unticked: Collection[str]) -> None:
+        """Set all boxes without a report."""
+        for box in self.boxes:
+            box.blockSignals(True)
+            box.setChecked(box.text() not in unticked)
+            box.blockSignals(False)
 
     def _set_all(self, on: bool) -> None:
         """Tick or untick everything and report it once."""
         if all(box.isChecked() == on for box in self.boxes):
             return
-        for box in self.boxes:
-            box.blockSignals(True)
-            box.setChecked(on)
-            box.blockSignals(False)
+        self._tick(() if on else [box.text() for box in self.boxes])
         self._report()
 
     def _report(self) -> None:
+        self.saved_row.show_current()
         self.unticked_changed.emit(self.unticked())
 
     # --- polygons ----------------------------------------------------------------------
 
     def polygons(self) -> tuple[KeypointPolygon, ...]:
         return tuple(self._polygons)
+
+    def _report_polygons(self) -> None:
+        self.saved_row.show_current()
+        self.polygons_changed.emit(self.polygons())
 
     def _chosen(self) -> KeypointPolygon | None:
         row = self.polygon_list.currentRow()
@@ -189,18 +243,18 @@ class KeypointsDialog(QDialog):
         row = self.polygon_list.currentRow()
         self._polygons[row] = polygon
         self._show_polygons(row, point)
-        self.polygons_changed.emit(self.polygons())
+        self._report_polygons()
 
     def _new(self) -> None:
         self._polygons.append(new_polygon(self._polygons))
         self._show_polygons(len(self._polygons) - 1)
-        self.polygons_changed.emit(self.polygons())
+        self._report_polygons()
 
     def _delete(self) -> None:
         row = self.polygon_list.currentRow()
         del self._polygons[row]
         self._show_polygons(min(row, len(self._polygons) - 1))
-        self.polygons_changed.emit(self.polygons())
+        self._report_polygons()
 
     def _add(self, name: str) -> None:
         polygon = self._chosen()

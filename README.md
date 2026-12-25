@@ -164,11 +164,13 @@ size on screen at every zoom, and its color tells whether the camera sees it:
   says so);
 - **red**: outside the image, hidden or not. Zoom out to see the area around the image.
 
-A point changed by hand has a **darker shade** of the same color (see
+A point changed by hand **blinks**: a second in its color, a second in violet (see
 [Changing keypoints by hand](#changing-keypoints-by-hand)).
 
-While the mouse is within 8 px of a point on screen, a tooltip shows its **name**. When several
-points are there, it lists all of them, more than 20 in columns. A sphere is named at its centre.
+While the mouse is within 8 px of a point on screen, a tooltip shows its **name** and the type of
+its aircraft, for example `NOSETIP (EV-97 Eurostar)`: the `type` in `scene.json`, or `model_id`
+without one. When several points are there, it lists all of them, more than 20 in columns. A
+sphere is named at its centre.
 
 The **…** button next to Show Keypoints opens a list of all keypoint names in the models folder
 with a checkbox for each; only the ticked ones are drawn. **All** and **None** set them all.
@@ -190,13 +192,29 @@ The right side of that window makes **polygons** of the keypoints, for example a
 - A point the model does not have is left out and its neighbours are joined. The aircraft does
   not hide a polygon. What lies behind the camera is cut off.
 
-They are saved at every change like the ticks. The window does not block the application: move
-it aside and read the names of the points in the image, or go to another frame.
+They are saved at every change like the ticks.
+
+The row on top keeps the ticks and the polygons with their colors under a name:
+
+- **Save as…** asks for the name, and before it replaces a saved one.
+- Choosing a name in the list shows it at once. When the current ticks and polygons are not saved
+  under any name, it asks first, because they would be lost.
+- The list shows the name of the saved keypoints equal to the current ones, and none after a change.
+- **Delete** asks and removes the name; the current ticks and polygons stay.
+
+The window does not block the application: move it aside and read the names of the points in the
+image, or go to another frame.
 
 **Show rectangle** above it is a toggle of its own, also off at every start, and works with or
 without Show Keypoints: the smallest upright rectangle around all points of each aircraft. It is
 **green** when all of them are inside the image, whether the aircraft hides them or not, and
 **yellow** when at least one is outside the image or behind the camera.
+
+The status line shows its width and height next to the zoom, for example `rectangle 127 x 38 px`:
+whole pixels of the image shown, at every zoom, with the part beside the image. With several
+aircraft it names the type of each, those in the image first and of them the nearest one first,
+and only counts those after the third (`+2`). In a narrow window the text is cut with `…`; its
+tooltip has all of it.
 
 `mesh-simple.json` is the simplified outer surface of the aircraft, written into the model
 folder by the same `prepare-keypoints`. A point is hidden when that surface crosses the line
@@ -243,8 +261,8 @@ longer moves the image then; the middle one still does.
   (`MOTORSPHERE_0`) goes with its point (`MOTOR_0`) and keeps its size. The filter, F1 to F6 and the
   mask still use the computed points.
 - A point outside the image is red, whatever its visibility.
-- A changed point, moved or with its visibility set, is drawn in a darker green, orange, red or
-  gray until it is reset.
+- A changed point, moved or with its visibility set, blinks until it is reset: a second in its
+  color, a second in violet. All of them blink together.
 - An animation with at least one changed point, in any of its frames, has a filled **K** in its row,
   left of the tags. It comes with the first change and goes with the last one. Files changed by
   something else are noticed by Reload, Ctrl+R or a page change.

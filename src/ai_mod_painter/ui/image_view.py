@@ -7,13 +7,13 @@ free space around; it stays fitted when the view changes its size, until the use
 Keypoints (Show Keypoints) are drawn on top like Blender's keypoint overlay: a point is a
 dot in a dark ring of the same size on screen at every zoom, green when it is visible, orange
 when its aircraft hides it and gray when that is not known, but red whenever it lies beside
-the image. One changed by hand has a darker shade of that color. A sphere is its outline in
-image pixels, so it scales with the zoom, filled at 10 % with a cyan rim. A box (Show
-rectangle) is green when all points of its aircraft are inside the image, otherwise yellow.
-What lies beside the image shows when it is zoomed out.
+the image. One changed by hand blinks: a second in that color, a second in violet. A
+sphere is its outline in image pixels, so it scales with the zoom, filled at 10 % with a cyan
+rim. A box (Show rectangle) is green when all points of its aircraft are inside the image,
+otherwise yellow. What lies beside the image shows when it is zoomed out.
 
 The polygons made of keypoints lie under all of these, in their own colors. While the mouse is
-near keypoints, a tooltip lists the names of all of them.
+near keypoints, a tooltip lists the names of all of them, each with the type of its aircraft.
 
 While ``set_editable`` is on, the left button moves the dots that have a ``key`` instead of the
 image: pressed on one it drags it, or all selected ones together, pressed beside them it draws a
@@ -29,7 +29,7 @@ from collections.abc import Sequence
 from dataclasses import replace
 from typing import NamedTuple
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QBrush,
     QColor,
@@ -71,11 +71,9 @@ DOT_HIDDEN = QColor.fromRgbF(1.0, 0.63, 0.12, 1.0)
 DOT_VISIBLE = QColor.fromRgbF(0.16, 0.86, 0.27, 1.0)
 DOT_UNKNOWN = QColor.fromRgbF(0.70, 0.70, 0.70, 1.0)
 DOT_OUTSIDE = QColor.fromRgbF(0.95, 0.13, 0.13, 1.0)
-# The same for the points changed by hand.
-DOT_HIDDEN_CHANGED = QColor.fromRgbF(0.66, 0.42, 0.0, 1.0)
-DOT_VISIBLE_CHANGED = QColor.fromRgbF(0.05, 0.50, 0.13, 1.0)
-DOT_UNKNOWN_CHANGED = QColor.fromRgbF(0.42, 0.42, 0.42, 1.0)
-DOT_OUTSIDE_CHANGED = QColor.fromRgbF(0.58, 0.04, 0.04, 1.0)
+DOT_CHANGED = QColor(160, 0, 255)
+"""A point changed by hand has it by turns with its own color."""
+DOT_BLINK_MS = 1000
 DOT_RIM = QColor.fromRgbF(0.075, 0.035, 0.012, 0.94)
 DOT_INNER = 3.1  # px on screen
 DOT_OUTER = 4.7
@@ -109,12 +107,14 @@ class Polygon(NamedTuple):
 
 def dot_color(dot: Dot) -> QColor:
     if dot.outside:
-        return DOT_OUTSIDE_CHANGED if dot.changed else DOT_OUTSIDE
+        return DOT_OUTSIDE
     if dot.hidden is None:
-        return DOT_UNKNOWN_CHANGED if dot.changed else DOT_UNKNOWN
-    if dot.hidden:
-        return DOT_HIDDEN_CHANGED if dot.changed else DOT_HIDDEN
-    return DOT_VISIBLE_CHANGED if dot.changed else DOT_VISIBLE
+        return DOT_UNKNOWN
+    return DOT_HIDDEN if dot.hidden else DOT_VISIBLE
+
+
+def label_text(label: Label) -> str:
+    return f"{label.name} ({label.aircraft})" if label.aircraft else label.name
 
 
 def names_html(names: Sequence[str]) -> str:
@@ -192,6 +192,12 @@ class ImageView(QGraphicsView):
         self._fitted: tuple[QRectF, float] | None = None
         """The rect and margin of ``fit_rect``, until the zoom or position changes otherwise."""
         self._dots: list[Dot] = []
+        self._blink_timer = QTimer(self)
+        """Runs while there are dots changed by hand."""
+        self._blink_timer.setInterval(DOT_BLINK_MS)
+        self._blink_timer.timeout.connect(self._on_blink)
+        self._blink_on = False
+        """The changed dots are in the second with ``DOT_CHANGED``."""
         self._spheres: list[QPolygonF] = []
         self._boxes: list[Box] = []
         self._labels: list[Label] = []
@@ -253,6 +259,19 @@ class ImageView(QGraphicsView):
         self._polygons = list(polygons)
         self._selected &= {dot.key for dot in self._dots}
         self._update_names()
+        self._update_blinking()
+        self.viewport().update()
+
+    def _update_blinking(self) -> None:
+        """Go on in the same rhythm (a drag sets new dots all the time), or start with the color."""
+        if not any(dot.changed for dot in self._dots):
+            self._blink_timer.stop()
+            self._blink_on = False
+        elif not self._blink_timer.isActive():
+            self._blink_timer.start()
+
+    def _on_blink(self) -> None:
+        self._blink_on = not self._blink_on
         self.viewport().update()
 
     def keypoints(self) -> tuple[list[Dot], list[QPolygonF]]:
@@ -358,8 +377,8 @@ class ImageView(QGraphicsView):
             for label in self._labels:
                 offset = to_screen.map(QPointF(label.x, label.y)) - pos
                 if math.hypot(offset.x(), offset.y()) <= NAME_REACH:
-                    names.append(label.name)
-            names = list(dict.fromkeys(names))  # two aircraft next to each other
+                    names.append(label_text(label))
+            names = list(dict.fromkeys(names))  # two aircraft of one type
         if names:
             where = self.viewport().mapToGlobal(self._last_pos)
             QToolTip.showText(where, names_html(names), self.viewport())
@@ -452,7 +471,7 @@ class ImageView(QGraphicsView):
             centre = to_screen.map(QPointF(dot.x, dot.y))
             painter.setBrush(DOT_RIM)
             painter.drawEllipse(centre, DOT_OUTER, DOT_OUTER)
-            painter.setBrush(dot_color(dot))
+            painter.setBrush(DOT_CHANGED if dot.changed and self._blink_on else dot_color(dot))
             painter.drawEllipse(centre, DOT_INNER, DOT_INNER)
         painter.setBrush(Qt.BrushStyle.NoBrush)
         for dot in self._dots:

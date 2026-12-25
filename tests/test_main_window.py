@@ -10,11 +10,12 @@ from pathlib import Path
 import pytest
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QSettings, Qt
 from PySide6.QtGui import QAction, QColor, QKeyEvent, QMouseEvent
-from PySide6.QtWidgets import QApplication, QLineEdit, QMenu, QMessageBox
+from PySide6.QtWidgets import QApplication, QInputDialog, QLineEdit, QMenu, QMessageBox
 
 from ai_mod_painter.core.aircraft_mask import PALETTE
 from ai_mod_painter.core.focus import INFINITY_STEP
 from ai_mod_painter.core.keypoint_polygons import KeypointPolygon
+from ai_mod_painter.core.keypoint_sets import KeypointSet
 from ai_mod_painter.core.keypoints import Box, Dot
 from ai_mod_painter.core.manual_keypoints import MANUAL_FILE, ManualPoint, read_manual
 from ai_mod_painter.core.prompt_queue import queue_file_name
@@ -38,7 +39,7 @@ from ai_mod_painter.ui.layers_panel import (
     MASK_STEADY,
     WARNING_BACKGROUND,
 )
-from ai_mod_painter.ui.main_window import MainWindow
+from ai_mod_painter.ui.main_window import MainWindow, format_boxes
 from ai_mod_painter.ui.master_bar import MARK_HEIGHT, SLIDER_MAX_WIDTH
 from tests.conftest import make_image
 
@@ -1868,7 +1869,7 @@ def test_polygons_and_their_points_are_drawn_with_show_keypoints(
     # The name of an unticked point, with the dialog still open.
     window.view.set_zoom(64.0)
     move_mouse(window.view, window.view.viewportTransform().map(QPointF(4.8, 2.0)).toPoint())
-    assert window.view.names_at_mouse() == ["NOSE", "WING"]
+    assert window.view.names_at_mouse() == ["NOSE (jet)", "WING (jet)"]
 
     window.master.keypoint_slider.setValue(0)
     assert window.view.polygons()[0].area.lines[0][0] == pytest.approx((4.0, 2.0))
@@ -1889,6 +1890,33 @@ def test_polygons_are_saved_at_once_and_restored(qtbot, window, settings, models
     again.select_keypoints()
     restored = again.findChild(KeypointsDialog).polygons()
     assert restored == dialog.polygons() and restored[0].points == ("NOSE", "WING", "SPHERE")
+    again.close()
+
+
+def test_saved_keypoints_hold_after_a_start_and_for_other_models(
+    qtbot, window, settings, models_dir, monkeypatch
+):
+    monkeypatch.setattr(QInputDialog, "getText", lambda *a, **k: ("wing", True))
+    window._unticked_keypoints = frozenset({"OTHER"})  # a name of other models
+    window.animations.set_models_folder(models_dir)
+    window.select_keypoints()
+    dialog = window.findChild(KeypointsDialog)
+    dialog.boxes[0].click()
+    dialog.add_buttons[1].click()
+    dialog.saved_row.save_button.click()
+    chosen = KeypointSet(frozenset({"NOSE", "OTHER"}), dialog.polygons())
+    dialog.all_button.click()
+    dialog.delete_button.click()
+    settings.sync()
+
+    again = MainWindow(settings=QSettings(settings.fileName(), QSettings.Format.IniFormat))
+    qtbot.addWidget(again)
+    again.select_keypoints()
+    dialog = again.findChild(KeypointsDialog)
+    monkeypatch.setattr(QMessageBox, "question", lambda *a: QMessageBox.StandardButton.Yes)
+    dialog.saved_row.combo.activated.emit(0)
+    assert again._unticked_keypoints == chosen.unticked and again._polygons == chosen.polygons
+    assert json.loads(again._settings.value("unticked_keypoints")) == ["NOSE", "OTHER"]
     again.close()
 
 
@@ -2006,7 +2034,7 @@ def test_show_rectangle_works_without_show_keypoints(qtbot, window, make_tree, m
     assert rectangle.isCheckable() and not rectangle.isChecked()
 
     rectangle.click()
-    assert window.view.boxes() == [Box(4.0, 2.0, 4.0, 2.0, True)]
+    assert window.view.boxes() == [Box(4.0, 2.0, 4.0, 2.0, True, "jet")]
     assert window.view.keypoints() == ([], []) and not keypoints.isChecked()
     assert window.message_label.text() == ""
     assert slider.isEnabled()
@@ -2034,6 +2062,56 @@ def test_show_rectangle_and_show_keypoints_switch_separately(qtbot, window, make
     assert len(window.view.boxes()) == 1 and dots(window) == []
     rectangle.click()
     assert window.view.boxes() == [] and not slider.isEnabled()
+
+
+def test_the_status_line_has_the_size_of_the_rectangle(qtbot, window, make_tree, models_dir):
+    wide = json.loads((models_dir / "jet" / "keypoints-simple.json").read_text(encoding="utf-8"))
+    for bent in wide:
+        bent["keypoints"][1].update(x=5.0, y=2.5)  # 2 x 1 of the 8 x 4 px, inside
+    (models_dir / "jet" / "keypoints-simple.json").write_text(json.dumps(wide), encoding="utf-8")
+    open_first(qtbot, window, keypoint_tree(make_tree))
+    window.animations.set_models_folder(models_dir)
+    window.animations.keypoints_button.click()
+    assert window.box_label.text() == ""
+    window.animations.rectangle_button.click()
+    assert window.box_label.text() == window.box_label.toolTip() == "rectangle 2 x 1 px"
+    window.view.set_zoom(16.0)
+    window._update_keypoints()
+    assert window.box_label.text() == "rectangle 2 x 1 px"
+    drag_point(window, (4.0, 2.0), (-2.0, 0.0), release=False)
+    assert window.box_label.text() == "rectangle 4 x 1 px"  # while it is dragged too
+    drag_point(window, (2.0, 2.0), (0.0, 0.0))
+    window.master.slider.setValue(2)  # no scene.json there
+    qtbot.waitUntil(lambda: window.shown_index == 2, timeout=5000)
+    assert window.box_label.text() == ""
+    window.master.slider.setValue(0)
+    qtbot.waitUntil(lambda: window.shown_index == 0, timeout=5000)
+    assert window.box_label.text().startswith("rectangle ")
+    window.animations.rectangle_button.click()
+    assert window.box_label.text() == ""
+
+
+def test_the_sizes_of_several_rectangles_name_the_aircraft():
+    boxes = [
+        Box(-50, 0, -10.4, 9.6, False, "Beside"),
+        Box(-10, 0, 300.4, 95, False, "Boeing 747-400"),
+        *(Box(0, 0, 20 + i, 10, True, f"Jet {i}") for i in range(3)),
+    ]
+    size = (400, 200)
+    assert format_boxes(boxes[:1], size) == "rectangle 40 x 10 px"
+    two = "rectangles: Boeing 747-400 310 x 95, Beside 40 x 10 px"
+    assert format_boxes(boxes[:2], size) == two
+    five = "rectangles: Boeing 747-400 310 x 95, Jet 0 20 x 10, Jet 1 21 x 10 px  +2"
+    assert format_boxes(boxes, size) == five
+
+
+def test_long_rectangle_sizes_do_not_widen_the_window(window):
+    window.show()
+    before = window.minimumSizeHint().width()
+    window.box_label.setText("rectangles: " + "Boeing 747-400 310 x 95, " * 30)
+    QApplication.processEvents()
+    assert window.minimumSizeHint().width() <= before + 1
+    assert not window.box_label.grab().isNull()  # drawn shortened
 
 
 def test_show_rectangle_without_a_models_folder_asks_for_one(window, monkeypatch):
@@ -2990,18 +3068,20 @@ def test_the_menu_sets_the_visibility_of_all_and_resets_only_its_points(editing)
     assert reset.text() == "Reset" and not reset.isEnabled()
 
 
-def test_a_changed_point_is_drawn_darker_until_it_is_reset(editing):
-    def color():
-        at = editing.view.mapFromScene(4.8, 2.0)
-        return editing.view.viewport().grab().toImage().pixelColor(at).name()
+def test_a_changed_point_blinks_until_it_is_reset(editing):
+    def changed():
+        return [dot.changed for dot in editing.view.keypoints()[0]]
 
-    choose(editing, {NOSE}, "Visible")
-    assert color() == image_view.DOT_VISIBLE_CHANGED.name()
-    choose(editing, {NOSE}, "Hidden")
-    assert color() == image_view.DOT_HIDDEN_CHANGED.name()
-    assert [dot.changed for dot in editing.view.keypoints()[0]] == [True, False]
-    choose(editing, {NOSE}, "Reset")
-    assert color() in (image_view.DOT_VISIBLE.name(), image_view.DOT_UNKNOWN.name())
+    timer = editing.view._blink_timer
+    assert changed() == [False, False] and not timer.isActive()
+    drag_point(editing, (4.8, 2.0), (-1.5, 0.5), release=False)
+    assert changed() == [True, False] and timer.isActive()  # while it is dragged too
+    drag_point(editing, (3.3, 2.5), (0, 0))
+    assert changed() == [True, False] and timer.isActive()
+    choose(editing, {WING}, "Hidden")
+    assert changed() == [True, True]
+    choose(editing, {NOSE, WING}, "Reset")
+    assert changed() == [False, False] and not timer.isActive()
 
 
 def has_badge(window):

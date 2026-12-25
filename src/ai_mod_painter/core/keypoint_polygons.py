@@ -41,16 +41,25 @@ def polygon_names(polygons: Iterable[KeypointPolygon]) -> frozenset[str]:
     return frozenset(name for polygon in polygons for name in polygon.points)
 
 
+def plain_polygons(polygons: Iterable[KeypointPolygon]) -> list[dict]:
+    """As JSON knows them."""
+    return [asdict(polygon) for polygon in polygons]
+
+
 def dump_polygons(polygons: Iterable[KeypointPolygon]) -> str:
-    return json.dumps([asdict(polygon) for polygon in polygons])
+    return json.dumps(plain_polygons(polygons))
 
 
 def load_polygons(text: str) -> tuple[KeypointPolygon, ...]:
     """The saved polygons; an entry that cannot be used is left out."""
     try:
-        entries = json.loads(text)
+        return read_polygons(json.loads(text))
     except ValueError:
         return ()
+
+
+def read_polygons(entries: object) -> tuple[KeypointPolygon, ...]:
+    """The polygons ``plain_polygons`` made; an entry that cannot be used is left out."""
     if not isinstance(entries, list):
         return ()
     return tuple(polygon for entry in entries if (polygon := _polygon(entry)) is not None)

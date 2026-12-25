@@ -26,6 +26,7 @@ from ai_mod_painter.core.keypoints import (
     project,
     project_polygons,
     read_scene,
+    read_scene_facts,
     read_weather_time,
     scene_frames,
 )
@@ -547,6 +548,31 @@ def test_labels_of_several_aircraft_keep_the_order_of_the_file(models):
     models("jet", [sample(0.0, ("A", 0, 0, 0, 0), ("B", 1, 0, 0, 0))])
     scene = scene_of(plane(), plane(at=(5, 0, -50)))
     assert names_of(project(scene, KeypointLibrary(models.folder), SIZE)) == ["A", "A", "B", "B"]
+
+
+def test_labels_and_boxes_know_the_type_and_the_nearest_box_comes_first(models):
+    models("jet", [sample(0.0, ("A", 0, 0, 0, 0), ("B", 1, 0, 0, 0))])
+    far = replace(plane(at=(0, 0, -90)), type="Far")
+    near = replace(plane(at=(2, 0, -30)), type="Near")
+    beside = replace(plane(at=(-900, 0, -50)), type="Beside")
+    library, scene = KeypointLibrary(models.folder), scene_of(far, beside, near)
+    result = project(scene, library, SIZE)
+    assert [label.aircraft for label in result.labels] == ["Far", "Beside", "Near"] * 2
+    assert [box.aircraft for box in result.boxes] == ["Near", "Far", "Beside"]
+    assert [box.reaches_into(SIZE) for box in result.boxes] == [True, True, False]
+    assert aircraft_boxes(scene, library, SIZE) == result.boxes[:2]
+
+
+@pytest.mark.parametrize(
+    ("entry", "found"), [({"type": "Airbus A380-861"}, "Airbus A380-861"), ({}, "jet")]
+)
+def test_the_type_of_an_aircraft_is_that_of_the_scene_or_its_model(tmp_path, entry, found):
+    camera = {"position": IDENTITY, "projection_matrix": PROJECTION}
+    aircraft = {"id": "a", "model_id": "jet", "position": IDENTITY, **entry}
+    data = {"camera": camera, "aircraft": [aircraft]}
+    (tmp_path / "scene.json").write_text(json.dumps(data), encoding="utf-8")
+    assert [a.type for a in read_scene(tmp_path).aircraft] == [found]
+    assert read_scene_facts(tmp_path).aircraft == (found,)
 
 
 def test_a_pinned_name_is_a_dot_although_skipped(models):

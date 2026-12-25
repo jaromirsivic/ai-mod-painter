@@ -7,7 +7,8 @@ Show Keypoints and Show rectangle, each on its own, draw the scene of the keypoi
 frame over the image shown. The slider follows every newly shown frame; dragging it alone
 changes only them. The names unticked in the dialog of the … button (``keypoints_dialog.py``)
 are not drawn; they are saved at every change and hold for every aircraft. So are the polygons
-made there; Show Keypoints draws them too, with their points as dots, ticked or not.
+made there; Show Keypoints draws them too, with their points as dots, ticked or not. Both can be
+saved there under names (``core/keypoint_sets.py``).
 
 While Show Keypoints is on and its slider is on the frame shown, the points can be moved and made
 visible or hidden with the mouse (``ImageView.set_editable``). Every change is saved at once
@@ -26,7 +27,8 @@ animation. ``FactsLoader`` reads them on a worker thread when the filter or its 
 them; until then the list is empty and shows how far it is. The filter is saved when it is
 applied and holds again after a start.
 
-The status line names the pixel under the cursor and, when the frame shown has
+The status line gives the size of the rectangles that are drawn. It names the pixel under the
+cursor and, when the frame shown has
 ``render.z.png`` (loaded even while hidden), its distance from the camera.
 
 With the camera focus on (the checkbox in the bar) the composed image is refocused by the
@@ -45,7 +47,7 @@ from __future__ import annotations
 import json
 import random
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -65,7 +67,16 @@ from PySide6.QtCore import (
     QTimer,
     Signal,
 )
-from PySide6.QtGui import QAction, QCloseEvent, QColor, QImage, QKeyEvent, QKeySequence, QPainter
+from PySide6.QtGui import (
+    QAction,
+    QCloseEvent,
+    QColor,
+    QImage,
+    QKeyEvent,
+    QKeySequence,
+    QPainter,
+    QPaintEvent,
+)
 from PySide6.QtWidgets import (
     QApplication,
     QHBoxLayout,
@@ -99,6 +110,7 @@ from ai_mod_painter.core.keypoint_polygons import (
     load_polygons,
     polygon_names,
 )
+from ai_mod_painter.core.keypoint_sets import KeypointSet, dump_sets, load_sets
 from ai_mod_painter.core.keypoints import (
     SCENE_FILE,
     Box,
@@ -171,6 +183,8 @@ FPS = 10
 FRAME_INTERVAL_MS = 1000 // FPS
 MASK_BLINK_MS = 500
 """How long Mask 2 shows the mask, and then the image without it."""
+BOXES_NAMED = 3
+"""Of more rectangles than this the status line only counts the rest."""
 PREFETCH_IDLE = 3  # frames on each side of the current one
 PREFETCH_PLAYING = 12  # frames ahead while playing (wraps around)
 
@@ -235,6 +249,39 @@ def _read_names(text: str) -> frozenset[str]:
         if isinstance(names, list)
         else frozenset()
     )
+
+
+def format_boxes(boxes: Sequence[Box], image_size: tuple[int, int]) -> str:
+    """The sizes of the rectangles drawn, in whole pixels of the image, also beside it.
+
+    Of several the first ``BOXES_NAMED``, with the aircraft: those in the image before those
+    beside it, and the nearest one first as ``project`` gives them.
+    """
+    sizes = [
+        (box.aircraft, f"{round(box.right - box.left)} x {round(box.bottom - box.top)}")
+        for box in sorted(boxes, key=lambda box: not box.reaches_into(image_size))
+    ]
+    if len(sizes) == 1:
+        return f"rectangle {sizes[0][1]} px"
+    named = ", ".join(f"{aircraft} {size}" for aircraft, size in sizes[:BOXES_NAMED])
+    more = f"  +{len(sizes) - BOXES_NAMED}" if len(sizes) > BOXES_NAMED else ""
+    return f"rectangles: {named} px{more}"
+
+
+class ElidedLabel(QLabel):
+    """A label that gives way in a narrow window: its text then ends with an ellipsis."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setMinimumWidth(1)  # instead of the width of the text
+
+    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802
+        text, width = self.text(), self.contentsRect().width()
+        if self.fontMetrics().horizontalAdvance(text) <= width:
+            super().paintEvent(event)
+            return
+        text = self.fontMetrics().elidedText(text, Qt.TextElideMode.ElideRight, width)
+        QPainter(self).drawText(self.contentsRect(), self.alignment(), text)
 
 
 class _Focused(NamedTuple):
@@ -320,6 +367,7 @@ class MainWindow(QMainWindow):
         self._unticked_keypoints: frozenset[str] = frozenset()
         """The names Show Keypoints leaves out; saved, so a new name is drawn."""
         self._polygons: tuple[KeypointPolygon, ...] = ()
+        self._saved_keypoints: dict[str, KeypointSet] = {}
         self._keypoints_dialog: KeypointsDialog | None = None
         self._filter = AnimationFilter()
         self._saved_filters: dict[str, AnimationFilter] = {}
@@ -404,12 +452,13 @@ class MainWindow(QMainWindow):
 
         self.size_label = QLabel()
         self.zoom_label = QLabel()
+        self.box_label = ElidedLabel()
         self.pixel_label = QLabel()
         self.message_label = QLabel()
         status = QHBoxLayout()
         status.setContentsMargins(6, 2, 6, 2)
         status.setSpacing(16)
-        for label in (self.size_label, self.zoom_label, self.pixel_label):
+        for label in (self.size_label, self.zoom_label, self.box_label, self.pixel_label):
             label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             status.addWidget(label)
         status.addWidget(self.message_label, 1)
@@ -909,18 +958,23 @@ class MainWindow(QMainWindow):
                 self, "Keypoints", f"No aircraft model with keypoints in\n{library.models_dir}"
             )
             return
-        dialog = KeypointsDialog(names, self._unticked_keypoints, self._polygons, self)
+        dialog = KeypointsDialog(
+            names, self._unticked_keypoints, self._polygons, self._saved_keypoints, self
+        )
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        # Names this models folder does not have keep their state.
-        others = self._unticked_keypoints.difference(names)
-        dialog.unticked_changed.connect(lambda names: self._set_unticked_keypoints(names | others))
+        dialog.unticked_changed.connect(self._set_unticked_keypoints)
         dialog.polygons_changed.connect(self._set_polygons)
+        dialog.saved_changed.connect(self._on_saved_keypoints_changed)
         dialog.finished.connect(self._on_keypoints_dialog_closed)
         self._keypoints_dialog = dialog
         dialog.show()
 
     def _on_keypoints_dialog_closed(self) -> None:
         self._keypoints_dialog = None
+
+    def _on_saved_keypoints_changed(self, saved: dict[str, KeypointSet]) -> None:
+        self._saved_keypoints = saved
+        self._settings.setValue("saved_keypoints", dump_sets(saved))
 
     def _set_polygons(self, polygons: tuple[KeypointPolygon, ...]) -> None:
         self._polygons = polygons
@@ -1019,6 +1073,11 @@ class MainWindow(QMainWindow):
             except KeypointError as error:
                 message = f"Keypoints: {error}"
         self.view.set_keypoints(dots, spheres, boxes, labels, polygons)
+        sizes = ""
+        if boxes and image is not None:
+            sizes = format_boxes(boxes, (image.width(), image.height()))
+        self.box_label.setText(sizes)
+        self.box_label.setToolTip(sizes)
         self._set_note("keypoints", message)
         self._update_editing()
 
@@ -2052,6 +2111,7 @@ class MainWindow(QMainWindow):
             self._settings.value("unticked_keypoints", "", type=str)
         )
         self._polygons = load_polygons(self._settings.value("keypoint_polygons", "", type=str))
+        self._saved_keypoints = load_sets(self._settings.value("saved_keypoints", "", type=str))
         self._filter = load_filter(self._settings.value("filter", "", type=str))
         self._saved_filters = load_saved(self._settings.value("saved_filters", "", type=str))
         models = self._settings.value("models_folder", "", type=str)

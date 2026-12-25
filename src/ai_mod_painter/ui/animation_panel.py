@@ -407,7 +407,7 @@ class AnimationPanel(QWidget):
             "While pressed, the keypoints of every aircraft in the frame's scene.json are drawn:\n"
             "green = visible, orange = hidden by the aircraft, gray = not known,\n"
             "red = outside the image (zoom out to see it),\n"
-            "a darker shade = changed by hand.\n"
+            "blinking with violet = changed by hand.\n"
             "Drag a point, or a rectangle around several; the right button sets the visibility"
         )
         self.keypoints_button.toggled.connect(self.keypoints_toggled)
