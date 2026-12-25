@@ -284,7 +284,7 @@ def test_the_box_is_the_smallest_one_and_complete_inside_the_image(models):
     result = project(scene_of(plane()), KeypointLibrary(models.folder), SIZE)
     (a, b, c), (box,) = positions(result), result.boxes
     assert hidden(result) == [False, False, True]
-    assert box == Box(a[0], a[1], b[0], b[1], True)
+    assert box == Box(a[0], a[1], b[0], b[1], True, "", "aircraft-01")
     assert box.left < c[0] < box.right and box.top < c[1] < box.bottom
     assert [dot.outside for dot in result.dots] == [False] * 3
 
@@ -645,7 +645,7 @@ def test_a_changed_point_lies_where_it_was_put_with_its_label_and_box(models):
     assert moved.changed and not a.changed
     assert dots_by_name(after)["B"] == b
     assert (after.labels[0].x, after.labels[0].y) == (100.25, 1000.0)
-    assert after.boxes == [Box(100.25, b.y, b.x, 1000.0, False)]
+    assert after.boxes == [Box(100.25, b.y, b.x, 1000.0, False, "", "aircraft-01")]
     assert project(scene, library, SIZE, manual={}) == before
 
 

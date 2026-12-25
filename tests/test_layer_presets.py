@@ -2,7 +2,19 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ai_mod_painter.core.layer_presets import aircraft_files, default_preset, keep_states
+from ai_mod_painter.core.layer_presets import (
+    CYCLE,
+    PHOTO_LAYER,
+    RENDER_LAYER,
+    aircraft_files,
+    cycle_layers,
+    cycle_phase,
+    default_preset,
+    keep_states,
+    next_cycle_phase,
+    only_layer,
+    with_flags_of,
+)
 from ai_mod_painter.core.layer_state import LayerState
 from ai_mod_painter.core.library import Frame, Layer, layer_key
 
@@ -161,3 +173,48 @@ def test_aircraft_files_are_the_images_of_single_aircraft_by_number():
 
 def test_a_frame_without_single_aircraft_has_no_aircraft_files():
     assert aircraft_files(frame_of("a.png", "render_aircraft.png")) == []
+
+
+def frame_with(*names: str) -> Frame:
+    return Frame("frame0", Path("frame0"), {layer_key(n): Path("frame0") / n for n in names})
+
+
+def test_cycle_shows_the_photo_and_the_render_without_and_then_with_keypoints():
+    assert [(phase.layer, phase.keypoints) for phase in CYCLE] == [
+        (PHOTO_LAYER, False),
+        (RENDER_LAYER, False),
+        (RENDER_LAYER, True),
+        (PHOTO_LAYER, True),
+    ]
+    frame = frame_with("render.png", "render-photo.png", "render_scene.png")
+    assert cycle_layers(frame) == [PHOTO_LAYER, RENDER_LAYER]
+    assert [cycle_phase(frame, i) for i in range(4)] == [0, 1, 2, 3]
+    assert [next_cycle_phase(frame, i) for i in range(4)] == [1, 2, 3, 0]
+
+
+def test_cycle_leaves_out_the_phases_whose_image_is_missing():
+    render, photo = frame_with("render.png"), frame_with("Render-Photo.PNG")
+    assert cycle_layers(render) == [RENDER_LAYER] and cycle_layers(photo) == [PHOTO_LAYER]
+    assert [cycle_phase(render, i) for i in range(4)] == [1, 1, 2, 2]
+    assert (next_cycle_phase(render, 1), next_cycle_phase(render, 2)) == (2, 1)
+    assert [cycle_phase(photo, i) for i in range(4)] == [0, 0, 3, 3]
+    assert (next_cycle_phase(photo, 0), next_cycle_phase(photo, 3)) == (3, 0)
+    other = frame_with("a.png")
+    assert cycle_layers(other) == [] and cycle_phase(other, 2) is None
+    assert next_cycle_phase(other, 2) == 2
+
+
+def test_the_flags_change_without_the_order():
+    states = [
+        LayerState("a.png", "a.png", visible=False, red=True),
+        LayerState("render.png", "render.png", visible=False, red=True),
+    ]
+    assert flags(only_layer(states, RENDER_LAYER)) == [
+        ("a.png", False, True),
+        ("render.png", True, False),
+    ]
+    preset = [LayerState("render.png", "render.png"), LayerState("a.png", "a.png", red=True)]
+    assert flags(with_flags_of(states, preset)) == [
+        ("a.png", True, True),
+        ("render.png", True, False),
+    ]

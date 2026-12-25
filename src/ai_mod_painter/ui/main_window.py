@@ -19,8 +19,15 @@ F1 to F5 (the buttons in the bar) zoom to an aircraft of the frame shown, F1 to 
 F6 to all of them together, and do it again for every new frame while pressed. The mouse can
 change the zoom until then.
 
+Cycle in the layers panel shows the photo and the render by turns, half a second each, first
+without and then with the keypoints (``CYCLE`` in ``core/layer_presets.py``). Both images and the
+keypoints are made once for a frame; the timer only swaps them, so the frame counts as shown all
+the time. C pauses it, and only then, with the keypoints on screen, can they be changed. It goes
+on in the next animation, and nothing is left of it afterwards: Show Keypoints and Show rectangle
+get back what they were.
+
 1 to 9 switch the tags of the image shown on and off, 0 takes them all away (``core/tags.py``).
-Unlike after A, D and S the animation stays selected: an image can get several.
+Unlike after D and S the animation stays selected: an image can get several.
 
 The filter of the animation list (Filter, ``filter_dialog.py``) needs to know things about every
 animation. ``FactsLoader`` reads them on a worker thread when the filter or its dialog asks for
@@ -127,11 +134,20 @@ from ai_mod_painter.core.keypoints import (
 )
 from ai_mod_painter.core.layer_presets import (
     AIRCRAFT_LAYER,
+    CYCLE,
     DEPTH_LAYER,
+    PHOTO_LAYER,
+    RENDER_LAYER,
     AircraftFile,
+    CyclePhase,
     aircraft_files,
+    cycle_layers,
+    cycle_phase,
     default_preset,
     keep_states,
+    next_cycle_phase,
+    only_layer,
+    with_flags_of,
 )
 from ai_mod_painter.core.layer_state import LayerState
 from ai_mod_painter.core.library import Animation, Frame, scan_animation
@@ -169,7 +185,7 @@ from ai_mod_painter.ui.facts_loader import FactsLoader
 from ai_mod_painter.ui.filter_dialog import FilterDialog
 from ai_mod_painter.ui.image_view import ImageView, Polygon, format_zoom
 from ai_mod_painter.ui.keypoints_dialog import KeypointsDialog
-from ai_mod_painter.ui.layers_panel import DEFAULT_MODE, LayersPanel
+from ai_mod_painter.ui.layers_panel import CYCLE_MODE, DEFAULT_MODE, LayersPanel
 from ai_mod_painter.ui.master_bar import AIRCRAFT_BUTTONS, ALL_AIRCRAFT, MasterBar
 
 ERROR_COLOR = "#c0392b"
@@ -183,10 +199,21 @@ FPS = 10
 FRAME_INTERVAL_MS = 1000 // FPS
 MASK_BLINK_MS = 500
 """How long Mask 2 shows the mask, and then the image without it."""
+CYCLE_MS = 500
+"""How long each phase of Cycle lasts."""
 BOXES_NAMED = 3
 """Of more rectangles than this the status line only counts the rest."""
 PREFETCH_IDLE = 3  # frames on each side of the current one
 PREFETCH_PLAYING = 12  # frames ahead while playing (wraps around)
+
+
+WHOLE = ""
+"""The key of the image of all visible layers, where Cycle has one for each of its layers."""
+
+
+def _nothing() -> None:
+    """A key that does nothing, and does not reach the widget with the focus either: a combo box
+    would jump to the item beginning with it."""
 
 
 class _TaskSignals(QObject):
@@ -284,10 +311,26 @@ class ElidedLabel(QLabel):
         QPainter(self).drawText(self.contentsRect(), self.alignment(), text)
 
 
-class _Focused(NamedTuple):
-    """What a focus job made: the image, and the distances to use again for the next one."""
+@dataclass
+class _Cycle:
+    """Cycle is on: where it is, and what to go back to."""
 
-    image: QImage
+    states: list[LayerState]
+    """The layers before it."""
+    keypoints: bool
+    rectangle: bool
+    """Whether Show Keypoints and Show rectangle were pressed."""
+    phase: int = 0
+    """The index in ``CYCLE``; a frame without its image shows the other one instead."""
+    paused: bool = False
+    fresh: bool = True
+    """Its first image is not on screen yet: the time starts with it."""
+
+
+class _Focused(NamedTuple):
+    """What a focus job made: the images, and the distances to use again for the next one."""
+
+    images: dict[str, QImage]
     depth_key: int
     distances: np.ndarray
 
@@ -330,8 +373,16 @@ class MainWindow(QMainWindow):
         self._index = 0
         self._shown_index: int | None = None
         self._image: QImage | None = None
-        self._composed: QImage | None = None
-        """The layers of the current frame drawn together, before the camera focus."""
+        self._composed: dict[str, QImage] = {}
+        """The layers of the current frame drawn together (``WHOLE``), before the camera focus. In
+        Cycle an image for each of its layers. All have the same size."""
+        self._finished: dict[str, QImage] = {}
+        """The same of the frame shown, after the camera focus."""
+        self._cycle: _Cycle | None = None
+        self._cycle_timer = QTimer(self)
+        self._cycle_timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self._cycle_timer.setInterval(CYCLE_MS)
+        self._cycle_timer.timeout.connect(self._on_cycle_tick)
         self._focus_token = 0
         """Changes with every composed image; results of earlier ones are dropped."""
         self._focus_running = False
@@ -392,6 +443,10 @@ class MainWindow(QMainWindow):
         self._moving: Manual | None = None
         """The same with the points being dragged, which are not saved yet."""
         self._undo: list[Manual] = []
+        self._overlay: tuple[list, ...] = ([], [])
+        """What ``ImageView.set_keypoints`` draws for the frame; Cycle hides it by turns."""
+        self._boxes: list[Box] = []
+        """The rectangles of the aircraft whose keypoints are drawn, also while not drawn."""
         self._scan_token = 0
         self._scan_pool = QThreadPool(self)
         self._scan_pool.setMaxThreadCount(1)
@@ -477,6 +532,8 @@ class MainWindow(QMainWindow):
         self.layers = LayersPanel()
         self.layers.changed.connect(self._on_layers_changed)
         self.layers.default_requested.connect(self.apply_default_preset)
+        self.layers.custom_requested.connect(self._leave_cycle_for_custom)
+        self.layers.cycle_requested.connect(self.start_cycle)
         self.layers.mask_toggled.connect(self._on_mask_toggled)
         self.layers.mask_mode_changed.connect(self._restart_blinking)
 
@@ -736,9 +793,17 @@ class MainWindow(QMainWindow):
         preset = default_preset(animation.layers)
         if reloading:
             self._set_layer_states(keep_states(self.layers.states(), preset))
+            if self._cycle is not None:
+                self._cycle.states = keep_states(self._cycle.states, preset)
         else:
             self._set_layer_states(preset)
-            self.layers.set_mode(DEFAULT_MODE)
+            if self._cycle is None:
+                self.layers.set_mode(DEFAULT_MODE)
+            else:
+                self._cycle.states = preset
+                self._cycle.fresh = True
+                if not self._cycle.paused:
+                    self._cycle.phase = 0
         self.master.set_frames([f.name for f in animation.frames])
         self._scene_frames = scenes
         self._keypoint_index = None
@@ -789,11 +854,123 @@ class MainWindow(QMainWindow):
 
     def apply_default_preset(self) -> None:
         """Choosing Default in the layers combo: the preset again for the open animation."""
+        self._end_cycle()
         self.layers.set_mode(DEFAULT_MODE)
         if self._animation is None:
             return
         self._set_layer_states(default_preset(self._animation.layers))
         self._on_layers_changed()
+
+    # --- cycle -------------------------------------------------------------------------
+
+    def start_cycle(self) -> None:
+        """Choosing Cycle in the layers combo, also again: from its first phase."""
+        self._end_cycle()
+        self._cycle = _Cycle(
+            self.layers.states(),
+            self.animations.is_keypoints_on(),
+            self.animations.is_rectangle_on(),
+        )
+        self.layers.set_mode(CYCLE_MODE)
+        self.animations.set_overlays(keypoints=False, rectangle=False, enabled=False)
+        self.master.set_keypoints_on(True)
+        if not (self._cycle.keypoints or self._cycle.rectangle):
+            self._keypoint_follows = None  # as when one of them is switched on
+        self._update_editing()
+        self._on_layers_changed()
+
+    def _end_cycle(self) -> None:
+        """Give the buttons back what they were; the caller says which layers to show."""
+        cycle, self._cycle = self._cycle, None
+        if cycle is None:
+            return
+        self._cycle_timer.stop()
+        self.layers.set_cycle_paused(False)
+        self.layers.show_states(cycle.states)
+        self.animations.set_overlays(cycle.keypoints, cycle.rectangle, enabled=True)
+        self.master.set_keypoints_on(cycle.keypoints or cycle.rectangle)
+        self._set_note("cycle", "")
+
+    def _leave_cycle_for_custom(self) -> None:
+        """Choosing Custom in the layers combo: the layers as they were before Cycle."""
+        if self._cycle is not None:
+            states = self._cycle.states
+            self._end_cycle()
+            if self._animation is not None:
+                self._set_layer_states(states)
+            self._on_layers_changed()
+
+    def toggle_cycle_pause(self) -> None:
+        """C: stop Cycle where it is, or let it go on. Does nothing without Cycle."""
+        cycle = self._cycle
+        if cycle is None:
+            return
+        cycle.paused = not cycle.paused
+        self.layers.set_cycle_paused(cycle.paused)
+        if cycle.paused:
+            self._cycle_timer.stop()
+        else:
+            self.view.select(frozenset())
+            if not cycle.fresh:
+                self._cycle_timer.start()
+            if self._moving is not None:  # the points being dragged go back
+                self._moving = None
+                self._update_keypoints()
+        self._update_editing()
+
+    def _phase(self) -> CyclePhase | None:
+        """What Cycle shows of the frame on screen; ``None`` without any of its images."""
+        if self._cycle is None or self._animation is None or self._shown_index is None:
+            return None
+        number = cycle_phase(self._animation.frames[self._shown_index], self._cycle.phase)
+        return CYCLE[number] if number is not None else None
+
+    def _on_cycle_tick(self) -> None:
+        """The next phase of the frame on screen, also while another one is still decoding."""
+        if self._cycle is None or self._animation is None or self._shown_index is None:
+            return
+        frame = self._animation.frames[self._shown_index]
+        number = cycle_phase(frame, self._cycle.phase)
+        if number is None:
+            return
+        self._cycle.phase = next_cycle_phase(frame, number)
+        self._show_phase()
+        if self._unmasked is not None:  # with its own mask: that of the next frame may be made
+            self._unmasked = (self._image_to_show(), self._unmasked[1])
+            self._draw_image()
+        self._draw_overlay()
+        self._update_status()
+
+    def _show_phase(self) -> None:
+        """The eyes and Show Keypoints as the phase of the frame on screen has them."""
+        if self._cycle is None:
+            return
+        phase, states = self._phase(), self.layers.states()
+        if phase is not None:
+            states = only_layer(states, phase.layer)
+            note = ""
+        else:
+            states = with_flags_of(states, default_preset(self._animation.layers))
+            frame = self._animation.frames[self._shown_index]
+            note = f"Cycle: neither {PHOTO_LAYER} nor {RENDER_LAYER} in {frame.name}"
+        self.layers.show_states(states)
+        self.animations.set_overlays(
+            keypoints=phase is not None and phase.keypoints, rectangle=False, enabled=False
+        )
+        self._set_note("cycle", note)
+
+    def _stacks(self, frame: Frame, states: list[LayerState]) -> dict[str, list[LayerState]]:
+        """The images to make of a frame: what each is called and the layers it is made of."""
+        if self._cycle is None:
+            return {WHOLE: states}
+        layers = cycle_layers(frame)
+        if not layers:
+            return {WHOLE: with_flags_of(states, default_preset(self._animation.layers))}
+        return {layer: only_layer(states, layer) for layer in layers}
+
+    def _image_to_show(self) -> QImage | None:
+        phase = self._phase()
+        return self._finished.get(phase.layer if phase is not None else WHOLE)
 
     def _on_photo_toggled(self, on: bool) -> None:
         """Pressing Photo also jumps in the animation already open."""
@@ -1008,7 +1185,7 @@ class MainWindow(QMainWindow):
     def _update_keypoints(self) -> None:
         """Draw the keypoints, polygons and rectangles of the keypoint slider's frame.
 
-        Problems go to the status line.
+        Problems go to the status line. In Cycle the keypoints are made in every phase.
         """
         message = ""
         dots: list = []
@@ -1020,8 +1197,11 @@ class MainWindow(QMainWindow):
         library = self._keypoint_library
         self._set_edit_folder(self._frame_to_edit())
         self._manual = None
-        keypoints_on = self.animations.is_keypoints_on()
+        self._boxes = []
+        keypoints_on = self._are_keypoints_wanted()
         rectangle_on = self.animations.is_rectangle_on()
+        if self._cycle is not None and keypoints_on and library is None and image is not None:
+            message = "Keypoints: no folder with aircraft models"
         if (
             (keypoints_on or rectangle_on)
             and library is not None
@@ -1058,6 +1238,7 @@ class MainWindow(QMainWindow):
                             for polygon, found in zip(self._polygons, areas, strict=True)
                             for area in found
                         ]
+                    self._boxes = projection.boxes
                     if rectangle_on:
                         boxes = projection.boxes
                     if path == self._edit_folder and not problem:
@@ -1072,7 +1253,8 @@ class MainWindow(QMainWindow):
                             message = "Keypoints: none is ticked (the … next to Show Keypoints)"
             except KeypointError as error:
                 message = f"Keypoints: {error}"
-        self.view.set_keypoints(dots, spheres, boxes, labels, polygons)
+        self._overlay = (dots, spheres, boxes, labels, polygons)
+        self._draw_overlay()
         sizes = ""
         if boxes and image is not None:
             sizes = format_boxes(boxes, (image.width(), image.height()))
@@ -1080,6 +1262,19 @@ class MainWindow(QMainWindow):
         self.box_label.setToolTip(sizes)
         self._set_note("keypoints", message)
         self._update_editing()
+
+    def _are_keypoints_wanted(self) -> bool:
+        """Show Keypoints is on, or Cycle shows them by turns."""
+        if self._cycle is not None:
+            return self._phase() is not None
+        return self.animations.is_keypoints_on()
+
+    def _draw_overlay(self) -> None:
+        phase = self._phase()
+        if self._cycle is not None and (phase is None or not phase.keypoints):
+            self.view.set_keypoints([], [])
+        else:
+            self.view.set_keypoints(*self._overlay)
 
     # --- keypoints changed by hand -----------------------------------------------------
 
@@ -1092,9 +1287,12 @@ class MainWindow(QMainWindow):
             return Manual(size), str(error)
 
     def _frame_to_edit(self) -> Path | None:
-        """The frame shown, when Show Keypoints draws the points of just this one."""
+        """The frame shown, when Show Keypoints draws the points of just this one.
+
+        Cycle keeps it in every phase, and with it what Ctrl+Z takes back.
+        """
         if (
-            not self.animations.is_keypoints_on()
+            not self._are_keypoints_wanted()
             or self._keypoint_library is None
             or self._animation is None
             or self._shown_index is None
@@ -1114,7 +1312,12 @@ class MainWindow(QMainWindow):
             self.view.select(frozenset())
 
     def _can_edit(self) -> bool:
-        return self._manual is not None and not self.is_playing()
+        if self._manual is None or self.is_playing():
+            return False
+        if self._cycle is None:
+            return True
+        phase = self._phase()
+        return self._cycle.paused and phase is not None and phase.keypoints
 
     def _update_editing(self) -> None:
         on = self._can_edit()
@@ -1165,6 +1368,16 @@ class MainWindow(QMainWindow):
             menu = self._keypoint_menu(keys)
             menu.exec(where)
             menu.deleteLater()
+
+    def select_all_keypoints(self) -> None:
+        """Ctrl+A: the points drawn of every aircraft with a part in the image, also those of its
+        points that lie beside it."""
+        if not self._can_edit() or self._image is None:
+            return
+        size = (self._image.width(), self._image.height())
+        inside = {box.aircraft_id for box in self._boxes if box.reaches_into(size)}
+        keys = {dot.key for dot in self.view.keypoints()[0] if dot.key is not None}
+        self.view.select(frozenset(key for key in keys if key[0] in inside))
 
     def reset_keypoints(self) -> None:
         """R: ask, then take back every manual change in the frame shown."""
@@ -1296,7 +1509,8 @@ class MainWindow(QMainWindow):
         states = self.layers.states()
         self.layers.set_present(frame.files.keys())
         self._drop_focus()
-        needed = needed_paths(frame, states)
+        stacks = self._stacks(frame, states)
+        needed = self._paths_of(frame, stacks)
         depth = frame.files.get(DEPTH_LAYER)  # for the status line, even when hidden
         extra = [depth] if depth is not None and depth not in needed else []
         masks = self._mask_paths(frame)
@@ -1305,9 +1519,13 @@ class MainWindow(QMainWindow):
         if any(not self.cache.is_ready(path) for path in wanted):
             return
 
-        self._composed = compose(frame, states, self.cache.get, self.cache.size_of)
+        images = {
+            key: compose(frame, stack, self.cache.get, self.cache.size_of)
+            for key, stack in stacks.items()
+        }
+        self._composed = {key: image for key, image in images.items() if image is not None}
         self._update_mask(frame)
-        if self._composed is not None and self.master.is_focus_on():
+        if self._composed and self.master.is_focus_on():
             if self.cache.get(depth) is not None:
                 self._start_focus(preview=not self.is_playing())
                 return  # shown when the result comes
@@ -1316,11 +1534,23 @@ class MainWindow(QMainWindow):
             return
         self._show_frame(self._composed)
 
-    def _show_frame(self, image: QImage | None) -> None:
+    @staticmethod
+    def _paths_of(frame: Frame, stacks: dict[str, list[LayerState]]) -> list[Path]:
+        paths = [path for stack in stacks.values() for path in needed_paths(frame, stack)]
+        return list(dict.fromkeys(paths))
+
+    def _show_frame(self, images: dict[str, QImage]) -> None:
         """Put the current frame on screen, with the mask over it."""
         frame = self._animation.frames[self._index]
-        self._show_image(image)
+        self._finished = images
         self._shown_index = self._index
+        self._show_phase()
+        image = self._image_to_show()
+        self._show_image(image)
+        if self._cycle is not None and self._cycle.fresh:
+            self._cycle.fresh = False
+            if not self._cycle.paused:
+                self._cycle_timer.start()
         self._update_aircraft()
         if image is not None:
             follow = self.master.aircraft() is not None and frame.path != self._zoomed_frame
@@ -1351,7 +1581,8 @@ class MainWindow(QMainWindow):
             if not 0 <= i < count or i in seen or i == self._index:
                 continue
             seen.add(i)
-            paths += needed_paths(frames[i], states) + self._mask_paths(frames[i])
+            paths += self._paths_of(frames[i], self._stacks(frames[i], states))
+            paths += self._mask_paths(frames[i])
             depth = frames[i].files.get(DEPTH_LAYER)
             if depth is not None and self.master.focus_check.isChecked():
                 paths.append(depth)
@@ -1369,6 +1600,10 @@ class MainWindow(QMainWindow):
             self._refresh()
 
     def _on_layers_changed(self) -> None:
+        if self._cycle is not None and self.layers.mode() != CYCLE_MODE:
+            states = self.layers.states()  # what was on screen, with the change of the user
+            self._end_cycle()
+            self.layers.show_states(states)
         if self._animation is None:
             return
         self._shown_index = None
@@ -1381,18 +1616,18 @@ class MainWindow(QMainWindow):
 
     def _on_focus_changed(self) -> None:
         """A focus slider moved or was released: the composed image again, refocused."""
-        if self._composed is not None and self.master.is_focus_on():
+        if self._composed and self.master.is_focus_on():
             self._start_focus(preview=True)
 
     def _drop_focus(self) -> None:
-        """Forget the composed image; the result of a job still running is not shown."""
-        self._composed = None
+        """Forget the composed images; the result of a job still running is not shown."""
+        self._composed = {}
         self._focus_token += 1
         self._focus_next = None
         self._set_note("focus", "")
 
     def _start_focus(self, preview: bool) -> None:
-        """Refocus the composed image with the slider values of this moment.
+        """Refocus the composed images with the slider values of this moment.
 
         While a job runs, only the last request waits for it.
         """
@@ -1402,7 +1637,7 @@ class MainWindow(QMainWindow):
         path = self._current_depth()
         depth = self.cache.get(path) if path is not None else None
         composed = self._composed
-        if composed is None:
+        if not composed:
             return
         if depth is None:  # dropped from the cache meanwhile: load it again
             self._on_layers_changed()
@@ -1414,7 +1649,11 @@ class MainWindow(QMainWindow):
 
         def job() -> _Focused:
             metres = distances if distances is not None else distances_m(depth)
-            return _Focused(refocus(composed, metres, focus, spread, preview), key, metres)
+            images = {
+                layer: refocus(image, metres, focus, spread, preview)
+                for layer, image in composed.items()
+            }
+            return _Focused(images, key, metres)
 
         self._focus_running = True
         self._focus_preview = preview
@@ -1423,19 +1662,20 @@ class MainWindow(QMainWindow):
     def _on_focused(self, token: int, result: _Focused | None, error: Exception | None) -> None:
         self._focus_running = False
         waiting, self._focus_next = self._focus_next, None
-        if token == self._focus_token and self._composed is not None:
-            image = result.image if result is not None else self._composed
+        if token == self._focus_token and self._composed:
+            images = result.images if result is not None else self._composed
             if self._shown_index == self._index:
-                self._show_image(image)
+                self._finished = images
+                self._show_image(self._image_to_show())
             else:
-                self._show_frame(image)
+                self._show_frame(images)
             if result is not None:
                 self._focus_distances = (result.depth_key, result.distances)
             self._set_note("focus", f"Focus: {error}" if error is not None else "")
             if waiting is None and error is None and self._focus_preview:
                 if not self.master.is_focus_dragged():
                     waiting = False
-        if waiting is not None and self._composed is not None and self.master.is_focus_on():
+        if waiting is not None and self._composed and self.master.is_focus_on():
             self._start_focus(waiting)
 
     # --- aircraft mask -----------------------------------------------------------------
@@ -1461,7 +1701,7 @@ class MainWindow(QMainWindow):
 
     def _update_mask(self, frame: Frame) -> None:
         """Make the mask of the current frame (its images are decoded), or take it away."""
-        if self._composed is None or not self.layers.mask_button.isChecked():
+        if not self._composed or not self.layers.mask_button.isChecked():
             self._mask = None
             self._set_note("mask", "")
             return
@@ -1489,7 +1729,7 @@ class MainWindow(QMainWindow):
             shown.append(file)
             parts.append(MaskPart(image, depth, colors[file.id]))
 
-        size = self._composed.size()
+        size = next(iter(self._composed.values())).size()
         made_of = (
             size.toTuple(),
             scene_depth.cacheKey() if scene_depth is not None else None,
@@ -1884,12 +2124,6 @@ class MainWindow(QMainWindow):
             self.cancel_batch()
         self.open_animation(path)
 
-    def approve_and_next(self) -> None:
-        """A: approve or un-approve the selected animation, then the next one."""
-        if self.animations.selected_animation() is not None:
-            self.animations.toggle_approved_selected()
-            self.animations.select_next(1)
-
     def mark_and_next(self) -> None:
         """D: mark or unmark the selected animation for deletion, then the next one."""
         if self.animations.selected_animation() is not None:
@@ -1935,11 +2169,11 @@ class MainWindow(QMainWindow):
     # --- keys ----------------------------------------------------------------------------
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
-        """Window-wide keys: arrows, A, D, S, M, 0 to 9, F1 to F6, Alt+S, Ctrl+Z and Ctrl+Space,
-        whatever widget has the focus.
+        """Window-wide keys: arrows, D, S, M, R, C, 0 to 9, F1 to F6, Alt+S, Ctrl+A, Ctrl+Z and
+        Ctrl+Space, whatever widget has the focus. A is taken too, and does nothing.
 
-        Text fields keep the arrows, letters and Ctrl+Z; popups and dialogs are left alone. While
-        Alt+S runs, Esc and these keys only stop it.
+        Text fields keep the arrows, letters, Ctrl+A and Ctrl+Z; popups and dialogs are left
+        alone. While Alt+S runs, Esc and these keys only stop it.
         """
         if event.type() != QEvent.Type.KeyPress or not isinstance(watched, QWidget):
             return False
@@ -1980,7 +2214,7 @@ class MainWindow(QMainWindow):
         """While Alt+S runs: Esc and the window keys stop it (and do nothing else)."""
         if event.key() == Qt.Key.Key_Escape:
             return True
-        return self._key_action(event, in_text_field=False) is not None
+        return self._key_action(event, in_text_field=False) not in (None, _nothing)
 
     def _key_action(self, event: QKeyEvent, in_text_field: bool) -> Callable[[], None] | None:
         key = event.key()
@@ -1991,6 +2225,10 @@ class MainWindow(QMainWindow):
             return self.start_batch
         if key == Qt.Key.Key_Z and modifiers == Qt.KeyboardModifier.ControlModifier:
             return None if in_text_field else self.undo_keypoints
+        if key == Qt.Key.Key_A and modifiers == Qt.KeyboardModifier.ControlModifier:
+            return None if in_text_field else self.select_all_keypoints
+        if key == Qt.Key.Key_A and modifiers == Qt.KeyboardModifier.ShiftModifier:
+            return None if in_text_field else _nothing
         digit = self._digit(event)
         if digit == 1 and modifiers == Qt.KeyboardModifier.ControlModifier:
             return self.view.actual_size  # where the menu's shortcut would need Shift
@@ -2015,10 +2253,12 @@ class MainWindow(QMainWindow):
             Qt.Key.Key_Down: lambda: self.animations.select_next(1),
             Qt.Key.Key_Left: lambda: self.step(-1),
             Qt.Key.Key_Right: lambda: self.step(1),
-            Qt.Key.Key_A: self.approve_and_next,
+            Qt.Key.Key_A: _nothing,
+            Qt.Key.Key_C: _nothing if event.isAutoRepeat() else self.toggle_cycle_pause,
             Qt.Key.Key_D: self.mark_and_next,
             Qt.Key.Key_S: self.approve_add_and_next,
             Qt.Key.Key_M: self.layers.mask_button.toggle,
+            Qt.Key.Key_R: self.reset_keypoints,
         }.get(key)
 
     # --- status ------------------------------------------------------------------------
@@ -2130,6 +2370,7 @@ class MainWindow(QMainWindow):
         if app is not None:
             app.removeEventFilter(self)
         self.stop()
+        self._cycle_timer.stop()
         if self._keypoints_dialog is not None:
             self._keypoints_dialog.close()
         self._facts.shutdown()

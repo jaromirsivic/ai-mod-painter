@@ -304,7 +304,7 @@ def test_a_changed_dot_blinks_between_its_color_and_sharp_violet(view, hidden, o
     assert DOT_CHANGED.hslSaturation() == 255 and 265 <= DOT_CHANGED.hue() <= 285
     still, changed = Dot(836, 470, hidden, outside), Dot(936, 470, hidden, outside, changed=True)
     view.set_keypoints([still, changed], [])
-    assert view._blink_timer.isActive() and view._blink_timer.interval() == DOT_BLINK_MS == 1000
+    assert view._blink_timer.isActive() and view._blink_timer.interval() == DOT_BLINK_MS == 500
     view._blink_timer.stop()  # by hand from here
     assert colors() == [color.name()] * 2
     view._on_blink()

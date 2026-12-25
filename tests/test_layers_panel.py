@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from ai_mod_painter.core.layer_state import LayerState
-from ai_mod_painter.ui.layers_panel import CUSTOM_MODE, DEFAULT_MODE, LayersPanel
+from ai_mod_painter.ui.layers_panel import CUSTOM_MODE, CYCLE_MODE, DEFAULT_MODE, LayersPanel
 
 
 def test_toggle_visible_flips_the_eye_like_a_click(qtbot):
@@ -75,3 +75,32 @@ def test_the_mask_button_sits_at_the_right_end_of_the_title_row(qtbot):
     assert button.left() > panel.mode_combo.geometry().right()
     assert button.right() > 280
     assert button.bottom() < panel.list_widget.geometry().top()
+
+
+def test_cycle_is_the_last_mode_and_asks_for_itself(qtbot):
+    panel = LayersPanel()
+    qtbot.addWidget(panel)
+    combo = panel.mode_combo
+    assert [combo.itemText(i) for i in range(combo.count())] == ["Default", "Custom", "Cycle"]
+    for index, signal in enumerate(
+        (panel.default_requested, panel.custom_requested, panel.cycle_requested)
+    ):
+        with qtbot.waitSignal(signal, timeout=1000):
+            combo.activated.emit(index)
+    panel.set_mode(CYCLE_MODE)
+    panel.set_cycle_paused(True)
+    assert combo.currentText() == "Paused" and panel.mode() == CYCLE_MODE
+    panel.set_cycle_paused(False)
+    assert combo.currentText() == "Cycle"
+
+
+def test_showing_other_states_is_no_change_by_the_user(qtbot):
+    panel = LayersPanel()
+    qtbot.addWidget(panel)
+    panel.set_layers([LayerState("a.png", "a.png"), LayerState("b.png", "b.png")])
+    panel.set_mode(CYCLE_MODE)
+    states = [LayerState("a.png", "a.png", visible=False), LayerState("b.png", "b.png", red=True)]
+    with qtbot.assertNotEmitted(panel.changed, wait=20):
+        panel.show_states(reversed(states))
+    assert panel.states() == states and panel.mode() == CYCLE_MODE
+    assert panel.toggle_visible("a.png") and panel.mode() == CUSTOM_MODE

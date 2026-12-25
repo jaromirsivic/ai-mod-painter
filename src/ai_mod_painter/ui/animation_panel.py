@@ -413,7 +413,7 @@ class AnimationPanel(QWidget):
         self.keypoints_button.toggled.connect(self.keypoints_toggled)
         self.reset_keypoints_button = QPushButton("R")
         self.reset_keypoints_button.setToolTip(
-            "Take back all manual changes of the keypoints in the frame shown"
+            "Take back all manual changes of the keypoints in the frame shown (R)"
         )
         self.reset_keypoints_button.setFixedWidth(30)
         self.reset_keypoints_button.setEnabled(False)
@@ -518,6 +518,20 @@ class AnimationPanel(QWidget):
 
     def is_photo_on(self) -> bool:
         return self.photo_button.isChecked()
+
+    def set_overlays(self, keypoints: bool, rectangle: bool, enabled: bool) -> None:
+        """Press or release Show Keypoints and Show rectangle without telling anybody.
+
+        Not ``enabled``, neither takes clicks; Show Keypoints still lights up when it is pressed.
+        """
+        for button, on in ((self.keypoints_button, keypoints), (self.rectangle_button, rectangle)):
+            button.blockSignals(True)
+            button.setChecked(on)
+            button.blockSignals(False)
+        self.rectangle_button.setEnabled(enabled)
+        self.keypoints_button.setAttribute(
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents, not enabled
+        )
 
     def is_keypoints_on(self) -> bool:
         return self.keypoints_button.isChecked()
@@ -787,11 +801,6 @@ class AnimationPanel(QWidget):
         item = self._item_of(animation)
         if item is not None:
             item.setData(KEYPOINTS_ROLE, has_changes(animation))
-
-    def toggle_approved_selected(self) -> None:
-        path = self.selected_animation()
-        if path is not None:
-            self.toggle_approved(path)
 
     def approve_selected(self) -> bool:
         path = self.selected_animation()

@@ -142,6 +142,8 @@ class Box:
     """Every point of the aircraft is inside the image (hidden or not)."""
     aircraft: str = ""
     """Its type."""
+    aircraft_id: str = ""
+    """Its ``id`` in the scene, the first part of a dot's ``key``."""
 
     def reaches_into(self, image_size: tuple[float, float]) -> bool:
         """Whether a part of it lies in the image."""
@@ -740,9 +742,9 @@ def _sphere_outline(camera: _Camera, centre: Sequence[float], radius: float) -> 
     return outline
 
 
-def _box(dots: list[Dot], complete: bool, aircraft: str) -> Box:
+def _box(dots: list[Dot], complete: bool, aircraft: SceneAircraft) -> Box:
     xs, ys = [dot.x for dot in dots], [dot.y for dot in dots]
-    return Box(min(xs), min(ys), max(xs), max(ys), complete, aircraft)
+    return Box(min(xs), min(ys), max(xs), max(ys), complete, aircraft.type, aircraft.id)
 
 
 def project(
@@ -835,7 +837,7 @@ def project(
                 result.spheres.append([(x + shift[0], y + shift[1]) for x, y in outline])
         if dots:
             complete = complete and not any(dot.outside for dot in dots)
-            box = _box(dots, complete, aircraft.type)
+            box = _box(dots, complete, aircraft)
             boxes.append((_distance(scene, aircraft, library), box))
     result.labels = [label for _number, label in sorted(labels, key=lambda item: item[0])]
     result.boxes = [box for _distance, box in sorted(boxes, key=lambda item: item[0])]

@@ -1,4 +1,4 @@
-"""The Default layer preset.
+"""The Default layer preset, and the phases of Cycle.
 
 This module (with ``prompt_queue.py``) is the only place where layer names matter; see
 CLAUDE.md. Trees without these names get the generic default order with every layer
@@ -13,6 +13,9 @@ Default, bottom first:
 4. ``render-photo.png``: eye on, R off, right above ``render.png``;
 5. every other layer in the library's default order; a layer whose name contains
    ``aircraft`` gets R on and eye off, the others eye on and R off.
+
+Cycle shows ``render-photo.png`` and ``render.png`` by turns, each alone, first without and then
+with the keypoints (:data:`CYCLE`). A phase whose image a frame does not have is left out.
 
 Ctrl+Space shows or hides ``render_aircraft.png`` (:data:`AIRCRAFT_LAYER`).
 
@@ -30,7 +33,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from ai_mod_painter.core.layer_state import LayerState
@@ -46,6 +49,23 @@ DEPTH_LAYER = layer_key("render.z.png")
 MASK_WORD = "aircraft"
 HIDDEN_SUFFIX = ".z.png"
 """Layers ending with this go below ``render_scene.png``, hidden."""
+
+
+@dataclass(frozen=True)
+class CyclePhase:
+    """What Cycle shows for a while: one layer alone, with or without the keypoints."""
+
+    layer: str
+    keypoints: bool
+
+
+CYCLE = (
+    CyclePhase(PHOTO_LAYER, keypoints=False),
+    CyclePhase(RENDER_LAYER, keypoints=False),
+    CyclePhase(RENDER_LAYER, keypoints=True),
+    CyclePhase(PHOTO_LAYER, keypoints=True),
+)
+"""The phases of Cycle in their order; the first one follows the last one."""
 
 _AIRCRAFT_ID = re.compile(r"aircraft-\d+")
 
@@ -113,3 +133,46 @@ def keep_states(current: Sequence[LayerState], preset: Sequence[LayerState]) -> 
         result.insert(position, state)
         known.add(state.key)
     return result
+
+
+# --- Cycle ---------------------------------------------------------------------------------
+
+
+def cycle_layers(frame: Frame) -> list[str]:
+    """The layers Cycle shows in a frame, each once; none when it has no such image."""
+    return [key for key in dict.fromkeys(phase.layer for phase in CYCLE) if key in frame.files]
+
+
+def cycle_phase(frame: Frame, number: int) -> int | None:
+    """The phase to show for ``number`` (an index of ``CYCLE``) in a frame.
+
+    Without the image of that phase it is the one with the other image and the same keypoints;
+    ``None`` when the frame has neither.
+    """
+    wanted = CYCLE[number]
+    if wanted.layer in frame.files:
+        return number
+    for i, phase in enumerate(CYCLE):
+        if phase.keypoints == wanted.keypoints and phase.layer in frame.files:
+            return i
+    return None
+
+
+def next_cycle_phase(frame: Frame, number: int) -> int:
+    """The phase after ``number`` whose image the frame has; ``number`` when there is none."""
+    for step in range(1, len(CYCLE)):
+        following = (number + step) % len(CYCLE)
+        if CYCLE[following].layer in frame.files:
+            return following
+    return number
+
+
+def only_layer(states: Sequence[LayerState], key: str) -> list[LayerState]:
+    """The same layers in the same order with just one visible, in its own colors."""
+    return [replace(s, visible=s.key == key, red=s.red and s.key != key) for s in states]
+
+
+def with_flags_of(states: Sequence[LayerState], preset: Sequence[LayerState]) -> list[LayerState]:
+    """The same layers in the same order, visible and red as in ``preset``."""
+    flags = {s.key: s for s in preset}
+    return [flags.get(s.key, s) for s in states]

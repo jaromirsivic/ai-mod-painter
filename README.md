@@ -58,7 +58,7 @@ command.
 | Left panel | A path box and a **…** button to choose the folder. Animations are listed 100 per page, with **‹ ›** to change pages; the page number between them is a field: type a page and press Enter to jump there (Esc puts the current page back). Rows are gray; the **thumbs-up** near the end of a row approves the animation (green row, `ai-mod-config.json` is written; click again to take it back), the **trash**, the last icon, marks it for deletion (red row, nothing is deleted yet). Left of them stand the **tags** of the image, when it has any (see [Tags](#tags)), and left of those a filled **K** when a keypoint was changed by hand in any of its frames (see [Changing keypoints by hand](#changing-keypoints-by-hand)). The last one wins: marking an approved row takes the approval back, approving a marked row removes the mark. **Reload** lists the folder again, clears the deletion marks and goes to page 1. **Photo** is a toggle, off at every start: while it is pressed, every animation you open (click or ↑ / ↓) starts at its first frame with `render-photo.png`, and pressing it jumps there in the open animation too. **Delete Selected** asks once more and then deletes the marked animation folders **permanently** (no Recycle Bin). Below them, a second path box with **…** holds the folder with the aircraft models (remembered), and **Show Keypoints** draws the keypoints of the aircraft in the frame and lets you change them (**R** next to it takes the changes back, the **…** picks which ones are drawn and makes polygons of them), and **Show rectangle** a rectangle around each aircraft (see [Keypoints](#keypoints)). **Filter** picks which animations are listed (see [Filter](#filter)). |
 | Bar above the image | **◧ / ◨** show or hide the side panels. **▶ / ■** plays the frames in a loop at 10 fps until Stop. The slider (up to 400 px wide) and its label show the current frame; a short colored line above a frame means a prompt was queued for it. The keypoint slider under it picks the frame whose keypoints are drawn (see Keypoints). The checkbox with two sliders simulates a focused camera (see [Camera focus](#camera-focus)). **F1** to **F5** zoom to an aircraft, **F6** to all of them (see [Zoom to an aircraft](#zoom-to-an-aircraft)). On the right, the prompt combo and **Add** put a prompt into the queue (see below). |
 | Image | Mouse wheel zooms (1/64×–64×) around the cursor, also in the gray area around the image. Drag with the left or middle button to pan, also beside the image (with Show Keypoints on only the middle one, see [Changing keypoints by hand](#changing-keypoints-by-hand)); F brings all of it back to the middle. |
-| Right panel | Layers, with the top row drawn on top. The combo next to the title shows **Default** or **Custom** (see below). Drag a row to reorder. The **eye** shows or hides a layer, and **R** draws its opaque pixels red with their alpha kept, which works as a mask. Rows dim when the layer is missing from the current frame. **Mask (M)** at the right end of the title row fills every aircraft with a color of its own; its arrow picks **Mask 2**, which blinks (see [Aircraft mask](#aircraft-mask)). When the images of the animation are not all the same size (every image of every frame is compared), the whole panel turns dark red and its bottom line lists the sizes. |
+| Right panel | Layers, with the top row drawn on top. The combo next to the title shows **Default**, **Custom** or **Cycle** (see below). Drag a row to reorder. The **eye** shows or hides a layer, and **R** draws its opaque pixels red with their alpha kept, which works as a mask. Rows dim when the layer is missing from the current frame. **Mask (M)** at the right end of the title row fills every aircraft with a color of its own; its arrow picks **Mask 2**, which blinks (see [Aircraft mask](#aircraft-mask)). When the images of the animation are not all the same size (every image of every frame is compared), the whole panel turns dark red and its bottom line lists the sizes. |
 | Status line | The canvas size (from the bottom-most layer), the zoom, and the pixel under the cursor (`x,y #RRGGBBAA`), followed by its distance from the camera when the frame has `render.z.png` (see below). |
 
 Defaults and rules:
@@ -72,6 +72,7 @@ Defaults and rules:
 - **Custom:** any change of the eye, R or the order switches the combo to Custom.
   Choosing Default applies the preset again. Opening another animation always returns
   to Default; Ctrl+R and Reload keep the set-up of the open animation.
+- **Cycle:** shows the photo and the render by turns, see [Cycle](#cycle).
 - **Canvas size:** the bottom-most layer present in a frame gives the size. Other
   layers are stretched to it.
 - **Switching animations:** playback keeps running. With **Photo** pressed the
@@ -164,7 +165,7 @@ size on screen at every zoom, and its color tells whether the camera sees it:
   says so);
 - **red**: outside the image, hidden or not. Zoom out to see the area around the image.
 
-A point changed by hand **blinks**: a second in its color, a second in violet (see
+A point changed by hand **blinks**: half a second in its color, half a second in violet (see
 [Changing keypoints by hand](#changing-keypoints-by-hand)).
 
 While the mouse is within 8 px of a point on screen, a tooltip shows its **name** and the type of
@@ -251,18 +252,19 @@ longer moves the image then; the middle one still does.
 | Drag beside the points | Draws a rectangle and selects the points in it (a white ring) |
 | Drag a selected point | Moves all selected points together |
 | Ctrl + click a point | Adds it to the selection or takes it out; a click beside the points selects none |
+| Ctrl+A | Selects all points drawn of every aircraft with a part in the image, also those of its points that lie beside it |
 | Right click a point | A menu for all selected points: **Visible**, **Hidden**, or **Reset** to the computed place and visibility |
 | Ctrl+Z | Takes back the last change, then the one before it. Going to another frame or switching Show Keypoints off forgets them |
-| **R** next to Show Keypoints | Asks, then takes back all changes in the frame shown, also of points that are not ticked. Ctrl+Z brings them back |
+| **R**, the key or the button next to Show Keypoints | Asks, then takes back all changes in the frame shown, also of points that are not ticked. Ctrl+Z brings them back |
 
 - Only the points drawn can be changed, and only while the keypoint slider is on the frame shown
-  and nothing is playing.
+  and nothing is playing. In [Cycle](#cycle) only in a pause with the points on screen.
 - Polygons, the label and Show rectangle follow a changed point. The circle of an engine
   (`MOTORSPHERE_0`) goes with its point (`MOTOR_0`) and keeps its size. The filter, F1 to F6 and the
   mask still use the computed points.
 - A point outside the image is red, whatever its visibility.
-- A changed point, moved or with its visibility set, blinks until it is reset: a second in its
-  color, a second in violet. All of them blink together.
+- A changed point, moved or with its visibility set, blinks until it is reset: half a second
+  in its color, half a second in violet. All of them blink together.
 - An animation with at least one changed point, in any of its frames, has a filled **K** in its row,
   left of the tags. It comes with the first change and goes with the last one. Files changed by
   something else are noticed by Reload, Ctrl+R or a page change.
@@ -369,6 +371,31 @@ The button shows the one picked, and **M** switches it on and off. Every start b
 
 The mask stays sharp with the camera focus on, and keypoints are drawn over it.
 
+### Cycle
+
+**Cycle** in the combo next to Layers compares the photo with the render and both with the keypoints.
+It shows one image alone, half a second each time, again and again:
+
+| | Image | Keypoints |
+|---|---|---|
+| 1 | `render-photo.png` | no |
+| 2 | `render.png` | no |
+| 3 | `render.png` | yes |
+| 4 | `render-photo.png` | yes |
+
+- The eyes and **Show Keypoints** show the phase on screen. Show Keypoints and Show rectangle cannot be
+  pressed meanwhile; afterwards they are what they were before.
+- **C** pauses it, and again lets it go on. In a pause with the keypoints on screen they can be
+  [changed by hand](#changing-keypoints-by-hand); while Cycle runs they cannot. The combo says
+  **Paused** then.
+- Cycle goes on in the next animation, from its first phase. A pause holds there too, in the same
+  phase, so you can change the points of one animation after another.
+- **Default** ends it with the preset, **Custom** with the layers as they were before. A click on an eye
+  or R and a moved layer end it as well, with what was on screen.
+- A phase whose image the frame does not have is left out. With neither image the Default layers stay,
+  and the status line says so. It also says why there are no keypoints.
+- The camera focus and the [mask](#aircraft-mask) work as usual. Every start begins with Default.
+
 ### Review log
 
 `ai-mod-config.json` in the animation folder (times are local, with the UTC offset):
@@ -407,7 +434,7 @@ full while a filter is on and empty otherwise. Every row of the dialog starts wi
 - **Apply** changes the list, **Cancel** does not. **Clear** empties the fields.
 - **Save as…** keeps the fields under a name. Choosing a saved filter fills the fields, **Delete**
   removes it. The saved filters and the one applied last hold after a restart.
-- The pages, the arrows, A, D, S, the tags and Alt+S work with the animations listed. The open one
+- The pages, the arrows, D, S, the tags and Alt+S work with the animations listed. The open one
   stays when it fits, otherwise the first one that fits opens.
 - The list never changes by itself: a row stays after a new tag until Apply, Reload or Ctrl+R.
 - **Delete Selected** deletes only marked animations that are listed. It says how many the filter
@@ -449,10 +476,12 @@ keyboard works without Shift too (`+ ě š č ř ž ý á í é`).
 | Space | Play / Stop |
 | ↑ / ↓ | Previous / next animation (across pages; stops at the first and the last) |
 | ← / → or `,` / `.` | Previous / next frame (wraps around) |
-| A | Thumbs-up of the selected animation (gray or red row turns green, green turns gray), then the next animation |
 | D | Trash of the selected animation (gray or green row turns red, red turns gray), then the next animation |
 | S | Approve the selected animation (never takes an approval back), pick a random prompt for the season of the frame's `weather_time` (see [Prompt queue](#prompt-queue)) and Add it for the frame shown, then the next animation; without such a prompt, without `weather_time` or without `render.png` in the frame it only approves and moves on; while the animation is still loading it does nothing |
 | M | Show / hide the [aircraft mask](#aircraft-mask) |
+| C | Pause [Cycle](#cycle) / let it go on |
+| R | Asks, then takes back all manual changes of the keypoints in the frame shown (see [Changing keypoints by hand](#changing-keypoints-by-hand)) |
+| Ctrl+A | Select all keypoints drawn, to move or change them together |
 | F1 – F5 | [Zoom to an aircraft](#zoom-to-an-aircraft), F1 to the nearest one; again: the whole image |
 | F6 | Zoom to all aircraft together; again: the whole image |
 | Alt+S | S on every gray row of the page, top first (green and red rows are skipped), each with the first frame with `render.png` when the frame shown has none; see [Alt+S](#alts) |
@@ -465,8 +494,8 @@ keyboard works without Shift too (`+ ě š č ř ž ý á í é`).
 | Ctrl+R | Reload (new animations, frames, files and prompts; keeps the page and the deletion marks) |
 | Ctrl+O | Open folder |
 
-The arrows, A, D, S, M, 0 to 9, F1 to F6, Alt+S, Ctrl+Z and Ctrl+Space work wherever the focus is in the window;
-only the text fields keep the arrows, letters and digits for typing (the others work there too).
+The arrows, D, S, M, C, R, 0 to 9, F1 to F6, Alt+S, Ctrl+A, Ctrl+Z and Ctrl+Space work wherever the focus is in the window;
+only the text fields keep the arrows, letters, digits, Ctrl+A and Ctrl+Z for typing (the others work there too).
 
 ### Alt+S
 
@@ -475,7 +504,7 @@ selects the row, waits until the animation is loaded, approves it and queues a p
 for its season. The status line shows how far it is.
 
 - It **stops on a gray row without `render.png` in any frame**. The row stays selected
-  and gray. Decide with A or D, then press Alt+S again: rows that are done are green, so
+  and gray. Decide with the thumbs-up or D, then press Alt+S again: rows that are done are green, so
   it goes on where it stopped.
 - A row S approves **without a prompt** (no `weather_time`, no template for the season,
   an airport without prompts) does not stop it. The final message names such rows.
@@ -494,7 +523,7 @@ uv run ruff format --check
 
 The source is in `src/ai_mod_painter`:
 
-- `core/` holds the folder model, the layer state, the Default layer preset, the
+- `core/` holds the folder model, the layer state, the Default layer preset and the phases of Cycle, the
   review file and deletion, the tags, the filter and what it knows of the animations, the prompt queue, the image size check, the keypoint
   projection, which keypoints are hidden, those changed by hand and the polygons made of them, the camera focus, the aircraft mask, the
   compositor and the image cache.

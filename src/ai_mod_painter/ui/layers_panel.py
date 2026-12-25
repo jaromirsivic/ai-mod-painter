@@ -4,8 +4,10 @@ Each row has an eye toggle (show / hide), a red toggle (red mask) and the file n
 Rows are reordered by drag and drop.
 
 The combo box next to the title shows the mode: Default (the preset of
-``core/layer_presets.py``) or Custom. Any change by the user (eye, R, order) switches it
-to Custom; choosing Default asks for the preset again (``default_requested``).
+``core/layer_presets.py``), Custom or Cycle. Any change by the user (eye, R, order) switches it
+to Custom; choosing Default asks for the preset again (``default_requested``). In Cycle the main
+window shows a layer after another (``cycle_requested``) and the eyes follow it (``show_states``);
+choosing Custom there asks for the layers as they were before (``custom_requested``).
 
 The Mask toggle at the right end of the title row shows the aircraft mask. It changes neither
 the layers nor the mode; the main window draws the mask (``mask_toggled``). The arrow on the
@@ -55,7 +57,10 @@ PRESENT_ROLE = Qt.ItemDataRole.UserRole + 4
 
 DEFAULT_MODE = "default"
 CUSTOM_MODE = "custom"
-MODES = ((DEFAULT_MODE, "Default"), (CUSTOM_MODE, "Custom"))
+CYCLE_MODE = "cycle"
+MODES = ((DEFAULT_MODE, "Default"), (CUSTOM_MODE, "Custom"), (CYCLE_MODE, "Cycle"))
+CYCLE_PAUSED = "Paused"
+"""Instead of Cycle; no longer than the others, the combo box is only as wide as they are."""
 
 MASK_STEADY = "mask"
 MASK_BLINKING = "mask 2"
@@ -194,6 +199,8 @@ class LayersPanel(QWidget):
 
     changed = Signal()
     default_requested = Signal()
+    custom_requested = Signal()
+    cycle_requested = Signal()
     mask_toggled = Signal(bool)
     mask_mode_changed = Signal()
 
@@ -208,7 +215,9 @@ class LayersPanel(QWidget):
         for mode, label in MODES:
             self.mode_combo.addItem(label, mode)
         self.mode_combo.setToolTip(
-            "Default: the preset layer set-up. Any change of a layer switches to Custom."
+            "Default: the preset layer set-up. Any change of a layer switches to Custom.\n"
+            "Cycle: the photo and the render by turns, without and with the keypoints.\n"
+            "C pauses it; while the keypoints are shown then, they can be changed."
         )
         self.mode_combo.activated.connect(self._on_mode_activated)
         title_row = QHBoxLayout()
@@ -280,8 +289,17 @@ class LayersPanel(QWidget):
             self.mode_combo.setCurrentIndex(index)
 
     def _on_mode_activated(self, index: int) -> None:
-        if self.mode_combo.itemData(index) == DEFAULT_MODE:
-            self.default_requested.emit()
+        requests = {
+            DEFAULT_MODE: self.default_requested,
+            CUSTOM_MODE: self.custom_requested,
+            CYCLE_MODE: self.cycle_requested,
+        }
+        requests[self.mode_combo.itemData(index)].emit()
+
+    def set_cycle_paused(self, paused: bool) -> None:
+        """Say in the combo box that Cycle stands still."""
+        text = CYCLE_PAUSED if paused else dict(MODES)[CYCLE_MODE]
+        self.mode_combo.setItemText(self.mode_combo.findData(CYCLE_MODE), text)
 
     def _user_changed(self) -> None:
         self.set_mode(CUSTOM_MODE)
@@ -353,6 +371,16 @@ class LayersPanel(QWidget):
         finally:
             self._loading = False
         self._last_order = [s.key for s in self.states()]
+
+    def show_states(self, states: Iterable[LayerState]) -> None:
+        """Set the eyes and the R of the rows as they are; not a change by the user."""
+        by_key = {state.key: state for state in states}
+        for row in range(self._list.count()):
+            item = self._list.item(row)
+            state = by_key.get(item.data(KEY_ROLE))
+            if state is not None:
+                item.setData(VISIBLE_ROLE, state.visible)
+                item.setData(RED_ROLE, state.red)
 
     def states(self) -> list[LayerState]:
         """Bottom first."""

@@ -7,9 +7,9 @@ free space around; it stays fitted when the view changes its size, until the use
 Keypoints (Show Keypoints) are drawn on top like Blender's keypoint overlay: a point is a
 dot in a dark ring of the same size on screen at every zoom, green when it is visible, orange
 when its aircraft hides it and gray when that is not known, but red whenever it lies beside
-the image. One changed by hand blinks: a second in that color, a second in violet. A
-sphere is its outline in image pixels, so it scales with the zoom, filled at 10 % with a cyan
-rim. A box (Show rectangle) is green when all points of its aircraft are inside the image,
+the image. One changed by hand blinks: half a second in that color, half a second in
+violet. A sphere is its outline in image pixels, so it scales with the zoom, filled at 10 % with
+a cyan rim. A box (Show rectangle) is green when all points of its aircraft are inside the image,
 otherwise yellow. What lies beside the image shows when it is zoomed out.
 
 The polygons made of keypoints lie under all of these, in their own colors. While the mouse is
@@ -73,7 +73,7 @@ DOT_UNKNOWN = QColor.fromRgbF(0.70, 0.70, 0.70, 1.0)
 DOT_OUTSIDE = QColor.fromRgbF(0.95, 0.13, 0.13, 1.0)
 DOT_CHANGED = QColor(160, 0, 255)
 """A point changed by hand has it by turns with its own color."""
-DOT_BLINK_MS = 1000
+DOT_BLINK_MS = 500
 DOT_RIM = QColor.fromRgbF(0.075, 0.035, 0.012, 0.94)
 DOT_INNER = 3.1  # px on screen
 DOT_OUTER = 4.7
@@ -197,7 +197,7 @@ class ImageView(QGraphicsView):
         self._blink_timer.setInterval(DOT_BLINK_MS)
         self._blink_timer.timeout.connect(self._on_blink)
         self._blink_on = False
-        """The changed dots are in the second with ``DOT_CHANGED``."""
+        """The changed dots are in the half with ``DOT_CHANGED``."""
         self._spheres: list[QPolygonF] = []
         self._boxes: list[Box] = []
         self._labels: list[Label] = []

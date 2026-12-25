@@ -17,7 +17,14 @@ from ai_mod_painter.core.focus import INFINITY_STEP
 from ai_mod_painter.core.keypoint_polygons import KeypointPolygon
 from ai_mod_painter.core.keypoint_sets import KeypointSet
 from ai_mod_painter.core.keypoints import Box, Dot
-from ai_mod_painter.core.manual_keypoints import MANUAL_FILE, ManualPoint, read_manual
+from ai_mod_painter.core.layer_presets import default_preset
+from ai_mod_painter.core.manual_keypoints import (
+    MANUAL_FILE,
+    Manual,
+    ManualPoint,
+    read_manual,
+    write_manual,
+)
 from ai_mod_painter.core.prompt_queue import queue_file_name
 from ai_mod_painter.core.review import CONFIG_NAME, read_approved
 from ai_mod_painter.core.tags import TAGS_NAME, read_tags, toggle_tag
@@ -34,6 +41,7 @@ from ai_mod_painter.ui.image_view import MAX_ZOOM, MIN_ZOOM
 from ai_mod_painter.ui.keypoints_dialog import KeypointsDialog
 from ai_mod_painter.ui.layers_panel import (
     CUSTOM_MODE,
+    CYCLE_MODE,
     DEFAULT_MODE,
     MASK_BLINKING,
     MASK_STEADY,
@@ -750,71 +758,66 @@ def selected_name(window):
     return window.animations.selected_animation().name
 
 
-def test_a_and_d_act_on_the_selected_row_then_move_down(qtbot, window, make_tree):
-    root = make_tree({f"a{i}/": None for i in range(4)})
+def test_d_acts_on_the_selected_row_then_moves_down(qtbot, window, make_tree):
+    root = make_tree({f"a{i}/": None for i in range(3)})
     assert window.open_root(root)
     panel = window.animations
     target = window.layers.list_widget  # keys work wherever the focus is
-    a = [root / f"a{i}" for i in range(4)]
+    a = [root / f"a{i}" for i in range(3)]
 
+    panel.toggle_approved(a[0])
     panel.select_row(0)
-    press(qtbot, target, Qt.Key.Key_A)  # grey -> green
-    assert row_state(panel, a[0]) == (True, False)
-    assert read_approved(a[0])
+    press(qtbot, target, Qt.Key.Key_D)  # green -> red
+    assert row_state(panel, a[0]) == (False, True)
+    assert not read_approved(a[0])
     assert selected_name(window) == "a1"
     press(qtbot, target, Qt.Key.Key_D)  # grey -> red
     assert row_state(panel, a[1]) == (False, True)
     assert selected_name(window) == "a2"
 
     panel.select_row(0)
-    press(qtbot, target, Qt.Key.Key_D)  # green -> red
-    assert row_state(panel, a[0]) == (False, True)
-    assert not read_approved(a[0])
-    assert selected_name(window) == "a1"
-    press(qtbot, target, Qt.Key.Key_A)  # red -> green
-    assert row_state(panel, a[1]) == (True, False)
-    assert selected_name(window) == "a2"
-
-    panel.select_row(0)
     press(qtbot, target, Qt.Key.Key_D)  # red -> grey
     assert row_state(panel, a[0]) == (False, False)
     assert selected_name(window) == "a1"
-    press(qtbot, target, Qt.Key.Key_A)  # green -> grey
-    assert row_state(panel, a[1]) == (False, False)
-    assert selected_name(window) == "a2"
-    assert row_state(panel, a[2]) == (False, False)
 
-    panel.select_row(3)  # the very last animation: acts and stays
-    press(qtbot, target, Qt.Key.Key_A)
-    assert row_state(panel, a[3]) == (True, False)
-    assert selected_name(window) == "a3"
+    panel.select_row(2)  # the very last animation: acts and stays
     press(qtbot, target, Qt.Key.Key_D)
-    assert row_state(panel, a[3]) == (False, True)
-    assert selected_name(window) == "a3"
+    assert row_state(panel, a[2]) == (False, True)
+    assert selected_name(window) == "a2"
 
 
-def test_a_and_d_move_on_to_the_next_page(qtbot, window, make_tree):
+def test_a_does_nothing_wherever_the_focus_is(qtbot, window, make_tree, tmp_path):
+    folder = tmp_path / "prompts" / "london"
+    folder.mkdir(parents=True)
+    for name in ("convert_winter", "a_first"):
+        (folder / f"{name}.md").write_text("x", encoding="utf-8")
+    root = frame_tree(make_tree, name="x-EGLL-approach")
+    open_first(qtbot, window, frame_tree(make_tree, name="y-EGLL-approach"))
+    combo = window.master.prompt_combo
+    combo.setCurrentIndex(next(i for i in range(combo.count()) if "winter" in combo.itemText(i)))
+    prompt = combo.currentText()
+    for widget in (combo, window.layers.list_widget, window.animations.list_widget):
+        for modifier in (Qt.KeyboardModifier.NoModifier, Qt.KeyboardModifier.ShiftModifier):
+            press(qtbot, widget, Qt.Key.Key_A, modifier)
+    assert combo.currentText() == prompt  # it would jump to a_first
+    assert selected_name(window) == "x-EGLL-approach"
+    assert not read_approved(root / "x-EGLL-approach")
+
+
+def test_d_moves_on_to_the_next_page(qtbot, window, make_tree):
     root = make_tree({f"anim{i}/": None for i in range(102)})
     assert window.open_root(root)
     panel = window.animations
-    target = window.layers.list_widget
     panel.select_row(99)
-    press(qtbot, target, Qt.Key.Key_A)
-    assert read_approved(root / "anim99")  # the row is on page 1, no longer shown
-    assert panel.current_page == 1
-    assert selected_name(window) == "anim100"
-    panel.set_page(0)
-    panel.select_row(99)
-    press(qtbot, target, Qt.Key.Key_D)
-    assert panel.is_marked(root / "anim99")
+    press(qtbot, window.layers.list_widget, Qt.Key.Key_D)
+    assert panel.is_marked(root / "anim99")  # the row is on page 1, no longer shown
     assert panel.current_page == 1
     assert selected_name(window) == "anim100"
 
 
-def test_a_and_d_without_a_selection_do_nothing(qtbot, window, make_tree):
+def test_d_without_a_selection_does_nothing(qtbot, window, make_tree):
     root = make_tree({"a1/": None, "a2/": None})
     assert window.open_root(root)
-    press(qtbot, window.layers.list_widget, Qt.Key.Key_A)
     press(qtbot, window.layers.list_widget, Qt.Key.Key_D)
     assert window.animations.selected_animation() is None
     assert row_state(window.animations, root / "a1") == (False, False)
@@ -2034,7 +2037,7 @@ def test_show_rectangle_works_without_show_keypoints(qtbot, window, make_tree, m
     assert rectangle.isCheckable() and not rectangle.isChecked()
 
     rectangle.click()
-    assert window.view.boxes() == [Box(4.0, 2.0, 4.0, 2.0, True, "jet")]
+    assert window.view.boxes() == [Box(4.0, 2.0, 4.0, 2.0, True, "jet", "aircraft-01")]
     assert window.view.keypoints() == ([], []) and not keypoints.isChecked()
     assert window.message_label.text() == ""
     assert slider.isEnabled()
@@ -3258,3 +3261,480 @@ def test_a_failed_write_puts_the_point_back_and_says_so(editing, monkeypatch):
     monkeypatch.undo()
     undo(editing)
     assert saved_points(editing) == {}
+
+
+def select_all(window):
+    send_key(window, Qt.Key.Key_A, CTRL)
+
+
+def test_ctrl_a_selects_every_point_drawn(qtbot, editing):
+    select_all(editing)
+    assert editing.view.selected() == {NOSE, WING}
+    drag_point(editing, (4.8, 2.0), (-1.0, 0.5))  # all of them move
+    assert dots(editing) == [pytest.approx((3.8, 2.5)), pytest.approx((3.9, 2.5))]
+
+    editing.view.select(frozenset())
+    editing._set_unticked_keypoints(frozenset({"WING"}))
+    select_all(editing)
+    assert editing.view.selected() == {NOSE}
+
+    editing.view.select(frozenset())
+    editing.play()
+    select_all(editing)
+    editing.stop()
+    editing.animations.keypoints_button.click()
+    select_all(editing)
+    assert editing.view.selected() == set()
+
+
+def test_ctrl_a_takes_only_aircraft_with_a_part_in_the_image(qtbot, window, make_tree, wide_jets):
+    """The second aircraft reaches over the edge, the third one lies beside the image."""
+    root = jets_tree(make_tree, scenes=[aircraft_scene((-5, 20), (10, 10), (30, 10))])
+    window.animations.set_models_folder(wide_jets)
+    open_first(qtbot, window, root)
+    window.animations.keypoints_button.click()
+    assert [dot.outside for dot in window.view.keypoints()[0]] == [False] * 2 + [
+        False,
+        True,
+        True,
+        True,
+    ]
+    select_all(window)
+    assert window.view.selected() == {(f"a-{i}", name) for i in (0, 1) for name in "AB"}
+
+
+def test_ctrl_a_marks_the_text_of_a_field(qtbot, editing):
+    field = editing.animations.page_edit
+    press(qtbot, field, Qt.Key.Key_A, CTRL)
+    assert field.selectedText() == field.text() and editing.view.selected() == set()
+
+
+def test_r_asks_like_the_button_and_only_with_something_to_reset(qtbot, editing, monkeypatch):
+    asked, answers = [], [QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes]
+
+    def question(_parent, title, text, *_args):
+        asked.append((title, text))
+        return answers.pop(0)
+
+    monkeypatch.setattr(QMessageBox, "question", question)
+    send_key(editing, Qt.Key.Key_R)
+    assert asked == []
+    choose(editing, {NOSE}, "Hidden")
+    press(qtbot, editing.animations.page_edit, Qt.Key.Key_R)
+    assert asked == []
+    send_key(editing, Qt.Key.Key_R)
+    text = "Reset all manual changes of keypoints in frame1? (1 keypoint)"
+    assert asked == [("Reset Keypoints", text)] and set(saved_points(editing)) == {NOSE}
+    send_key(editing, Qt.Key.Key_R)
+    assert len(asked) == 2 and saved_points(editing) == {}
+
+
+# --- cycle ----------------------------------------------------------------------------------
+
+PHOTO, RENDER = GREEN, BLUE
+PHASES = [(PHOTO, False), (RENDER, False), (RENDER, True), (PHOTO, True)]
+
+
+def cycle_tree(make_tree, *names, frames=1, without=(), extra=None):
+    """A blue render, a green photo and a hidden layer at the bottom, with the jet."""
+    spec = {}
+    for name in names or ("anim",):
+        for i in range(frames):
+            folder = f"{name}/frame{i}"
+            spec[f"{folder}/render.png"] = {"size": (8, 4), "color": BLUE}
+            spec[f"{folder}/render-photo.png"] = {"size": (8, 4), "color": GREEN}
+            spec[f"{folder}/render.z.png"] = {"size": (8, 4), "color": at_m(100)}
+            spec[f"{folder}/scene.json"] = scene_json()
+    spec.update(extra or {})
+    return make_tree({k: v for k, v in spec.items() if k not in without})
+
+
+def pick_mode(qtbot, window, mode):
+    """The user picks it in the combo box; the time of Cycle goes by hand from there."""
+    combo = window.layers.mode_combo
+    index = combo.findData(mode)
+    combo.setCurrentIndex(index)
+    combo.activated.emit(index)
+    shown(qtbot, window)
+    window._cycle_timer.setInterval(10**6)
+
+
+@pytest.fixture
+def cycling(qtbot, window, make_tree, models_dir):
+    """Cycle in its first phase, in the first of two animations with two frames each."""
+    window.animations.set_models_folder(models_dir)
+    open_first(qtbot, window, cycle_tree(make_tree, "anim0", "anim1", frames=2))
+    pick_mode(qtbot, window, CYCLE_MODE)
+    return window
+
+
+def phase(window):
+    """What is on screen; everything that shows it agrees."""
+    color, drawn = pixel(window, 0, 0), bool(window.view.keypoints()[0])
+    visible = [s.key for s in window.layers.states() if s.visible]
+    assert visible == [{PHOTO: "render-photo.png", RENDER: "render.png"}[color]]
+    assert window.animations.is_keypoints_on() == drawn
+    assert not window.animations.is_rectangle_on() and not window.view.boxes()
+    return color, drawn
+
+
+def tick(window, times=1):
+    for _ in range(times):
+        window._on_cycle_tick()
+
+
+def takes_clicks(button):
+    """Whether the mouse finds it."""
+    return button.parentWidget().childAt(button.geometry().center()) is button
+
+
+def key_c(window, repeat=False):
+    send_key(window, Qt.Key.Key_C, repeat=repeat)
+
+
+def test_cycle_shows_its_four_phases_again_and_again(cycling):
+    with_frames = []
+    cycling.frame_shown.connect(with_frames.append)
+    size = cycling.size_label.text()
+    seen = []
+    for _ in range(9):
+        seen.append(phase(cycling))
+        tick(cycling)
+        assert cycling.shown_index == 0  # S and the tags go on working
+    assert seen == [*PHASES, *PHASES, PHASES[0]]
+    assert with_frames == [] and cycling.size_label.text() == size
+    assert cycling.layers.mode() == CYCLE_MODE
+
+
+def test_each_phase_of_cycle_lasts_half_a_second(qtbot, window, make_tree, models_dir):
+    window.animations.set_models_folder(models_dir)
+    open_first(qtbot, window, cycle_tree(make_tree))
+    index = window.layers.mode_combo.findData(CYCLE_MODE)
+    window.layers.mode_combo.setCurrentIndex(index)
+    window.layers.mode_combo.activated.emit(index)
+    times = [time.perf_counter()]
+    for expected in PHASES[1:]:
+        qtbot.waitUntil(lambda want=expected: phase(window) == want, timeout=2000)
+        times.append(time.perf_counter())
+    assert all(0.35 < b - a < 0.8 for a, b in zip(times, times[1:], strict=False))
+
+
+def test_leaving_cycle_gives_the_layers_and_the_buttons_back(qtbot, window, make_tree, models_dir):
+    window.animations.set_models_folder(models_dir)
+    open_first(qtbot, window, cycle_tree(make_tree))
+    panel = window.animations
+    panel.keypoints_button.click()
+    panel.rectangle_button.click()
+    window.layers.set_red("render.png", True)
+    window.layers.move_to_row("render.png", 0)
+    qtbot.wait(10)
+    shown(qtbot, window)
+    custom = window.layers.states()
+
+    pick_mode(qtbot, window, CYCLE_MODE)
+    assert phase(window) == PHASES[0]
+    assert not takes_clicks(panel.keypoints_button) and not panel.rectangle_button.isEnabled()
+    tick(window)
+    assert phase(window) == PHASES[1]  # in its own colors, not red
+    pick_mode(qtbot, window, CYCLE_MODE)  # again: from the start, and nothing is forgotten
+    assert phase(window) == PHASES[0]
+    pick_mode(qtbot, window, CUSTOM_MODE)
+    assert window.layers.states() == custom and window.layers.mode() == CUSTOM_MODE
+    assert panel.is_keypoints_on() and panel.is_rectangle_on()
+    assert takes_clicks(panel.keypoints_button) and panel.rectangle_button.isEnabled()
+    assert window.view.boxes() and window.view.keypoints()[0]
+    assert not window._cycle_timer.isActive()
+
+    pick_mode(qtbot, window, CYCLE_MODE)
+    tick(window, 2)
+    panel_states = default_preset(window.animation.layers)
+    pick_mode(qtbot, window, DEFAULT_MODE)
+    assert window.layers.states() == panel_states and window.layers.mode() == DEFAULT_MODE
+    tick(window)  # a late one
+    assert window.layers.states() == panel_states
+
+
+def test_cycle_leaves_show_keypoints_off_when_it_was(qtbot, cycling):
+    tick(cycling, 2)
+    pick_mode(qtbot, cycling, DEFAULT_MODE)
+    assert not cycling.animations.is_keypoints_on() and not cycling.view.keypoints()[0]
+    assert not cycling.master.keypoint_slider.isEnabled()
+
+
+def test_a_click_on_an_eye_ends_cycle_with_what_was_on_screen(qtbot, cycling):
+    tick(cycling)
+    cycling.layers.toggle_visible("render.z.png")
+    shown(qtbot, cycling)
+    assert cycling.layers.mode() == CUSTOM_MODE and not cycling._cycle_timer.isActive()
+    visible = {s.key for s in cycling.layers.states() if s.visible}
+    assert visible == {"render.png", "render.z.png"} and pixel(cycling, 0, 0) == BLUE
+    assert takes_clicks(cycling.animations.keypoints_button)
+
+
+def test_moving_a_layer_ends_cycle(qtbot, cycling):
+    cycling.layers.move_to_row("render.png", 0)
+    qtbot.waitUntil(lambda: cycling.layers.mode() == CUSTOM_MODE, timeout=5000)
+    shown(qtbot, cycling)
+    assert cycling.layers.states()[-1].key == "render.png" and pixel(cycling, 0, 0) == PHOTO
+    assert cycling._cycle is None
+
+
+def next_animation(qtbot, window, row=1):
+    with qtbot.waitSignal(window.animation_loaded, timeout=5000):
+        window.animations.select_row(row)
+    shown(qtbot, window)
+
+
+def test_cycle_goes_on_in_the_next_animation_from_its_first_phase(qtbot, cycling):
+    tick(cycling, 2)
+    next_animation(qtbot, cycling)
+    assert cycling.layers.mode() == CYCLE_MODE and phase(cycling) == PHASES[0]
+    assert cycling._cycle_timer.isActive()
+    tick(cycling)
+    assert phase(cycling) == PHASES[1]
+    cycling.set_frame(1)  # another frame keeps the phase
+    shown(qtbot, cycling)
+    assert phase(cycling) == PHASES[1]
+    with qtbot.waitSignal(cycling.animation_loaded, timeout=5000):
+        cycling.reload()
+    shown(qtbot, cycling)
+    assert phase(cycling) == PHASES[1]
+    pick_mode(qtbot, cycling, CUSTOM_MODE)
+    assert cycling.layers.states() == default_preset(cycling.animation.layers)
+
+
+def test_cycle_without_the_photo_shows_the_render_alone(qtbot, window, make_tree, models_dir):
+    window.animations.set_models_folder(models_dir)
+    root = cycle_tree(make_tree, without=("anim/frame0/render-photo.png",))
+    open_first(qtbot, window, root)
+    pick_mode(qtbot, window, CYCLE_MODE)
+    seen = []
+    for _ in range(3):
+        seen.append(phase(window))
+        tick(window)
+    assert seen == [(RENDER, False), (RENDER, True), (RENDER, False)]
+
+
+def test_cycle_without_any_of_its_images_keeps_the_default_and_says_so(
+    qtbot, window, make_tree, models_dir
+):
+    window.animations.set_models_folder(models_dir)
+    extra = {"anim/frame0/scene.json": scene_json()}
+    open_first(qtbot, window, frame_tree(make_tree, extra=extra))
+    states = window.layers.states()
+    window.layers.toggle_visible("top.png")
+    pick_mode(qtbot, window, CYCLE_MODE)
+    tick(window)
+    assert window.layers.states() == states and pixel(window, 0, 0) == GREEN
+    assert not window.view.keypoints()[0] and not window.animations.is_keypoints_on()
+    message = "Cycle: neither render-photo.png nor render.png in frame0"
+    assert window.message_label.text() == message
+    key_c(window)
+    assert not window.view.is_editable()
+    pick_mode(qtbot, window, DEFAULT_MODE)
+    assert window.message_label.text() == ""
+
+
+def test_cycle_without_keypoints_changes_the_images_and_says_why(qtbot, window, make_tree):
+    root = cycle_tree(make_tree, without=("anim/frame0/scene.json",))
+    open_first(qtbot, window, root)
+    pick_mode(qtbot, window, CYCLE_MODE)
+    assert window.message_label.text() == "Keypoints: no folder with aircraft models"
+    colors = []
+    for _ in range(4):
+        colors.append(pixel(window, 0, 0))
+        tick(window)
+    assert colors == [PHOTO, RENDER, RENDER, PHOTO]
+    assert window.message_label.text() == "Keypoints: no folder with aircraft models"
+
+
+def test_cycle_chosen_without_an_animation_starts_with_the_first_one(
+    qtbot, window, make_tree, models_dir
+):
+    window.animations.set_models_folder(models_dir)
+    pick_mode_index = window.layers.mode_combo.findData(CYCLE_MODE)
+    window.layers.mode_combo.setCurrentIndex(pick_mode_index)
+    window.layers.mode_combo.activated.emit(pick_mode_index)
+    tick(window)
+    open_first(qtbot, window, cycle_tree(make_tree))
+    assert phase(window) == PHASES[0]
+    window._close_animation()
+    tick(window)
+    assert window.image is None
+
+
+def test_tags_s_and_playback_work_in_cycle(qtbot, cycling):
+    tick(cycling, 2)
+    send_key(cycling, Qt.Key.Key_5)
+    frame = cycling.animation.frames[0].path
+    assert read_tags(frame) == {5} and phase(cycling) == PHASES[2]
+    cycling.play()
+    qtbot.waitUntil(lambda: cycling.shown_index == 1, timeout=5000)
+    cycling.stop()
+    shown(qtbot, cycling)
+    assert phase(cycling) == PHASES[2]
+    path = cycling.animation.path
+    with qtbot.waitSignal(cycling.animation_loaded, timeout=5000):
+        send_key(cycling, Qt.Key.Key_S)
+    assert read_approved(path) and cycling.layers.mode() == CYCLE_MODE
+
+
+def test_points_cannot_be_changed_while_cycle_runs(cycling, monkeypatch):
+    monkeypatch.setattr(QMessageBox, "question", lambda *_a: pytest.fail("asked"))
+    write_manual(cycling.animation.frames[0].path, Manual((8, 4), {NOSE: ManualPoint(1, 1, True)}))
+    cycling._update_keypoints()
+    for _ in range(4):
+        assert not cycling.view.is_editable()
+        assert not cycling.animations.reset_keypoints_button.isEnabled()
+        send_key(cycling, Qt.Key.Key_R)
+        select_all(cycling)
+        assert cycling.view.selected() == set()
+        tick(cycling)
+
+
+@pytest.mark.parametrize("number", range(4))
+def test_c_pauses_cycle_and_lets_it_go_on(cycling, number):
+    combo = cycling.layers.mode_combo
+    tick(cycling, number)
+    assert cycling._cycle_timer.isActive()
+    key_c(cycling)
+    key_c(cycling, repeat=True)  # held down: one press
+    assert not cycling._cycle_timer.isActive() and combo.currentText() == "Paused"
+    assert phase(cycling) == PHASES[number]
+    assert cycling.view.is_editable() == PHASES[number][1]
+    select_all(cycling)
+    assert cycling.view.selected() == ({NOSE, WING} if PHASES[number][1] else set())
+    key_c(cycling)
+    assert cycling._cycle_timer.isActive() and combo.currentText() == "Cycle"
+    assert phase(cycling) == PHASES[number] and not cycling.view.is_editable()
+    assert cycling.view.selected() == set()
+    tick(cycling)
+    assert phase(cycling) == PHASES[(number + 1) % 4]
+
+
+def test_points_changed_in_a_pause_stay_changed_in_cycle(qtbot, cycling, monkeypatch):
+    monkeypatch.setattr(QMessageBox, "question", lambda *_a: QMessageBox.StandardButton.Yes)
+    folder = cycling.animation.frames[0].path
+
+    def saved():
+        return set(read_manual(folder, (8, 4)).points)
+
+    tick(cycling, 2)
+    key_c(cycling)
+    cycling.view.set_zoom(MAX_ZOOM, cycling.view.mapFromScene(4.0, 2.0))
+    choose(cycling, {WING}, "Hidden")
+    undo(cycling)
+    assert saved() == set()
+    choose(cycling, {WING}, "Hidden")
+    drag_point(cycling, (4.0, 2.0), (-1.5, 0.5))
+    moved = dots(cycling)
+    assert pytest.approx((2.5, 2.5)) in moved
+    key_c(cycling)
+    tick(cycling)
+    assert phase(cycling) == PHASES[3] and dots(cycling) == moved
+    tick(cycling, 4)
+    undo(cycling)  # not while it runs
+    assert dots(cycling) == moved
+    key_c(cycling)
+    undo(cycling)  # but still known in the next pause
+    assert dots(cycling) != moved and saved() == {WING}
+    assert cycling.animations.reset_keypoints_button.isEnabled()
+    send_key(cycling, Qt.Key.Key_R)
+    assert saved() == set() and phase(cycling) == PHASES[3]
+
+
+def test_undo_survives_cycle_while_show_keypoints_is_on(qtbot, window, make_tree, models_dir):
+    window.animations.set_models_folder(models_dir)
+    open_first(qtbot, window, cycle_tree(make_tree))
+    window.animations.keypoints_button.click()
+    choose(window, {NOSE}, "Hidden")
+    pick_mode(qtbot, window, CYCLE_MODE)
+    tick(window, 5)
+    pick_mode(qtbot, window, DEFAULT_MODE)
+    undo(window)
+    assert not read_manual(window.animation.frames[0].path, (8, 4)).points
+
+
+def test_going_on_puts_a_point_being_dragged_back(cycling):
+    tick(cycling, 2)
+    key_c(cycling)
+    cycling.view.set_zoom(MAX_ZOOM, cycling.view.mapFromScene(4.0, 2.0))
+    before = dots(cycling)
+    drag_point(cycling, (4.0, 2.0), (-1.5, 0.5), release=False)
+    assert dots(cycling) != before
+    key_c(cycling)
+    assert dots(cycling) == before
+
+
+def test_a_pause_holds_in_the_next_animation(qtbot, window, make_tree, models_dir):
+    window.animations.set_models_folder(models_dir)
+    names = ("anim0", "anim1", "anim2")
+    root = cycle_tree(make_tree, *names, without=("anim1/frame0/render-photo.png",))
+    open_first(qtbot, window, root)
+    pick_mode(qtbot, window, CYCLE_MODE)
+    tick(window, 3)
+    key_c(window)
+    next_animation(qtbot, window, 1)  # without the photo: the render, still with keypoints
+    assert phase(window) == (RENDER, True) and window.view.is_editable()
+    next_animation(qtbot, window, 2)
+    assert phase(window) == PHASES[3] and window.view.is_editable()
+    assert not window._cycle_timer.isActive()
+    key_c(window)
+    assert window._cycle_timer.isActive()
+    key_c(window)
+    pick_mode(qtbot, window, CYCLE_MODE)
+    assert phase(window) == PHASES[0] and window._cycle_timer.isActive()
+    assert window.layers.mode_combo.currentText() == "Cycle"
+
+
+def test_c_without_cycle_does_nothing(qtbot, window, make_tree):
+    open_first(qtbot, window, frame_tree(make_tree))
+    states = window.layers.states()
+    key_c(window)
+    assert window.layers.mode() == DEFAULT_MODE and window.layers.states() == states
+    assert window.layers.mode_combo.itemText(2) == "Cycle"
+
+
+def test_cycle_refocuses_each_image_once(qtbot, window, make_tree, monkeypatch, models_dir):
+    calls = []
+
+    def refocus(image, _distances, _focus, _spread, preview):
+        calls.append(preview)
+        return image.copy()
+
+    monkeypatch.setattr(main_window, "refocus", refocus)
+    window.animations.set_models_folder(models_dir)
+    open_first(qtbot, window, cycle_tree(make_tree))
+    window.master.focus_check.setChecked(True)
+    focus_done(qtbot, window)
+    pick_mode(qtbot, window, CYCLE_MODE)
+    focus_done(qtbot, window)
+    calls.clear()
+    window._on_layers_changed()
+    focus_done(qtbot, window)
+    assert sorted(calls) == [False, False, True, True]  # a preview and the full quality
+    seen = []
+    for _ in range(8):
+        seen.append(phase(window))
+        tick(window)
+    assert seen == PHASES * 2 and len(calls) == 4
+
+
+@pytest.mark.parametrize("mode", [MASK_STEADY, MASK_BLINKING])
+def test_the_mask_lies_over_every_phase_of_cycle(qtbot, window, make_tree, mode):
+    extra = {
+        f"anim/frame0/{name}": {"size": (40, 10), "color": color}
+        for name, color in (("render.png", BLUE), ("render-photo.png", GREEN))
+    }
+    open_first(qtbot, window, mask_tree(make_tree, extra=extra))
+    pick_mode(qtbot, window, CYCLE_MODE)
+    pick_mask(qtbot, window, mode)
+    window._blink_timer.stop()
+    for color in (PHOTO, RENDER, RENDER, PHOTO):
+        assert pixel(window, 30, 5) == color and pixel(window, 15, 5) == mask_color(0)
+        tick(window)
+    if mode == MASK_BLINKING:
+        window._on_blink()
+        assert pixel(window, 15, 5) == PHOTO
+        tick(window)
+        assert pixel(window, 15, 5) == RENDER
