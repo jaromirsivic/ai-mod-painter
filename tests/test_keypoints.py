@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import math
 import os
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import pytest
@@ -28,6 +29,7 @@ from ai_mod_painter.core.keypoints import (
     read_weather_time,
     scene_frames,
 )
+from ai_mod_painter.core.manual_keypoints import ManualPoint
 
 IDENTITY = tuple(tuple(1.0 if i == j else 0.0 for j in range(4)) for i in range(4))
 # Like the renderer's matrix: w = z in camera space, negative in front of the camera.
@@ -593,3 +595,86 @@ def test_a_polygon_is_cut_at_the_camera(models):
     assert min(line[0][0], line[-1][0]) > 10 * SIZE[0]  # to the right, not mirrored
     behind = scene_of(plane(at=(0, 0, 50)))
     assert project_polygons(behind, library, SIZE, [["A", "B", "C"]]) == [[]]
+
+
+# --- points changed by hand -----------------------------------------------------------------
+
+
+def dots_by_name(result):
+    return {dot.key[1]: dot for dot in result.dots if dot.key is not None}
+
+
+def test_a_changed_point_lies_where_it_was_put_with_its_label_and_box(models):
+    models("jet", [sample(0.0, ("A", 0, 0, 0, 0), ("B", 1, 0, 0, 0))])
+    models.mesh("jet", wall(1.0))
+    library, scene = KeypointLibrary(models.folder), scene_of(plane())
+    before = project(scene, library, SIZE)
+    a, b = dots_by_name(before)["A"], dots_by_name(before)["B"]
+    assert a.key == ("aircraft-01", "A") and (a.number, b.number) == (0, 1) and a.hidden is True
+
+    manual = {("aircraft-01", "A"): ManualPoint(100.25, 1000.0, True)}
+    after = project(scene, library, SIZE, manual=manual)
+    moved = dots_by_name(after)["A"]
+    assert (moved.x, moved.y, moved.hidden, moved.outside) == (100.25, 1000.0, False, True)
+    assert dots_by_name(after)["B"] == b
+    assert (after.labels[0].x, after.labels[0].y) == (100.25, 1000.0)
+    assert after.boxes == [Box(100.25, b.y, b.x, 1000.0, False)]
+    assert project(scene, library, SIZE, manual={}) == before
+
+
+def test_a_change_without_visibility_keeps_the_one_found(models):
+    models("jet", [sample(0.0, ("A", 0, 0, 0, 0))])
+    library, scene = KeypointLibrary(models.folder), scene_of(plane())
+    manual = {("aircraft-01", "A"): ManualPoint(1, 2, None)}
+    assert hidden(project(scene, library, SIZE, manual=manual)) == [None]
+    models.mesh("jet", wall(1.0))
+    assert hidden(project(scene, library, SIZE, manual=manual)) == [True]
+
+
+def test_only_aircraft_an_id_tells_apart_can_be_changed(models):
+    models("jet", [sample(0.0, ("A", 0, 0, 0, 0))])
+    library = KeypointLibrary(models.folder)
+    manual = {("aircraft-01", "A"): ManualPoint(1, 2, True), ("", "A"): ManualPoint(1, 2, True)}
+    twins = scene_of(plane(), plane(at=(5, 0, -50)))
+    nameless = scene_of(replace(plane(), id=""))
+    for scene in (twins, nameless):
+        result = project(scene, library, SIZE, manual=manual)
+        assert result == project(scene, library, SIZE)
+        assert all(dot.key is None for dot in result.dots)
+
+
+def test_a_point_behind_the_camera_stays_left_out(models):
+    models("jet", [sample(0.0, ("A", 0, 0, 0, 0))])
+    manual = {("aircraft-01", "A"): ManualPoint(1, 2, True)}
+    scene, library = scene_of(plane(at=(0, 0, 50))), KeypointLibrary(models.folder)
+    assert project(scene, library, SIZE, manual=manual).dots == []
+
+
+def test_the_sphere_goes_with_the_point_in_its_centre(models):
+    names = ("MOTOR_0", 0), ("MOTOR_1", 0), ("MOTORSPHERE_0", 2.0), ("MOTORSPHERE_1", 2.0)
+    models("jet", [sample(0.0, *((name, 0, 0, 0, r) for name, r in names))])
+    library, scene = KeypointLibrary(models.folder), scene_of(plane())
+    (still,) = project(scene, library, SIZE).spheres
+    x, y = SIZE[0] / 2 + 30, SIZE[1] / 2 - 10
+    manual = {("aircraft-01", "MOTOR_0"): ManualPoint(x, y, False)}
+    result = project(scene, library, SIZE, pinned={"MOTORSPHERE_0"}, manual=manual)
+    moved, other = result.spheres
+    assert other == still
+    assert moved == [(pytest.approx(x + 30), pytest.approx(y - 10)) for x, y in still]
+    sphere = [dot for dot in result.dots if dot.key is None]
+    assert [(dot.x, dot.y, dot.hidden) for dot in sphere] == [(x, y, True)]
+
+
+def test_a_polygon_follows_the_changed_points(models):
+    points = [("A", 0, 0, 0, 0), ("B", 5, 0, 60, 0), ("C", 0, 1, 0, 0), ("D", 1, 1, 0, 0)]
+    models("jet", [sample(0.0, *points)])
+    library, scene = KeypointLibrary(models.folder), scene_of(plane())
+    names = [["A", "C", "D"], ["A", "B", "C"]]
+    manual = {("aircraft-01", name): ManualPoint(100.25, 1000.0, True) for name in "AB"}
+    ((area,), (cut,)) = project_polygons(scene, library, SIZE, names, manual)
+    ((before,), (cut_before,)) = project_polygons(scene, library, SIZE, names)
+    assert area.corners == [pytest.approx((100.25, 1000.0)), *before.corners[1:]]
+    assert area.lines[0][0] == area.lines[0][-1] == area.corners[0]
+    # B lies behind the camera: only A moves, and the polygon is still cut there.
+    assert cut.corners[0] == pytest.approx((100.25, 1000.0))
+    assert len(cut.corners) == 4 and cut.corners[3] == cut_before.corners[3]

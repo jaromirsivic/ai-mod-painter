@@ -10,11 +10,13 @@ from pathlib import Path
 import pytest
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QSettings, Qt
 from PySide6.QtGui import QAction, QColor, QKeyEvent, QMouseEvent
-from PySide6.QtWidgets import QApplication, QLineEdit
+from PySide6.QtWidgets import QApplication, QLineEdit, QMenu, QMessageBox
 
 from ai_mod_painter.core.aircraft_mask import PALETTE
 from ai_mod_painter.core.focus import INFINITY_STEP
+from ai_mod_painter.core.keypoint_polygons import KeypointPolygon
 from ai_mod_painter.core.keypoints import Box, Dot
+from ai_mod_painter.core.manual_keypoints import MANUAL_FILE, ManualPoint, read_manual
 from ai_mod_painter.core.prompt_queue import queue_file_name
 from ai_mod_painter.core.review import CONFIG_NAME, read_approved
 from ai_mod_painter.core.tags import TAGS_NAME, read_tags, toggle_tag
@@ -2875,3 +2877,241 @@ def test_ctrl_r_reloads_and_f5_does_not(qtbot, window, monkeypatch):
     assert calls == []
     qtbot.keyClick(window.view, Qt.Key.Key_R, Qt.KeyboardModifier.ControlModifier)
     assert calls == [1]
+
+
+# --- keypoints changed by hand --------------------------------------------------------------
+
+NOSE, WING = ("aircraft-01", "NOSE"), ("aircraft-01", "WING")
+CTRL = Qt.KeyboardModifier.ControlModifier
+
+
+@pytest.fixture
+def editing(qtbot, window, make_tree, models_dir):
+    """frame1 (nose at 4.8,2 and wing at 4.9,2 of 8 x 4 px) with Show Keypoints on, at 6400 %."""
+    root = keypoint_tree(make_tree)
+    window.folders = [root / "anim" / f"frame{i}" for i in range(3)]
+    open_first(qtbot, window, root)
+    window.animations.set_models_folder(models_dir)
+    window.master.slider.setValue(1)
+    qtbot.waitUntil(lambda: window.shown_index == 1, timeout=5000)
+    window.animations.keypoints_button.click()
+    window.view.set_zoom(MAX_ZOOM, window.view.mapFromScene(4.8, 2.0))
+    return window
+
+
+def drag_point(window, start, way, release=True):
+    """Drag the point at ``start`` by ``way``, both in image pixels."""
+    viewport, kinds = window.view.viewport(), QEvent.Type
+    to_screen = window.view.viewportTransform()
+    places = [to_screen.map(QPointF(start[0] + way[0] * k, start[1] + way[1] * k)) for k in (0, 1)]
+    steps = [(kinds.MouseButtonPress, places[0]), (kinds.MouseMove, places[1])]
+    for kind, pos in [*steps, (kinds.MouseButtonRelease, places[1])][: 3 if release else 2]:
+        left = Qt.MouseButton.LeftButton
+        where = QPointF(viewport.mapToGlobal(pos))
+        event = QMouseEvent(kind, pos, where, left, left, Qt.KeyboardModifier.NoModifier)
+        QApplication.sendEvent(viewport, event)
+
+
+def saved_points(window, frame=1):
+    return dict(read_manual(window.folders[frame], (8, 4)).points)
+
+
+def choose(window, keys, action):
+    menu = window._keypoint_menu(frozenset(keys))
+    (found,) = [a for a in menu.actions() if a.text() == action]
+    assert found.isEnabled()
+    found.trigger()
+
+
+def undo(window):
+    send_key(window, Qt.Key.Key_Z, CTRL)
+
+
+def test_a_dragged_point_is_saved_next_to_its_scene_and_read_again(qtbot, editing):
+    drag_point(editing, (4.8, 2.0), (-1.5, 0.5), release=False)
+    assert dots(editing)[0] == pytest.approx((3.3, 2.5), abs=1e-3)
+    assert saved_points(editing) == {}  # only when the button is up
+    drag_point(editing, (3.3, 2.5), (0, 0))
+    undo(editing)
+    assert dots(editing)[0] == pytest.approx((4.8, 2.0))
+
+    drag_point(editing, (4.8, 2.0), (-1.5, 0.5))
+    assert saved_points(editing) == {NOSE: ManualPoint(3.3, 2.5, True)}  # nothing hides it
+    assert dots(editing) == [pytest.approx((3.3, 2.5)), pytest.approx((4.9, 2.0))]
+    assert not (editing.folders[0] / MANUAL_FILE).exists()
+
+    editing.master.slider.setValue(0)
+    qtbot.waitUntil(lambda: editing.shown_index == 0, timeout=5000)
+    assert dots(editing)[0] == pytest.approx((4.0, 2.0))
+    assert editing.view.selected() == set()
+    editing.master.slider.setValue(1)
+    qtbot.waitUntil(lambda: editing.shown_index == 1, timeout=5000)
+    assert dots(editing)[0] == pytest.approx((3.3, 2.5))
+
+
+def test_positions_are_saved_in_pixels_of_the_render(editing):
+    path = editing.folders[1] / "scene.json"
+    scene = {**json.loads(path.read_text(encoding="utf-8")), "output_size_px": [80, 40]}
+    path.write_text(json.dumps(scene), encoding="utf-8")
+    os.utime(path, ns=(1, 1))  # another time than the one in the cache
+    editing._update_keypoints()
+    drag_point(editing, (4.8, 2.0), (-1.5, 0.5))
+    manual = read_manual(editing.folders[1], (1, 1))
+    assert manual.image_size == (80, 40)
+    assert manual.points == {NOSE: ManualPoint(33.0, 25.0, True)}
+    assert dots(editing)[0] == pytest.approx((3.3, 2.5))
+
+
+def test_the_rectangle_and_the_polygon_follow_a_moved_point(editing):
+    editing.animations.rectangle_button.click()
+    editing._set_polygons((KeypointPolygon(("NOSE", "WING"), "#FFFF0000", "#00000000"),))
+    drag_point(editing, (4.8, 2.0), (-1.5, 0.5))
+    (box,), (polygon,) = editing.view.boxes(), editing.view.polygons()
+    assert (box.left, box.bottom) == pytest.approx((3.3, 2.5))
+    assert polygon.area.lines[0][0] == pytest.approx((3.3, 2.5))
+
+
+def test_the_menu_sets_the_visibility_of_all_and_resets_only_its_points(editing):
+    choose(editing, {NOSE, WING}, "Visible")
+    assert [dot.hidden for dot in editing.view.keypoints()[0]] == [False, False]
+    assert {key: p.visible for key, p in saved_points(editing).items()} == {NOSE: True, WING: True}
+    choose(editing, {WING}, "Hidden")
+    assert [dot.hidden for dot in editing.view.keypoints()[0]] == [False, True]
+    choose(editing, {NOSE}, "Reset")
+    assert set(saved_points(editing)) == {WING}
+    reset = editing._keypoint_menu(frozenset({NOSE})).actions()[-1]
+    assert reset.text() == "Reset" and not reset.isEnabled()
+
+
+def test_the_right_button_opens_the_menu(editing, monkeypatch):
+    opened = []
+
+    class Menu(QMenu):
+        def exec(self, where):
+            opened.append(where)
+
+    monkeypatch.setattr(main_window, "QMenu", Menu)
+    at = editing.view.viewportTransform().map(QPointF(4.8, 2.0))
+    where = QPointF(editing.view.viewport().mapToGlobal(at))
+    for kind in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease):
+        right = Qt.MouseButton.RightButton
+        event = QMouseEvent(kind, at, where, right, right, Qt.KeyboardModifier.NoModifier)
+        QApplication.sendEvent(editing.view.viewport(), event)
+    assert opened == [where.toPoint()] and editing.view.selected() == {NOSE}
+
+
+def test_ctrl_z_takes_back_one_change_after_another(editing, monkeypatch):
+    monkeypatch.setattr(QMessageBox, "question", lambda *_a: QMessageBox.StandardButton.Yes)
+    states = [saved_points(editing)]
+    drag_point(editing, (4.8, 2.0), (-1.5, 0.5))
+    states.append(saved_points(editing))
+    choose(editing, {NOSE, WING}, "Visible")
+    states.append(saved_points(editing))
+    choose(editing, {NOSE}, "Reset")
+    states.append(saved_points(editing))
+    editing.animations.reset_keypoints_button.click()
+    assert saved_points(editing) == {} and len({len(state) for state in states}) == 3
+    for state in reversed(states):
+        undo(editing)
+        assert saved_points(editing) == state
+    assert not (editing.folders[1] / MANUAL_FILE).exists()
+    assert dots(editing)[0] == pytest.approx((4.8, 2.0))
+    undo(editing)  # nothing left
+    assert saved_points(editing) == {}
+
+
+def test_ctrl_z_does_not_reach_another_frame_or_a_text_field(qtbot, editing):
+    drag_point(editing, (4.8, 2.0), (-1.5, 0.5))
+    field = editing.animations.page_edit
+    field.setEnabled(True)
+    field.setFocus()
+    qtbot.keyClick(field, Qt.Key.Key_Z, CTRL)
+    assert NOSE in saved_points(editing)
+    for index in (0, 1):
+        editing.master.slider.setValue(index)
+        qtbot.waitUntil(lambda index=index: editing.shown_index == index, timeout=5000)
+        undo(editing)
+    assert NOSE in saved_points(editing)
+
+
+def test_r_asks_and_takes_back_every_change_of_the_frame(qtbot, editing, monkeypatch):
+    button, asked = editing.animations.reset_keypoints_button, []
+    answer = QMessageBox.StandardButton.No
+    monkeypatch.setattr(QMessageBox, "question", lambda *a: asked.append(a[2]) or answer)
+    assert not button.isEnabled()
+    choose(editing, {NOSE, WING}, "Visible")
+    assert button.isEnabled()
+    button.click()
+    assert "frame1? (2 keypoints)" in asked[0] and len(saved_points(editing)) == 2
+
+    editing._set_unticked_keypoints(frozenset({"WING"}))  # not drawn, but changed
+    answer = QMessageBox.StandardButton.Yes
+    button.click()
+    assert not (editing.folders[1] / MANUAL_FILE).exists() and not button.isEnabled()
+
+
+def test_the_r_button_sits_between_show_keypoints_and_the_choice(window):
+    panel = window.animations
+    row = (panel.keypoints_button, panel.reset_keypoints_button, panel.select_keypoints_button)
+    lefts = [button.mapTo(panel, QPoint(0, 0)).x() for button in row]
+    assert lefts == sorted(lefts) and row[1].text() == "R" and not row[1].isEnabled()
+
+
+def test_points_change_only_while_those_of_the_frame_shown_are_drawn(qtbot, editing):
+    choose(editing, {NOSE}, "Visible")
+    view, button = editing.view, editing.animations.reset_keypoints_button
+    assert view.is_editable() and button.isEnabled()
+
+    editing.play()
+    assert not view.is_editable() and not button.isEnabled()
+    editing.stop()
+    editing.master.slider.setValue(1)
+    qtbot.waitUntil(lambda: editing.shown_index == 1, timeout=5000)
+    assert view.is_editable() and button.isEnabled()
+
+    editing.master.keypoint_slider.setValue(0)  # the points of another frame
+    assert not view.is_editable() and not button.isEnabled()
+    editing.master.keypoint_slider.setValue(1)
+    assert view.is_editable()
+
+    editing._set_unticked_keypoints(frozenset({"NOSE", "WING", "SPHERE"}))
+    assert not view.is_editable() and not button.isEnabled()
+    editing._set_unticked_keypoints(frozenset())
+    editing.animations.rectangle_button.click()
+    editing.animations.keypoints_button.click()  # the rectangle alone
+    assert not view.is_editable() and not button.isEnabled()
+
+
+def test_playing_puts_a_point_being_dragged_back(editing):
+    drag_point(editing, (4.8, 2.0), (-1.5, 0.5), release=False)
+    editing.play()
+    editing.stop()
+    assert dots(editing)[0] == pytest.approx((4.8, 2.0)) and saved_points(editing) == {}
+
+
+def test_a_file_with_other_content_is_named_and_never_changed(editing):
+    path = editing.folders[1] / MANUAL_FILE
+    path.write_text("[]", encoding="utf-8")
+    drag_point(editing, (4.8, 2.0), (-1.5, 0.5))
+    assert path.read_text(encoding="utf-8") == "[]"
+    assert f"{MANUAL_FILE} has an unexpected shape" in editing.message_label.text()
+    assert not editing.view.is_editable()
+    assert dots(editing)[0] == pytest.approx((4.8, 2.0))
+
+
+def test_a_failed_write_puts_the_point_back_and_says_so(editing, monkeypatch):
+    drag_point(editing, (4.8, 2.0), (-1.5, 0.5))
+    before = saved_points(editing)
+
+    def fail(*_args):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(main_window, "write_manual", fail)
+    drag_point(editing, (3.3, 2.5), (0.5, 0.5))
+    assert "Cannot save the keypoints" in editing.message_label.text()
+    assert dots(editing)[0] == pytest.approx((3.3, 2.5)) and saved_points(editing) == before
+    undo(editing)  # fails too, and can be tried again
+    assert saved_points(editing) == before
+    monkeypatch.undo()
+    undo(editing)
+    assert saved_points(editing) == {}

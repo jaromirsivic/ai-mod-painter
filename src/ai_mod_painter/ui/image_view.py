@@ -13,6 +13,11 @@ the image, otherwise yellow. What lies beside the image shows when it is zoomed 
 
 The polygons made of keypoints lie under all of these, in their own colors. While the mouse is
 near keypoints, a tooltip lists the names of all of them.
+
+While ``set_editable`` is on, the left button moves the dots that have a ``key`` instead of the
+image: pressed on one it drags it, or all selected ones together, pressed beside them it draws a
+rectangle that selects those inside. Ctrl adds to the selection, and the right button asks for
+the menu. The view only tells what the user wants; the owner saves it and sets the new dots.
 """
 
 from __future__ import annotations
@@ -20,6 +25,7 @@ from __future__ import annotations
 import html
 import math
 from collections.abc import Sequence
+from dataclasses import replace
 from typing import NamedTuple
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, Signal
@@ -48,6 +54,7 @@ from PySide6.QtWidgets import (
 
 from ai_mod_painter.core.clipping import clip_line, clip_polygon
 from ai_mod_painter.core.keypoints import Area, Box, Dot, Label
+from ai_mod_painter.core.manual_keypoints import Key
 
 MIN_ZOOM = 1 / 64
 MAX_ZOOM = 64.0
@@ -74,7 +81,14 @@ BOX_PARTIAL = QColor.fromRgbF(1.0, 0.92, 0.0, 1.0)
 BOX_WIDTH = 2.0  # px on screen, with a dark edge of 1 px on both sides
 POLYGON_WIDTH = 2.0  # px on screen
 NAME_REACH = 8.0
-"""How far from the mouse (px on screen) the tooltip looks for keypoints."""
+"""How far from the mouse (px on screen) the tooltip and a click look for keypoints."""
+SAME_PLACE = 0.5
+"""Points closer than this on screen lie on each other: a click takes the first of them."""
+DRAG_START = 3.0
+"""How far the mouse goes (px on screen) before a click becomes a drag."""
+SELECTED = QColor(255, 255, 255)
+SELECTED_RADIUS = 7.0  # px on screen
+SELECTED_WIDTH = 1.6
 NAME_ROWS = 20
 """More names than this go into further columns of the tooltip."""
 
@@ -127,8 +141,23 @@ def format_zoom(zoom: float) -> str:
     return f"{percent:.1f} %" if percent < 10 else f"{percent:.0f} %"
 
 
+class _Drag(NamedTuple):
+    """The left button is down while the dots can be edited."""
+
+    start: QPointF
+    """In image pixels, so that zooming meanwhile does not matter."""
+    dots: list[Dot]
+    """The dots to move, as they were; none while a rectangle is drawn."""
+    adds: bool
+    """Ctrl was down: the rectangle adds to the selection."""
+
+
 class ImageView(QGraphicsView):
     zoom_changed = Signal(float)
+    dots_moved = Signal(object, bool)
+    """The dragged dots at their new places, and whether the button is up again."""
+    menu_requested = Signal(object, QPoint)
+    """The keys of the dots the menu is for, and the place on the screen."""
     hover_changed = Signal(object)  # QPoint in image pixels, or None outside the image
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -161,6 +190,13 @@ class ImageView(QGraphicsView):
         self._polygons: list[Polygon] = []
         self._names: list[str] = []
         """The keypoints near the mouse, as the tooltip lists them."""
+        self._editable = False
+        self._selected: frozenset[Key] = frozenset()
+        self._drag: _Drag | None = None
+        self._dragging = False
+        """The mouse went far enough for more than a click."""
+        self._menu_for: frozenset[Key] = frozenset()
+        """The right button went down on one of these."""
 
         self._message = QLabel(self.viewport())
         self._message.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -207,6 +243,7 @@ class ImageView(QGraphicsView):
         self._spheres = [QPolygonF([QPointF(x, y) for x, y in outline]) for outline in spheres]
         self._labels = list(labels)
         self._polygons = list(polygons)
+        self._selected &= {dot.key for dot in self._dots}
         self._update_names()
         self.viewport().update()
 
@@ -222,10 +259,93 @@ class ImageView(QGraphicsView):
     def names_at_mouse(self) -> list[str]:
         return list(self._names)
 
+    # --- editing -----------------------------------------------------------------------
+
+    def is_editable(self) -> bool:
+        return self._editable
+
+    def set_editable(self, on: bool) -> None:
+        """Whether the mouse changes the dots. Off, it stops a drag; the selection stays."""
+        self._editable = on
+        if not on:
+            self._drag = None
+            self._dragging = False
+            self._menu_for = frozenset()
+            self.viewport().update()
+
+    def selected(self) -> frozenset[Key]:
+        return self._selected
+
+    def select(self, keys: frozenset[Key]) -> None:
+        self._selected = keys & {dot.key for dot in self._dots if dot.key is not None}
+        self.viewport().update()
+
+    def _dot_at(self, pos: QPointF) -> Dot | None:
+        """The nearest dot to edit within reach; of several in one place the first one."""
+        to_screen = self.viewportTransform()
+        found = []
+        for dot in self._dots:
+            if dot.key is not None:
+                place = to_screen.map(QPointF(dot.x, dot.y))
+                distance = math.hypot(place.x() - pos.x(), place.y() - pos.y())
+                if distance <= NAME_REACH:
+                    found.append((distance, place, dot))
+        if not found:
+            return None
+        nearest = min(found, key=lambda item: item[0])[1]
+        same = [
+            dot
+            for _distance, place, dot in found
+            if math.hypot(place.x() - nearest.x(), place.y() - nearest.y()) <= SAME_PLACE
+        ]
+        return min(same, key=lambda dot: dot.number)
+
+    def _to_image(self, pos: QPointF) -> QPointF:
+        """Exact, unlike ``mapToScene``, which takes whole pixels."""
+        return self.viewportTransform().inverted()[0].map(pos)
+
+    def _press_to_edit(self, pos: QPointF, ctrl: bool) -> None:
+        dot = self._dot_at(pos)
+        self._dragging = False
+        if dot is not None and ctrl:
+            self.select(self._selected ^ {dot.key})
+            return
+        if dot is not None and dot.key not in self._selected:
+            self.select(frozenset({dot.key}))
+        dots = [d for d in self._dots if d.key in self._selected] if dot is not None else []
+        self._drag = _Drag(self._to_image(pos), dots, ctrl)
+
+    def _drag_to(self, pos: QPointF, finished: bool) -> None:
+        drag = self._drag
+        assert drag is not None
+        if not self._dragging:
+            way = pos - self.viewportTransform().map(drag.start)
+            self._dragging = math.hypot(way.x(), way.y()) >= DRAG_START
+        if finished:
+            self._drag = None
+        if drag.dots:
+            if self._dragging:
+                offset = self._to_image(pos) - drag.start
+                moved = [replace(d, x=d.x + offset.x(), y=d.y + offset.y()) for d in drag.dots]
+                self.dots_moved.emit(moved, finished)
+        elif finished:
+            area = QRectF(drag.start, self._to_image(pos)).normalized()
+            inside = {
+                dot.key
+                for dot in self._dots
+                if self._dragging
+                and dot.key is not None
+                and area.left() <= dot.x <= area.right()
+                and area.top() <= dot.y <= area.bottom()
+            }
+            self.select(frozenset(inside) | (self._selected if drag.adds else frozenset()))
+        self.viewport().update()
+
     def _update_names(self) -> None:
         """Show, change or hide the tooltip with the keypoints near the mouse."""
         names: list[str] = []
-        if self._last_pos is not None and self._labels:
+        moving = self._dragging and self._drag is not None  # it would cover the place aimed at
+        if self._last_pos is not None and self._labels and not moving:
             to_screen, pos = self.viewportTransform(), QPointF(self._last_pos)
             for label in self._labels:
                 offset = to_screen.map(QPointF(label.x, label.y)) - pos
@@ -266,6 +386,22 @@ class ImageView(QGraphicsView):
 
     def drawForeground(self, painter: QPainter, rect: QRectF) -> None:  # noqa: N802
         super().drawForeground(painter, rect)
+        self._draw_overlay(painter)
+        if self._drag is not None and self._dragging and not self._drag.dots:
+            self._draw_selection_rect(painter, self._drag.start)
+
+    def _draw_selection_rect(self, painter: QPainter, start: QPointF) -> None:
+        if self._last_pos is None:
+            return
+        painter.save()
+        corner = painter.worldTransform().map(start)
+        painter.setWorldTransform(QTransform())
+        painter.setBrush(QColor(255, 255, 255, 30))
+        painter.setPen(QPen(SELECTED, 1, Qt.PenStyle.DashLine))
+        painter.drawRect(QRectF(corner, QPointF(self._last_pos)).normalized())
+        painter.restore()
+
+    def _draw_overlay(self, painter: QPainter) -> None:
         if not self._dots and not self._spheres and not self._boxes and not self._polygons:
             return
         painter.save()
@@ -310,6 +446,13 @@ class ImageView(QGraphicsView):
             painter.drawEllipse(centre, DOT_OUTER, DOT_OUTER)
             painter.setBrush(dot_color(dot))
             painter.drawEllipse(centre, DOT_INNER, DOT_INNER)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        for dot in self._dots:
+            if dot.key in self._selected:
+                centre = to_screen.map(QPointF(dot.x, dot.y))
+                for color, width in ((DOT_RIM, SELECTED_WIDTH + 2), (SELECTED, SELECTED_WIDTH)):
+                    painter.setPen(QPen(color, width))
+                    painter.drawEllipse(centre, SELECTED_RADIUS, SELECTED_RADIUS)
         painter.restore()
 
     # --- zoom --------------------------------------------------------------------------
@@ -437,12 +580,34 @@ class ImageView(QGraphicsView):
         event.accept()
 
     def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
-        if event.button() in (Qt.MouseButton.LeftButton, Qt.MouseButton.MiddleButton):
+        button = event.button()
+        if self._editable and button == Qt.MouseButton.LeftButton:
+            if self._drag is not None:  # its release got lost
+                self._drag_to(QPointF(self._last_pos or event.position()), finished=True)
+            ctrl = bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier)
+            self._press_to_edit(event.position(), ctrl)
+            event.accept()
+            return
+        if self._editable and button == Qt.MouseButton.RightButton:
+            dot = self._dot_at(event.position()) if self._drag is None else None
+            if dot is not None:
+                if dot.key not in self._selected:
+                    self.select(frozenset({dot.key}))
+                self._menu_for = self._selected
+            event.accept()
+            return
+        if button in (Qt.MouseButton.LeftButton, Qt.MouseButton.MiddleButton):
             self._pan_from = event.position().toPoint()
             self.viewport().setCursor(Qt.CursorShape.ClosedHandCursor)
             event.accept()
             return
         super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        if self._editable:  # two quick drags: the second press comes as a double click
+            self.mousePressEvent(event)
+        else:
+            super().mouseDoubleClickEvent(event)
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         pos = event.position().toPoint()
@@ -453,11 +618,26 @@ class ImageView(QGraphicsView):
             self.horizontalScrollBar().setValue(self.horizontalScrollBar().value() - delta.x())
             self.verticalScrollBar().setValue(self.verticalScrollBar().value() - delta.y())
         self._last_pos = pos
+        if self._drag is not None:
+            released = not event.buttons() & Qt.MouseButton.LeftButton  # beside the window
+            self._drag_to(event.position(), finished=released)
         self._update_hover()
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802
-        if self._pan_from is not None and event.button() in (
+        button = event.button()
+        if self._drag is not None and button == Qt.MouseButton.LeftButton:
+            self._drag_to(event.position(), finished=True)
+            self._update_hover()
+            event.accept()
+            return
+        if self._menu_for and button == Qt.MouseButton.RightButton:
+            keys, self._menu_for = self._menu_for, frozenset()
+            event.accept()
+            # On release: a menu opened by the press would take this release for a choice.
+            self.menu_requested.emit(keys, event.globalPosition().toPoint())
+            return
+        if self._pan_from is not None and button in (
             Qt.MouseButton.LeftButton,
             Qt.MouseButton.MiddleButton,
         ):

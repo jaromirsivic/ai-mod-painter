@@ -36,6 +36,11 @@ camera, so image points are ``clip.xyz / -w``. Points behind the camera are left
 beside the image are kept and marked, and every aircraft gets the smallest upright rectangle
 around its points, which knows whether all of them are inside the image. A polygon made of
 keypoints (``project_polygons``) is cut at the camera plane, as its lines may go behind it.
+
+Points changed by hand (``manual_keypoints.py``) can be passed to both: they lie where the user
+put them, as visible as the user said, and the polygons and rectangles follow. The sphere
+``MOTORSPHERE_<n>`` goes with the point ``MOTOR_<n>`` in its centre and keeps its size. The sizes
+of the filter, the zoom to an aircraft and the mask do without them.
 Nothing here needs Qt.
 """
 
@@ -45,14 +50,16 @@ import hashlib
 import json
 import math
 import os
-from collections import OrderedDict
-from collections.abc import Collection, Sequence
+import re
+from collections import Counter, OrderedDict
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 
 from ai_mod_painter.core.clipping import clip_line, clip_polygon
 from ai_mod_painter.core.library import natural_key
+from ai_mod_painter.core.manual_keypoints import Key, ManualPoint
 from ai_mod_painter.core.occlusion import Occluder
 
 SCENE_FILE = "scene.json"
@@ -67,6 +74,7 @@ MAX_OCCLUDERS = 8
 """How many surfaces (a model at one bend) are kept ready."""
 NEAR = 0.1
 """Metres before the camera where the polygons are cut."""
+_CENTRED_SPHERE = re.compile(r"MOTORSPHERE_(\d+)")
 
 Matrix = tuple[tuple[float, ...], ...]
 Point = tuple[float, float]
@@ -112,6 +120,10 @@ class Dot:
     hidden: bool | None
     outside: bool = False
     """The point lies beside the image."""
+    key: Key | None = None
+    """What a change by hand is saved under; ``None`` for a point that cannot be changed."""
+    number: int = 0
+    """Its place in the keypoint file."""
 
 
 @dataclass(frozen=True)
@@ -649,6 +661,31 @@ class _Camera:
         x, y, _z, w = clip
         return ((x / -w + 1) * self.sx, (1 - y / -w) * self.sy)
 
+    def moved(self, clip: Sequence[float], x: float, y: float) -> tuple[float, ...]:
+        """The same distance before the camera, but at another point of the image."""
+        _x, _y, z, w = clip
+        return ((x / self.sx - 1) * -w, (1 - y / self.sy) * -w, z, w)
+
+
+class _Changes:
+    """The points changed by hand, for the aircraft of a scene that an ``id`` tells apart."""
+
+    def __init__(self, scene: Scene, manual: Mapping[Key, ManualPoint]) -> None:
+        self._manual = manual
+        self._ids = Counter(aircraft.id for aircraft in scene.aircraft)
+
+    def key(self, aircraft: SceneAircraft, point: Keypoint) -> Key | None:
+        if point.r > 0 or not aircraft.id or self._ids[aircraft.id] > 1:
+            return None
+        return aircraft.id, point.name
+
+    def get(self, aircraft: SceneAircraft, point: Keypoint) -> ManualPoint | None:
+        """The change of a point; that of the point in its centre for a sphere."""
+        if point.r > 0 and (match := _CENTRED_SPHERE.fullmatch(point.name)):
+            point = replace(point, name=f"MOTOR_{match[1]}", r=0.0)
+        key = self.key(aircraft, point)
+        return self._manual.get(key) if key is not None else None
+
 
 def _sphere_outline(camera: _Camera, centre: Sequence[float], radius: float) -> list[Point] | None:
     """The silhouette of a sphere as Blender's keypoint overlay draws it."""
@@ -697,6 +734,7 @@ def project(
     find_hidden: bool = True,
     skip: Collection[str] = (),
     pinned: Collection[str] = (),
+    manual: Mapping[Key, ManualPoint] | None = None,
 ) -> Projection:
     """Dots, sphere outlines and the box of every aircraft, in pixels of an image of ``image_size``.
 
@@ -706,10 +744,13 @@ def project(
     ``None``: the boxes do not need it. The points and spheres named in ``skip`` are left out
     of ``dots`` and ``spheres``; the boxes still go around all points. The names in ``pinned``
     (the points of the polygons) are drawn as dots even so, a sphere as a dot at its centre.
+    ``manual`` are the points changed by hand, in pixels of the same image; one behind the
+    camera stays left out.
     """
     result = Projection()
     labels: list[tuple[int, Label]] = []
     camera = _Camera(scene, image_size)
+    changes = _Changes(scene, manual or {})
     missing: list[str] = []
     for aircraft in scene.aircraft:
         try:
@@ -733,23 +774,30 @@ def project(
         dots: list[Dot] = []
         """All points in front of the camera, also the skipped ones: the box needs them."""
         complete = True
-        drawn_spheres: set[tuple[float, float, float, float]] = set()
+        drawn_spheres: set[tuple[float, ...]] = set()
         for number, point in enumerate(nearest_sample(samples, aircraft.bend)):
             world = transform(aircraft.matrix, (point.x, point.y, point.z))
             is_sphere = point.r > 0
             ticked, is_pinned = point.name not in skip, point.name in pinned
             position = camera.project(world)
+            change = changes.get(aircraft, point)
+            shift = (0.0, 0.0)
             if position is None:
                 complete = complete and is_sphere
             else:
                 x, y = position
+                if change is not None:
+                    shift = (change.x - x, change.y - y)
+                    x, y = change.x, change.y
                 outside = not (0 <= x <= image_size[0] and 0 <= y <= image_size[1])
                 has_dot = is_pinned or (ticked and not is_sphere)
                 hidden = None
-                if occluder is not None and has_dot:
+                if change is not None and change.visible is not None:
+                    hidden = not change.visible
+                elif occluder is not None and has_dot:
                     local = (point.x, point.y, point.z)
                     hidden = occluder.hides(eye, local, HIDDEN_TOLERANCE / scale)
-                dot = Dot(x, y, hidden, outside)
+                dot = Dot(x, y, hidden, outside, changes.key(aircraft, point), number)
                 if not is_sphere:
                     dots.append(dot)
                 if has_dot:
@@ -758,13 +806,13 @@ def project(
                     labels.append((number, Label(x, y, point.name)))
             if not is_sphere or not ticked:
                 continue
-            key = (round(world[0], 6), round(world[1], 6), round(world[2], 6), point.r)
+            key = (*(round(v, 6) for v in world[:3]), point.r, *shift)
             if key in drawn_spheres:  # alias names of one physical sphere
                 continue
             drawn_spheres.add(key)
             outline = _sphere_outline(camera, world, point.r * scale)
             if outline is not None:
-                result.spheres.append(outline)
+                result.spheres.append([(x + shift[0], y + shift[1]) for x, y in outline])
         if dots:
             result.boxes.append(_box(dots, complete and not any(dot.outside for dot in dots)))
     result.labels = [label for _number, label in sorted(labels, key=lambda item: item[0])]
@@ -776,34 +824,38 @@ def project_polygons(
     library: KeypointLibrary,
     image_size: tuple[float, float],
     polygons: Sequence[Sequence[str]],
+    manual: Mapping[Key, ManualPoint] | None = None,
 ) -> list[list[Area]]:
     """For every polygon (keypoint names in order) its area on each aircraft.
 
     A name the model does not have is left out and its neighbours are joined. Two points give
     a line, one gives nothing. Aircraft without usable keypoints are left out (``project``
-    notes them), as is an area wholly behind the camera.
+    notes them), as is an area wholly behind the camera. ``manual`` is that of ``project``.
     """
     camera = _Camera(scene, image_size)
+    changes = _Changes(scene, manual or {})
     result: list[list[Area]] = [[] for _ in polygons]
     for aircraft in scene.aircraft:
         try:
             samples = library.samples(aircraft.model_id)
         except KeypointError:
             continue
-        points = {p.name: (p.x, p.y, p.z) for p in nearest_sample(samples, aircraft.bend)}
+        points = {p.name: p for p in nearest_sample(samples, aircraft.bend)}
+
+        def corner(point: Keypoint, aircraft: SceneAircraft = aircraft) -> tuple[float, ...]:
+            clip = camera.clip(transform(aircraft.matrix, (point.x, point.y, point.z)))
+            change = changes.get(aircraft, point) if clip[3] < 0 else None
+            return clip if change is None else camera.moved(clip, change.x, change.y)
+
         for areas, names in zip(result, polygons, strict=True):
-            corners = [
-                camera.clip(transform(aircraft.matrix, points[name]))
-                for name in names
-                if name in points
-            ]
+            corners = [corner(points[name]) for name in names if name in points]
             outline = [*corners, corners[0]] if len(corners) > 2 else corners
             lines = clip_line(outline, _before_camera)
             if lines:
                 fill = clip_polygon(corners, _before_camera) if len(corners) > 2 else []
                 areas.append(
                     Area(
-                        [camera.image_point(corner) for corner in fill],
+                        [camera.image_point(point) for point in fill],
                         [[camera.image_point(point) for point in line] for line in lines],
                     )
                 )

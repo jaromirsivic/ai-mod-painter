@@ -9,6 +9,11 @@ changes only them. The names unticked in the dialog of the … button (``keypoin
 are not drawn; they are saved at every change and hold for every aircraft. So are the polygons
 made there; Show Keypoints draws them too, with their points as dots, ticked or not.
 
+While Show Keypoints is on and its slider is on the frame shown, the points can be moved and made
+visible or hidden with the mouse (``ImageView.set_editable``). Every change is saved at once
+(``core/manual_keypoints.py``); Ctrl+Z takes back those made since the frame was opened, and R
+next to Show Keypoints all of them.
+
 F1 to F5 (the buttons in the bar) zoom to an aircraft of the frame shown, F1 to the nearest one,
 F6 to all of them together, and do it again for every new frame while pressed. The mouse can
 change the zoom until then.
@@ -67,6 +72,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QPushButton,
     QSplitter,
@@ -96,6 +102,7 @@ from ai_mod_painter.core.keypoint_polygons import (
 from ai_mod_painter.core.keypoints import (
     SCENE_FILE,
     Box,
+    Dot,
     KeypointError,
     KeypointLibrary,
     aircraft_boxes,
@@ -116,6 +123,14 @@ from ai_mod_painter.core.layer_presets import (
 )
 from ai_mod_painter.core.layer_state import LayerState
 from ai_mod_painter.core.library import Animation, Frame, scan_animation
+from ai_mod_painter.core.manual_keypoints import (
+    Key,
+    Manual,
+    ManualError,
+    ManualPoint,
+    read_manual,
+    write_manual,
+)
 from ai_mod_painter.core.prompt_colors import color_of
 from ai_mod_painter.core.prompt_queue import (
     ANIMATION_PROMPT_NAME,
@@ -320,6 +335,15 @@ class MainWindow(QMainWindow):
         """The frame of ``_scene_frames`` whose keypoints are drawn (the keypoint slider)."""
         self._keypoint_follows: Path | None = None
         """The shown frame the keypoint slider last followed; a new one moves it again."""
+        self._edit_folder: Path | None = None
+        """The frame folder whose keypoints the mouse and Ctrl+Z change, if any."""
+        self._edit_size: tuple[int, int] | None = None
+        """The ``image_size`` of a new file there."""
+        self._manual: Manual | None = None
+        """Its changed points as saved; ``None`` while they cannot be changed."""
+        self._moving: Manual | None = None
+        """The same with the points being dragged, which are not saved yet."""
+        self._undo: list[Manual] = []
         self._scan_token = 0
         self._scan_pool = QThreadPool(self)
         self._scan_pool.setMaxThreadCount(1)
@@ -359,6 +383,7 @@ class MainWindow(QMainWindow):
         self.animations.keypoints_toggled.connect(self._on_keypoints_toggled)
         self.animations.rectangle_toggled.connect(self._on_rectangle_toggled)
         self.animations.select_keypoints_clicked.connect(self.select_keypoints)
+        self.animations.reset_keypoints_clicked.connect(self.reset_keypoints)
         self.animations.filter_clicked.connect(self.choose_filter)
 
         self.master = MasterBar()
@@ -374,6 +399,8 @@ class MainWindow(QMainWindow):
         self.view = ImageView()
         self.view.zoom_changed.connect(self._on_zoom_changed)
         self.view.hover_changed.connect(self._on_hover_changed)
+        self.view.dots_moved.connect(self._on_dots_moved)
+        self.view.menu_requested.connect(self._on_keypoint_menu)
 
         self.size_label = QLabel()
         self.zoom_label = QLabel()
@@ -937,6 +964,8 @@ class MainWindow(QMainWindow):
         polygons: list[Polygon] = []
         image = self._image
         library = self._keypoint_library
+        self._set_edit_folder(self._frame_to_edit())
+        self._manual = None
         keypoints_on = self.animations.is_keypoints_on()
         rectangle_on = self.animations.is_rectangle_on()
         if (
@@ -958,13 +987,18 @@ class MainWindow(QMainWindow):
                     size = (image.width(), image.height())
                     unticked = self._unticked_keypoints
                     pinned = polygon_names(self._polygons)
-                    projection = project(scene, library, size, keypoints_on, unticked, pinned)
+                    saved, problem = self._read_manual(path, scene.image_size or size)
+                    if problem:
+                        self._moving = None  # it could not be saved: show it where it was
+                    manual = (self._moving or saved).points_in(size)
+                    projection = project(
+                        scene, library, size, keypoints_on, unticked, pinned, manual
+                    )
                     if keypoints_on:
                         dots, spheres = projection.dots, projection.spheres
                         labels = projection.labels
-                        areas = project_polygons(
-                            scene, library, size, [polygon.points for polygon in self._polygons]
-                        )
+                        names = [polygon.points for polygon in self._polygons]
+                        areas = project_polygons(scene, library, size, names, manual)
                         polygons = [
                             Polygon(area, QColor(polygon.line), QColor(polygon.fill))
                             for polygon, found in zip(self._polygons, areas, strict=True)
@@ -972,8 +1006,13 @@ class MainWindow(QMainWindow):
                         ]
                     if rectangle_on:
                         boxes = projection.boxes
-                    if projection.notes:
-                        message = "Keypoints: " + "; ".join(projection.notes)
+                    if path == self._edit_folder and not problem:
+                        if any(dot.key is not None for dot in dots):
+                            self._manual = saved
+                            self._edit_size = scene.image_size or size
+                    notes = [*projection.notes, problem] if problem else projection.notes
+                    if notes:
+                        message = "Keypoints: " + "; ".join(notes)
                     elif keypoints_on and unticked and not (dots or spheres):
                         if unticked.issuperset(library.names()):
                             message = "Keypoints: none is ticked (the … next to Show Keypoints)"
@@ -981,6 +1020,144 @@ class MainWindow(QMainWindow):
                 message = f"Keypoints: {error}"
         self.view.set_keypoints(dots, spheres, boxes, labels, polygons)
         self._set_note("keypoints", message)
+        self._update_editing()
+
+    # --- keypoints changed by hand -----------------------------------------------------
+
+    @staticmethod
+    def _read_manual(folder: Path, size: tuple[int, int]) -> tuple[Manual, str]:
+        """The changed points of a frame, or none and what is wrong with their file."""
+        try:
+            return read_manual(folder, size), ""
+        except (ManualError, OSError) as error:
+            return Manual(size), str(error)
+
+    def _frame_to_edit(self) -> Path | None:
+        """The frame shown, when Show Keypoints draws the points of just this one."""
+        if (
+            not self.animations.is_keypoints_on()
+            or self._keypoint_library is None
+            or self._animation is None
+            or self._shown_index is None
+            or self._keypoint_index is None
+        ):
+            return None
+        name, path = self._scene_frames[self._keypoint_index]
+        return path if name == self._animation.frames[self._shown_index].name else None
+
+    def _set_edit_folder(self, folder: Path | None) -> None:
+        """Another frame: Ctrl+Z must not change points that are not on screen."""
+        if folder != self._edit_folder:
+            self._edit_folder = folder
+            self._undo.clear()
+            self._moving = None
+            self.view.set_editable(False)
+            self.view.select(frozenset())
+
+    def _can_edit(self) -> bool:
+        return self._manual is not None and not self.is_playing()
+
+    def _update_editing(self) -> None:
+        on = self._can_edit()
+        if not on:
+            self._moving = None
+        if self.view.is_editable() != on:
+            self.view.set_editable(on)
+        self.animations.reset_keypoints_button.setEnabled(on and bool(self._manual.points))
+
+    def _on_dots_moved(self, moved: list[Dot], finished: bool) -> None:
+        if not self._can_edit() or self._image is None:
+            return
+        size = (self._image.width(), self._image.height())
+        points = {
+            dot.key: ManualPoint(dot.x, dot.y, None if dot.hidden is None else not dot.hidden)
+            for dot in moved
+        }
+        if finished:
+            self._change_manual(lambda manual: manual.with_points(points, size))
+        else:
+            self._moving = self._manual.with_points(points, size)
+            self._update_keypoints()
+
+    def _set_keypoints_visible(self, keys: frozenset[Key], visible: bool) -> None:
+        if self._image is None:
+            return
+        size = (self._image.width(), self._image.height())
+        points = {
+            dot.key: ManualPoint(dot.x, dot.y, visible)
+            for dot in self.view.keypoints()[0]
+            if dot.key in keys
+        }
+        self._change_manual(lambda manual: manual.with_points(points, size))
+
+    def _keypoint_menu(self, keys: frozenset[Key]) -> QMenu:
+        menu = QMenu(self)
+        menu.addAction("Visible", lambda: self._set_keypoints_visible(keys, True))
+        menu.addAction("Hidden", lambda: self._set_keypoints_visible(keys, False))
+        menu.addSeparator()
+        reset = menu.addAction(
+            "Reset", lambda: self._change_manual(lambda manual: manual.without(keys))
+        )
+        reset.setEnabled(self._manual is not None and not keys.isdisjoint(self._manual.points))
+        return menu
+
+    def _on_keypoint_menu(self, keys: frozenset[Key], where: QPoint) -> None:
+        if self._can_edit():
+            menu = self._keypoint_menu(keys)
+            menu.exec(where)
+            menu.deleteLater()
+
+    def reset_keypoints(self) -> None:
+        """R: ask, then take back every manual change in the frame shown."""
+        folder = self._edit_folder
+        if not self._can_edit() or not self._manual.points:
+            return
+        count = len(self._manual.points)
+        answer = QMessageBox.question(
+            self,
+            "Reset Keypoints",
+            f"Reset all manual changes of keypoints in {folder.name}?"
+            f" ({count} keypoint{'s' if count != 1 else ''})",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer == QMessageBox.StandardButton.Yes and folder == self._edit_folder:
+            self._change_manual(lambda manual: manual.without(manual.points))
+
+    def undo_keypoints(self) -> None:
+        """Ctrl+Z: the points as they were before the last change of the frame shown."""
+        if self._undo and self._can_edit() and self._moving is None:
+            before = self._undo[-1]
+            if self._save_manual(lambda _manual: before) is not None:
+                self._undo.pop()
+
+    def _change_manual(self, change: Callable[[Manual], Manual]) -> None:
+        before = self._save_manual(change)
+        if before is not None:
+            self._undo.append(before)
+
+    def _save_manual(self, change: Callable[[Manual], Manual]) -> Manual | None:
+        """Change the points of the frame shown and save them.
+
+        Returns those before, or ``None`` when nothing changed or could be saved. The file is
+        read again, so that one written meanwhile by something else is not lost.
+        """
+        self._moving = None
+        before, problem = None, ""
+        if self._can_edit():
+            try:
+                before = read_manual(self._edit_folder, self._edit_size)
+                after = change(before)
+                if after == before:
+                    before = None
+                else:
+                    write_manual(self._edit_folder, after)
+            except (ManualError, OSError) as error:
+                before, problem = None, f"Cannot save the keypoints: {error}"
+        self._update_keypoints()
+        if problem:
+            self._show_error(problem)
+        return before
 
     # --- zoom to an aircraft -----------------------------------------------------------
 
@@ -1344,6 +1521,10 @@ class MainWindow(QMainWindow):
             self._timer.stop()
             if self.master.is_playing():
                 self.master.set_playing(False)
+        if self._moving is not None:  # the points being dragged go back
+            self._moving = None
+            self._update_keypoints()
+        self._update_editing()
 
     def _on_tick(self) -> None:
         if self._animation is None or not self._animation.frames:
@@ -1694,10 +1875,10 @@ class MainWindow(QMainWindow):
     # --- keys ----------------------------------------------------------------------------
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
-        """Window-wide keys: arrows, A, D, S, M, 0 to 9, F1 to F6, Alt+S and Ctrl+Space, whatever
-        widget has the focus.
+        """Window-wide keys: arrows, A, D, S, M, 0 to 9, F1 to F6, Alt+S, Ctrl+Z and Ctrl+Space,
+        whatever widget has the focus.
 
-        Text fields keep the arrows and letters; popups and dialogs are left alone. While
+        Text fields keep the arrows, letters and Ctrl+Z; popups and dialogs are left alone. While
         Alt+S runs, Esc and these keys only stop it.
         """
         if event.type() != QEvent.Type.KeyPress or not isinstance(watched, QWidget):
@@ -1748,6 +1929,8 @@ class MainWindow(QMainWindow):
             return self.toggle_aircraft_layer
         if self._is_batch_key(event):
             return self.start_batch
+        if key == Qt.Key.Key_Z and modifiers == Qt.KeyboardModifier.ControlModifier:
+            return None if in_text_field else self.undo_keypoints
         digit = self._digit(event)
         if digit == 1 and modifiers == Qt.KeyboardModifier.ControlModifier:
             return self.view.actual_size  # where the menu's shortcut would need Shift

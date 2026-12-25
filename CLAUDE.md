@@ -21,6 +21,8 @@ airport code in an animation folder's name (`EGLL`, `FACT`, `GCRR`, `LKPR`, `LOW
 Rules that depend on the render's `scene.json` (including `random.weather_time` and what the
 filter asks of it) and the
 models' `keypoints-simple.json` and `mesh-simple.json` live only in `core/keypoints.py`; the
+name and shape of `keypoints2d-manual.json` (the points changed by hand) only in
+`core/manual_keypoints.py`; the
 name and shape of `tags.json` (the tags of an image) only in `core/tags.py`. The folder model stays
 universal, and the app must keep working on trees without these names (generic layer
 order, no prompts and Add disabled, the filter leaves out what lacks what it asks for, Show Keypoints and Mask draw nothing and say why).

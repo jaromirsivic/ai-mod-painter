@@ -289,6 +289,7 @@ class AnimationPanel(QWidget):
     models_folder_changed = Signal(object)  # Path or None
     keypoints_toggled = Signal(bool)
     select_keypoints_clicked = Signal()
+    reset_keypoints_clicked = Signal()
     rectangle_toggled = Signal(bool)
     filter_clicked = Signal()
 
@@ -378,9 +379,17 @@ class AnimationPanel(QWidget):
         self.keypoints_button.setToolTip(
             "While pressed, the keypoints of every aircraft in the frame's scene.json are drawn:\n"
             "green = visible, orange = hidden by the aircraft, gray = not known,\n"
-            "red = outside the image (zoom out to see it)"
+            "red = outside the image (zoom out to see it).\n"
+            "Drag a point, or a rectangle around several; the right button sets the visibility"
         )
         self.keypoints_button.toggled.connect(self.keypoints_toggled)
+        self.reset_keypoints_button = QPushButton("R")
+        self.reset_keypoints_button.setToolTip(
+            "Take back all manual changes of the keypoints in the frame shown"
+        )
+        self.reset_keypoints_button.setFixedWidth(30)
+        self.reset_keypoints_button.setEnabled(False)
+        self.reset_keypoints_button.clicked.connect(self.reset_keypoints_clicked)
         self.select_keypoints_button = QPushButton("…")
         self.select_keypoints_button.setToolTip(
             "Choose which keypoints are drawn and make polygons of them"
@@ -391,6 +400,7 @@ class AnimationPanel(QWidget):
         keypoints_row = QHBoxLayout()
         keypoints_row.setSpacing(4)
         keypoints_row.addWidget(self.keypoints_button, 1)
+        keypoints_row.addWidget(self.reset_keypoints_button)
         keypoints_row.addWidget(self.select_keypoints_button)
 
         self._list = QListWidget()

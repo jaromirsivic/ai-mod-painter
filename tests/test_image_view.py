@@ -259,3 +259,206 @@ def test_a_polygon_wholly_off_the_screen_draws_nothing(view):
     away = ring((-9000, 0), (-8000, 0), (-8000, 100))
     view.set_keypoints([], [], polygons=[Polygon(away, RED, HALF_BLUE)])
     assert screen_colors(view, (836, 470)) == [(0, 0, 0)]
+
+
+# --- editing keypoints ----------------------------------------------------------------------
+
+LEFT, RIGHT = Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton
+MIDDLE = Qt.MouseButton.MiddleButton
+CTRL = Qt.KeyboardModifier.ControlModifier
+
+
+def key(name):
+    return ("aircraft-1", name)
+
+
+def dot(name, x, y, number=0):
+    return Dot(x, y, False, key=key(name), number=number)
+
+
+def mouse(view, kind, pos, button=LEFT, modifiers=Qt.KeyboardModifier.NoModifier):
+    kinds = QMouseEvent.Type
+    kind = {
+        "press": kinds.MouseButtonPress,
+        "move": kinds.MouseMove,
+        "release": kinds.MouseButtonRelease,
+        "double": kinds.MouseButtonDblClick,
+    }[kind]
+    where = QPointF(view.viewport().mapToGlobal(QPointF(pos)))
+    event = QMouseEvent(kind, QPointF(pos), where, button, button, modifiers)
+    QApplication.sendEvent(view.viewport(), event)
+
+
+def click(view, pos, button=LEFT, modifiers=Qt.KeyboardModifier.NoModifier):
+    mouse(view, "press", pos, button, modifiers)
+    mouse(view, "release", pos, button, modifiers)
+
+
+def place(view, x, y):
+    return view.viewportTransform().map(QPointF(x, y))
+
+
+@pytest.fixture
+def editor(view):
+    """The view with two dots; ``moves`` and ``menus`` collect what it asks for."""
+    view.set_zoom(2.0)
+    view.set_keypoints([dot("A", 836.0, 470.0), dot("B", 876.0, 470.0, 1)], [])
+    view.set_editable(True)
+    view.moves, view.menus = [], []
+    view.dots_moved.connect(lambda dots, done: view.moves.append((dots, done)))
+    view.menu_requested.connect(lambda keys, _pos: view.menus.append(keys))
+    return view
+
+
+@pytest.mark.parametrize("zoom", [0.5, 2.0, 21.0])
+def test_a_dot_is_dragged_by_the_way_of_the_mouse(editor, zoom):
+    editor.set_zoom(zoom, editor.viewport().rect().center())
+    centre = editor.mapFromScene(836, 470)
+    before = place(editor, 0, 0)
+    grab = place(editor, 836, 470) + QPointF(4, -3)  # beside its middle: it must not jump
+    assert editor.viewport().rect().contains(centre)
+    mouse(editor, "press", grab)
+    mouse(editor, "move", grab + QPointF(30.5, 10))
+    mouse(editor, "release", grab + QPointF(41, 10))
+    assert [done for _dots, done in editor.moves] == [False, True]
+    ((moved,), _done) = editor.moves[-1]
+    assert moved.key == key("A") and moved.hidden is False
+    assert (moved.x, moved.y) == (
+        pytest.approx(836 + 41 / zoom),
+        pytest.approx(470 + 10 / zoom),
+    )
+    assert editor.selected() == {key("A")}
+    assert place(editor, 0, 0) == before  # the image stays
+
+
+def test_a_click_selects_without_moving(editor):
+    at = place(editor, 836, 470)
+    mouse(editor, "press", at)
+    mouse(editor, "move", at + QPointF(2, 0))
+    mouse(editor, "release", at + QPointF(2, 0))
+    assert editor.moves == [] and editor.selected() == {key("A")}
+    click(editor, at + QPointF(-60, 0))
+    assert editor.selected() == set()
+
+
+def test_of_dots_on_each_other_the_first_of_the_file_is_taken(editor):
+    editor.set_keypoints(
+        [dot("C", 836.0, 470.0, 7), dot("A", 836.0, 470.0, 3), dot("near", 838.0, 470.0, 1)], []
+    )
+    click(editor, place(editor, 836, 470))
+    assert editor.selected() == {key("A")}
+    click(editor, place(editor, 838, 470))
+    assert editor.selected() == {key("near")}
+
+
+def test_a_rectangle_selects_and_the_selected_dots_move_together(editor):
+    start, end = place(editor, 890, 480), place(editor, 820, 460)
+    mouse(editor, "press", start)
+    mouse(editor, "move", end)
+    assert screen_colors(editor, (850, 465))[0][0] > 15  # the rectangle is drawn
+    mouse(editor, "release", end)
+    assert editor.selected() == {key("A"), key("B")} and editor.moves == []
+
+    drag(editor, place(editor, 876, 470).toPoint(), place(editor, 866, 490).toPoint())
+    dots, done = editor.moves[-1]
+    assert done and [(d.key[1], d.x, d.y) for d in dots] == [
+        ("A", pytest.approx(826), pytest.approx(490)),
+        ("B", pytest.approx(866), pytest.approx(490)),
+    ]
+
+
+def test_ctrl_adds_dots_and_takes_them_away(editor):
+    a, b = place(editor, 836, 470), place(editor, 876, 470)
+    click(editor, a)
+    click(editor, b, modifiers=CTRL)
+    assert editor.selected() == {key("A"), key("B")}
+    click(editor, a, modifiers=CTRL)
+    assert editor.selected() == {key("B")}
+    click(editor, a + QPointF(-60, 0), modifiers=CTRL)  # beside the dots nothing is lost
+    assert editor.selected() == {key("B")}
+    mouse(editor, "press", a - QPointF(20, 20), modifiers=CTRL)
+    mouse(editor, "release", a + QPointF(20, 20), modifiers=CTRL)
+    assert editor.selected() == {key("A"), key("B")}
+
+
+def test_the_right_button_asks_for_a_menu_for_the_selected_dots(editor):
+    a, b = place(editor, 836, 470), place(editor, 876, 470)
+    mouse(editor, "press", a, RIGHT)
+    assert editor.menus == []  # only when it is up again
+    mouse(editor, "release", a + QPointF(6, 1), RIGHT)
+    assert editor.menus == [{key("A")}]
+    click(editor, b, modifiers=CTRL)
+    click(editor, a, RIGHT)
+    assert editor.menus[-1] == {key("A"), key("B")}
+    click(editor, a + QPointF(-60, 0), RIGHT)
+    assert len(editor.menus) == 2 and editor.moves == []
+
+
+def test_the_middle_button_pans_also_while_editing(editor):
+    a, before = place(editor, 836, 470), place(editor, 0, 0)
+    mouse(editor, "press", a, MIDDLE)
+    mouse(editor, "move", a + QPointF(20, 10), MIDDLE)
+    mouse(editor, "release", a + QPointF(20, 10), MIDDLE)
+    assert place(editor, 0, 0) - before == QPointF(20, 10)
+    assert editor.moves == [] and editor.selected() == set()
+
+
+def test_zooming_during_a_drag_keeps_the_dot_at_the_mouse(editor):
+    a = place(editor, 836, 470)
+    mouse(editor, "press", a)
+    mouse(editor, "move", a + QPointF(40, 0))
+    wheel(editor, (a + QPointF(40, 0)).toPoint(), 4)
+    mouse(editor, "release", a + QPointF(40, 0))
+    ((moved,), _done) = editor.moves[-1]
+    assert (moved.x, moved.y) == (pytest.approx(856, abs=0.5), pytest.approx(470, abs=0.5))
+
+
+def test_a_second_quick_press_drags_too(editor):
+    a = place(editor, 836, 470)
+    mouse(editor, "double", a)
+    mouse(editor, "release", a + QPointF(20, 0))
+    assert editor.moves[-1][1] is True
+
+
+def test_a_drag_whose_release_got_lost_ends_with_the_next_move_or_press(editor):
+    a = place(editor, 836, 470)
+    mouse(editor, "press", a)
+    mouse(editor, "move", a + QPointF(20, 0))
+    hover(editor, (a + QPointF(30, 0)).toPoint())
+    hover(editor, (a + QPointF(40, 0)).toPoint())
+    assert [done for _dots, done in editor.moves] == [False, True]
+    mouse(editor, "press", a)
+    mouse(editor, "move", a + QPointF(20, 0))
+    click(editor, a + QPointF(-60, 0))
+    assert [done for _dots, done in editor.moves] == [False, True, False, True]
+
+
+def test_without_editing_the_left_button_pans_and_dots_without_a_key_stay(editor):
+    a, before = place(editor, 836, 470), place(editor, 0, 0)
+    editor.set_editable(False)
+    drag(editor, a.toPoint(), a.toPoint() + QPoint(20, 10))
+    click(editor, place(editor, 836, 470), RIGHT)
+    assert place(editor, 0, 0) - before == QPointF(20, 10)
+    editor.set_editable(True)
+    editor.set_keypoints([Dot(836.0, 470.0, False)], [])
+    click(editor, place(editor, 836, 470))
+    assert editor.moves == editor.menus == [] and editor.selected() == set()
+
+
+def test_switching_editing_off_stops_a_drag(editor):
+    a = place(editor, 836, 470)
+    mouse(editor, "press", a)
+    mouse(editor, "move", a + QPointF(20, 0))
+    editor.set_editable(False)
+    mouse(editor, "release", a + QPointF(20, 0))
+    assert [done for _dots, done in editor.moves] == [False]
+
+
+def test_a_selected_dot_has_a_white_ring_and_leaves_with_its_dot(editor):
+    ring_at = (836 + 7 / 2, 470)
+    before = screen_colors(editor, ring_at)[0]
+    editor.select(frozenset({key("A"), key("gone")}))
+    assert editor.selected() == {key("A")}
+    assert min(screen_colors(editor, ring_at)[0]) > 180 > max(before)
+    editor.set_keypoints([dot("B", 876.0, 470.0)], [])
+    assert editor.selected() == set()
