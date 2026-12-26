@@ -5,6 +5,9 @@ for each of them::
 
     [{"name": "grade", "value": 1}, {"name": "grade", "value": 3}]
 
+The tags 1 to 3 are also the grades of an image, which ``tagging.py`` gives to those without one.
+The tag 4 beside a grade says that the agent was not sure of it.
+
 Entries the app does not know are kept. The file goes away with its last entry. A file that is
 not such a list is never overwritten.
 """
@@ -20,6 +23,10 @@ from ai_mod_painter.core.library import natural_key
 TAGS_NAME = "tags.json"
 ENTRY_NAME = "grade"
 TAGS = range(1, 10)
+GRADES = range(1, 4)
+"""The tags that say how well the photo fits the render; see the README."""
+UNSURE = 4
+"""The tag beside a grade the agent was not sure of."""
 
 Tags = frozenset[int]
 
@@ -82,6 +89,22 @@ def toggle_tag(folder: Path, tag: int) -> Tags:
     tags = _tags_of(entries) ^ {tag}
     _write_tags(folder, entries, tags)
     return tags
+
+
+def add_grade(folder: Path, grade: int, *, sure: bool = True) -> bool:
+    """Give the image a grade, unless it has one; ``False`` when it has and nothing changed.
+
+    One that is not sure comes with the tag ``UNSURE``. Its other tags stay.
+    Written and raises like ``toggle_tag``.
+    """
+    if grade not in GRADES:
+        raise ValueError(f"no such grade: {grade}")
+    entries = _read_entries(folder)
+    tags = _tags_of(entries)
+    if not tags.isdisjoint(GRADES):
+        return False
+    _write_tags(folder, entries, tags | {grade} | (set() if sure else {UNSURE}))
+    return True
 
 
 def clear_tags(folder: Path) -> Tags:

@@ -469,6 +469,42 @@ content is not overwritten: the status line says so. With several images in an a
 its own tags, and the row shows those of the first tagged image. On Windows the top row of a Czech
 keyboard works without Shift too (`+ ě š č ř ž ý á í é`).
 
+### Grading by an agent
+
+The tags **1** to **3** are also grades. They say how well the aircraft in `render-photo.png` still
+fits `render.png`, and with it the keypoints:
+
+| Tag | Meaning |
+|---|---|
+| **1** | It fits. A shift that is small for the size of the aircraft is fine. |
+| **2** | It is beside its place, or has a small made-up detail. |
+| **3** | It cannot be used: most of the aircraft is outside the image, or a part of it is made up. |
+
+An image with several aircraft gets the worst of their grades. When the agent hesitated between two
+grades, the image gets the better one and the tag **4** beside it: tick 4 in the [filter](#filter) to go
+through them, and press **4** to take it away once you have decided. `prompt_queue/tag_prompt.md` is a
+prompt for an agent (Claude Code) that gives these tags: tell it to follow that file. It asks for one
+of the saved filters and grades the images of it that have none of the three tags. The folder
+`prompt_queue` is not in the repository, so neither is the prompt.
+The agent uses these commands, which read the folders and filters from the settings of the app and
+print JSON:
+
+```
+uv run python -m ai_mod_painter.tagging filters
+uv run python -m ai_mod_painter.tagging prepare --filter my_filter
+uv run python -m ai_mod_painter.tagging apply --out <the folder prepare printed>
+```
+
+- `prepare` makes a picture of every aircraft: the render, the photo, the photo with the outline from
+  `render_aircraft.png`, and the whole photo. It measures how far the whole aircraft moved and how many
+  of its points lie in the image, and writes batches of 24 images into
+  `prompt_queue/tagging/<date and time>/`. An image it cannot compare is named with the reason.
+- `apply` checks the results of the agents and writes the tags, 4 included. An image that has a grade by then
+  keeps it, and so do all other tags. `applied.json` in the same folder lists what was written, with
+  the reasons. Press **Reload** in the app to see the new tags.
+- `prepare --check` takes the images that already have a grade, without telling it. `apply` then
+  lists the differences and writes nothing. The ten examples in `assets/tag_examples` are left out.
+
 ### Shortcuts
 
 | Key | Action |

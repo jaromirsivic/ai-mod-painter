@@ -379,6 +379,30 @@ def read_scene_facts(frame_folder: Path) -> SceneFacts | None:
     return SceneFacts(aircraft, aircraft[main] if main is not None else None, time)
 
 
+def aircraft_in_image(
+    frame_folder: Path, library: KeypointLibrary, image_size: tuple[int, int]
+) -> list[tuple[Box, float]]:
+    """The box of every aircraft that reaches into the image, in the order of the scene.
+
+    In pixels of an image of ``image_size``, each with the share of its points that lie in the
+    image. Raises ``KeypointError`` for files that cannot be used, also of a single model, and
+    without a scene.
+    """
+    scene = read_scene(frame_folder)
+    if scene is None:
+        raise KeypointError(f"no {SCENE_FILE}")
+    found = []
+    for aircraft in scene.aircraft:
+        alone = replace(scene, aircraft=[aircraft])
+        projection = project(alone, library, image_size, find_hidden=False)
+        if projection.notes:
+            raise KeypointError(projection.notes[0])
+        if projection.boxes and projection.boxes[0].reaches_into(image_size):
+            inside = sum(not dot.outside for dot in projection.dots) / len(projection.dots)
+            found.append((projection.boxes[0], inside))
+    return found
+
+
 def main_aircraft_size(frame_folder: Path, library: KeypointLibrary) -> tuple[int, int] | None:
     """Width and height in pixels of the box of the main aircraft within the image.
 

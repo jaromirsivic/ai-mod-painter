@@ -8,10 +8,8 @@ from pathlib import Path
 from PySide6.QtCore import QStandardPaths
 from PySide6.QtWidgets import QApplication
 
-from ai_mod_painter import APP_NAME, __version__
+from ai_mod_painter import APP_NAME, ORGANIZATION, __version__
 from ai_mod_painter.ui.main_window import MainWindow
-
-ORGANIZATION = "ai-mod-painter"
 
 
 def main(argv: list[str] | None = None) -> int:
