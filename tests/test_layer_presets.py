@@ -179,15 +179,15 @@ def frame_with(*names: str) -> Frame:
     return Frame("frame0", Path("frame0"), {layer_key(n): Path("frame0") / n for n in names})
 
 
-def test_cycle_shows_the_photo_and_the_render_without_and_then_with_keypoints():
+def test_cycle_shows_the_render_and_the_photo_without_and_then_with_keypoints():
     assert [(phase.layer, phase.keypoints) for phase in CYCLE] == [
-        (PHOTO_LAYER, False),
         (RENDER_LAYER, False),
-        (RENDER_LAYER, True),
+        (PHOTO_LAYER, False),
         (PHOTO_LAYER, True),
+        (RENDER_LAYER, True),
     ]
     frame = frame_with("render.png", "render-photo.png", "render_scene.png")
-    assert cycle_layers(frame) == [PHOTO_LAYER, RENDER_LAYER]
+    assert cycle_layers(frame) == [RENDER_LAYER, PHOTO_LAYER]
     assert [cycle_phase(frame, i) for i in range(4)] == [0, 1, 2, 3]
     assert [next_cycle_phase(frame, i) for i in range(4)] == [1, 2, 3, 0]
 
@@ -195,10 +195,10 @@ def test_cycle_shows_the_photo_and_the_render_without_and_then_with_keypoints():
 def test_cycle_leaves_out_the_phases_whose_image_is_missing():
     render, photo = frame_with("render.png"), frame_with("Render-Photo.PNG")
     assert cycle_layers(render) == [RENDER_LAYER] and cycle_layers(photo) == [PHOTO_LAYER]
-    assert [cycle_phase(render, i) for i in range(4)] == [1, 1, 2, 2]
-    assert (next_cycle_phase(render, 1), next_cycle_phase(render, 2)) == (2, 1)
-    assert [cycle_phase(photo, i) for i in range(4)] == [0, 0, 3, 3]
-    assert (next_cycle_phase(photo, 0), next_cycle_phase(photo, 3)) == (3, 0)
+    assert [cycle_phase(render, i) for i in range(4)] == [0, 0, 3, 3]
+    assert (next_cycle_phase(render, 0), next_cycle_phase(render, 3)) == (3, 0)
+    assert [cycle_phase(photo, i) for i in range(4)] == [1, 1, 2, 2]
+    assert (next_cycle_phase(photo, 1), next_cycle_phase(photo, 2)) == (2, 1)
     other = frame_with("a.png")
     assert cycle_layers(other) == [] and cycle_phase(other, 2) is None
     assert next_cycle_phase(other, 2) == 2

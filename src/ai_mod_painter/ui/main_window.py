@@ -19,12 +19,12 @@ F1 to F5 (the buttons in the bar) zoom to an aircraft of the frame shown, F1 to 
 F6 to all of them together, and do it again for every new frame while pressed. The mouse can
 change the zoom until then.
 
-Cycle in the layers panel shows the photo and the render by turns, half a second each, first
-without and then with the keypoints (``CYCLE`` in ``core/layer_presets.py``). Both images and the
-keypoints are made once for a frame; the timer only swaps them, so the frame counts as shown all
-the time. C pauses it, and only then, with the keypoints on screen, can they be changed. It goes
-on in the next animation, and nothing is left of it afterwards: Show Keypoints and Show rectangle
-get back what they were.
+Cycle in the layers panel shows the render and the photo by turns, a second each without the
+keypoints and then half a second each with them (``CYCLE`` in ``core/layer_presets.py``). Both
+images and the keypoints are made once for a frame; the timer only swaps them, so the frame counts
+as shown all the time. C pauses it, and only then, with the keypoints on screen, can they be
+changed. It goes on in the next animation, and nothing is left of it afterwards: Show Keypoints
+and Show rectangle get back what they were.
 
 1 to 9 switch the tags of the image shown on and off, 0 takes them all away (``core/tags.py``).
 Unlike after D and S the animation stays selected: an image can get several.
@@ -199,8 +199,9 @@ FPS = 10
 FRAME_INTERVAL_MS = 1000 // FPS
 MASK_BLINK_MS = 500
 """How long Mask 2 shows the mask, and then the image without it."""
-CYCLE_MS = 500
-"""How long each phase of Cycle lasts."""
+CYCLE_PLAIN_MS = 1000
+CYCLE_KEYPOINTS_MS = 500
+"""How long a phase of Cycle lasts without and with the keypoints."""
 BOXES_NAMED = 3
 """Of more rectangles than this the status line only counts the rest."""
 PREFETCH_IDLE = 3  # frames on each side of the current one
@@ -381,7 +382,7 @@ class MainWindow(QMainWindow):
         self._cycle: _Cycle | None = None
         self._cycle_timer = QTimer(self)
         self._cycle_timer.setTimerType(Qt.TimerType.PreciseTimer)
-        self._cycle_timer.setInterval(CYCLE_MS)
+        self._cycle_timer.setSingleShot(True)  # every phase starts it for its own time
         self._cycle_timer.timeout.connect(self._on_cycle_tick)
         self._focus_token = 0
         """Changes with every composed image; results of earlier ones are dropped."""
@@ -912,11 +913,15 @@ class MainWindow(QMainWindow):
         else:
             self.view.select(frozenset())
             if not cycle.fresh:
-                self._cycle_timer.start()
+                self._start_phase_timer()
             if self._moving is not None:  # the points being dragged go back
                 self._moving = None
                 self._update_keypoints()
         self._update_editing()
+
+    def _start_phase_timer(self) -> None:
+        with_keypoints = CYCLE[self._cycle.phase].keypoints
+        self._cycle_timer.start(CYCLE_KEYPOINTS_MS if with_keypoints else CYCLE_PLAIN_MS)
 
     def _phase(self) -> CyclePhase | None:
         """What Cycle shows of the frame on screen; ``None`` without any of its images."""
@@ -927,13 +932,17 @@ class MainWindow(QMainWindow):
 
     def _on_cycle_tick(self) -> None:
         """The next phase of the frame on screen, also while another one is still decoding."""
-        if self._cycle is None or self._animation is None or self._shown_index is None:
+        if self._cycle is None:
             return
-        frame = self._animation.frames[self._shown_index]
-        number = cycle_phase(frame, self._cycle.phase)
-        if number is None:
+        frame = number = None
+        if self._animation is not None and self._shown_index is not None:
+            frame = self._animation.frames[self._shown_index]
+            number = cycle_phase(frame, self._cycle.phase)
+        if number is None:  # nothing to change now: look again after the same time
+            self._start_phase_timer()
             return
         self._cycle.phase = next_cycle_phase(frame, number)
+        self._start_phase_timer()
         self._show_phase()
         if self._unmasked is not None:  # with its own mask: that of the next frame may be made
             self._unmasked = (self._image_to_show(), self._unmasked[1])
@@ -1550,7 +1559,7 @@ class MainWindow(QMainWindow):
         if self._cycle is not None and self._cycle.fresh:
             self._cycle.fresh = False
             if not self._cycle.paused:
-                self._cycle_timer.start()
+                self._start_phase_timer()
         self._update_aircraft()
         if image is not None:
             follow = self.master.aircraft() is not None and frame.path != self._zoomed_frame

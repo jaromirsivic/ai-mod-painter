@@ -14,8 +14,9 @@ Default, bottom first:
 5. every other layer in the library's default order; a layer whose name contains
    ``aircraft`` gets R on and eye off, the others eye on and R off.
 
-Cycle shows ``render-photo.png`` and ``render.png`` by turns, each alone, first without and then
-with the keypoints (:data:`CYCLE`). A phase whose image a frame does not have is left out.
+Cycle shows ``render.png`` and ``render-photo.png`` without the keypoints, then the photo and the
+render with them, each image alone (:data:`CYCLE`). A phase whose image a frame does not have is
+left out.
 
 Ctrl+Space shows or hides ``render_aircraft.png`` (:data:`AIRCRAFT_LAYER`).
 
@@ -60,10 +61,10 @@ class CyclePhase:
 
 
 CYCLE = (
-    CyclePhase(PHOTO_LAYER, keypoints=False),
     CyclePhase(RENDER_LAYER, keypoints=False),
-    CyclePhase(RENDER_LAYER, keypoints=True),
+    CyclePhase(PHOTO_LAYER, keypoints=False),
     CyclePhase(PHOTO_LAYER, keypoints=True),
+    CyclePhase(RENDER_LAYER, keypoints=True),
 )
 """The phases of Cycle in their order; the first one follows the last one."""
 

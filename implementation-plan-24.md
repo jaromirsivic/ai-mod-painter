@@ -4,7 +4,10 @@ Zdroj: nahrávka Watch Me `20261225-235513` (3:10, celá) z 2026-12-25,
 doplněná o odpovědi na otevřené otázky (klávesa C).
 Stav: **schválený a implementovaný 2026-12-26**.
 
-Výsledek: na kopiích dvou skutečných animací (`2026-12-06-07-58-45` a `07-59-03-EGLL-approach`) proběhly čtyři fáze
+Změna 2026-12-26 po první verzi (commit `bbc4567`): jiné pořadí fází a fáze bez bodů trvají vteřinu.
+Tabulka a kroky níže už popisují nový stav.
+
+Výsledek první verze: na kopiích dvou skutečných animací (`2026-12-06-07-58-45` a `07-59-03-EGLL-approach`) proběhly čtyři fáze
 ve správném pořadí po 495 až 504 ms a přepnutí trvalo asi 3 ms. V pauze ve fázi 3 i 4 fungoval výběr všech
 52 bodů, jejich posun a Ctrl+Z, ve fázi 3 i R. Zkouška běžela v okně mimo obrazovku se simulovanou myší a klávesami, ručně
 v aplikaci to vyzkoušené není.
@@ -18,16 +21,16 @@ combo box by roztáhl celý panel vrstev.
 2. **Ctrl+A** vybere všechny body všech letadel ve snímku.
 3. Ručně změněný bod bude blikat rychleji, barva se změní **každou půlvteřinu**.
 4. Klávesa **R** udělá totéž co tlačítko **R** vedle Show Keypoints, včetně dotazu.
-5. V combo boxu vedle nadpisu Layers přibude za Custom položka **Cycle**. Každou půlvteřinu přepne pohled:
+5. V combo boxu vedle nadpisu Layers přibude za Custom položka **Cycle**. Střídá čtyři pohledy:
 
-| Fáze | Obrázek | Keypoints | Rectangle |
-|---|---|---|---|
-| 1 | jen `render-photo.png` | ne | ne |
-| 2 | jen `render.png` | ne | ne |
-| 3 | jen `render.png` | **ano** | ne |
-| 4 | jen `render-photo.png` | **ano** | ne |
+| Fáze | Obrázek | Keypoints | Rectangle | Trvá |
+|---|---|---|---|---|
+| 1 | jen `render.png` | ne | ne | 1 s |
+| 2 | jen `render-photo.png` | ne | ne | 1 s |
+| 3 | jen `render-photo.png` | **ano** | ne | 0,5 s |
+| 4 | jen `render.png` | **ano** | ne | 0,5 s |
 
-Po fázi 4 následuje zase fáze 1. Celé kolo trvá 2 vteřiny.
+Po fázi 4 následuje zase fáze 1. Celé kolo trvá 3 vteřiny.
 
 6. Klávesa **C** Cycle pozastaví a dalším stiskem zase rozjede. Když se zastaví ve fázi 3 nebo 4, kdy jsou
    body vidět, dají se body **upravovat**.
@@ -96,7 +99,7 @@ Původně zmíněné nové tlačítko (1:01) se dělat nebude, v 1:07 ho nahradi
 
 ### 7. Běh cyklu: `ui/main_window.py`
 
-- Časovač po 500 ms. Výběr Cycle začne fází 1, až když jsou oba obrázky načtené.
+- Časovač: 1000 ms ve fázi bez bodů, 500 ms ve fázi s body. Výběr Cycle začne fází 1, až když jsou oba obrázky načtené.
 - Otevření jiné animace Cycle nevypne, běžící cyklus v ní začne zase fází 1. Dnešní návrat na Default platí
   dál jen pro Custom.
 - Oba obrázky i body se připraví předem a časovač je jen prohazuje. Nesmí při každé fázi znovu načítat snímek:
@@ -114,8 +117,8 @@ Původně zmíněné nové tlačítko (1:01) se dělat nebude, v 1:07 ho nahradi
 
 ### 8. Pozastavení klávesou C: `ui/main_window.py`, `ui/layers_panel.py`
 
-- **C** zastaví cyklus v právě zobrazené fázi, další **C** ho rozjede. Zobrazená fáze pak trvá ještě půl
-  vteřiny a pokračuje se další.
+- **C** zastaví cyklus v právě zobrazené fázi, další **C** ho rozjede. Zobrazená fáze pak trvá ještě
+  celou svou dobu a pokračuje se další.
 - **Pozastaveno ve fázi 3 nebo 4:** body jdou upravovat stejně jako mimo Cycle, tedy myší, nabídkou pravého
   tlačítka, Ctrl+A, R (klávesa i tlačítko) a Ctrl+Z. Změněné body dál blikají.
 - **Pozastaveno ve fázi 1 nebo 2:** obrázek stojí, body nejsou vidět a upravovat není co.
@@ -133,7 +136,7 @@ Původně zmíněné nové tlačítko (1:01) se dělat nebude, v 1:07 ho nahradi
 ### 9. Cycle s Camera focus a maskou: `ui/main_window.py`
 
 - Se zapnutým Camera focus se rozostří oba obrázky předem a výsledek se drží, dokud se nezmění snímek nebo
-  posuvník. Jinak by se každou půlvteřinu počítal znovu.
+  posuvník. Jinak by se v každé fázi počítal znovu.
 - Maska se řídí svým tlačítkem jako dosud. Když je zapnutá, kreslí se přes všechny fáze.
 - **Ověření:** test, že se rozostření počítá pro každý obrázek jen jednou, a test s Mask a Mask 2.
 
@@ -158,7 +161,7 @@ Původně zmíněné nové tlačítko (1:01) se dělat nebude, v 1:07 ho nahradi
   schválení zrušit půjde jen myší na palec.
 - **Souběh dvou časovačů:** blikání bodu a Cycle mají stejný rytmus. Změněný bod bude ve fázi 3 nejspíš ve
   své barvě a ve fázi 4 fialový.
-- **Trefit fázi s body:** jsou vidět vteřinu v kuse ze dvou (fáze 3 a 4), takže C stačí stisknout během ní.
+- **Trefit fázi s body:** jsou vidět vteřinu v kuse ze tří (fáze 3 a 4), takže C stačí stisknout během ní.
   Kdo ji mine, stiskne C ještě dvakrát.
 - **Největší zásah jsou kroky 7 a 8**, protože sahají na zobrazování snímku. Hlídají je stávající
   testy vrstev, masky, rozostření a přehrávání.

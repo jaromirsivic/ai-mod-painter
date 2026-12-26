@@ -72,7 +72,7 @@ Defaults and rules:
 - **Custom:** any change of the eye, R or the order switches the combo to Custom.
   Choosing Default applies the preset again. Opening another animation always returns
   to Default; Ctrl+R and Reload keep the set-up of the open animation.
-- **Cycle:** shows the photo and the render by turns, see [Cycle](#cycle).
+- **Cycle:** shows the render and the photo by turns, see [Cycle](#cycle).
 - **Canvas size:** the bottom-most layer present in a frame gives the size. Other
   layers are stretched to it.
 - **Switching animations:** playback keeps running. With **Photo** pressed the
@@ -373,15 +373,15 @@ The mask stays sharp with the camera focus on, and keypoints are drawn over it.
 
 ### Cycle
 
-**Cycle** in the combo next to Layers compares the photo with the render and both with the keypoints.
-It shows one image alone, half a second each time, again and again:
+**Cycle** in the combo next to Layers compares the render with the photo and both with the keypoints.
+It shows one image alone, again and again, longer without the keypoints:
 
-| | Image | Keypoints |
-|---|---|---|
-| 1 | `render-photo.png` | no |
-| 2 | `render.png` | no |
-| 3 | `render.png` | yes |
-| 4 | `render-photo.png` | yes |
+| | Image | Keypoints | Lasts |
+|---|---|---|---|
+| 1 | `render.png` | no | 1 s |
+| 2 | `render-photo.png` | no | 1 s |
+| 3 | `render-photo.png` | yes | 0.5 s |
+| 4 | `render.png` | yes | 0.5 s |
 
 - The eyes and **Show Keypoints** show the phase on screen. Show Keypoints and Show rectangle cannot be
   pressed meanwhile; afterwards they are what they were before.

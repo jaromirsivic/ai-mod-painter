@@ -3332,7 +3332,7 @@ def test_r_asks_like_the_button_and_only_with_something_to_reset(qtbot, editing,
 # --- cycle ----------------------------------------------------------------------------------
 
 PHOTO, RENDER = GREEN, BLUE
-PHASES = [(PHOTO, False), (RENDER, False), (RENDER, True), (PHOTO, True)]
+PHASES = [(RENDER, False), (PHOTO, False), (PHOTO, True), (RENDER, True)]
 
 
 def cycle_tree(make_tree, *names, frames=1, without=(), extra=None):
@@ -3353,10 +3353,10 @@ def pick_mode(qtbot, window, mode):
     """The user picks it in the combo box; the time of Cycle goes by hand from there."""
     combo = window.layers.mode_combo
     index = combo.findData(mode)
+    window._start_phase_timer = lambda: window._cycle_timer.start(10**6)
     combo.setCurrentIndex(index)
     combo.activated.emit(index)
     shown(qtbot, window)
-    window._cycle_timer.setInterval(10**6)
 
 
 @pytest.fixture
@@ -3406,17 +3406,21 @@ def test_cycle_shows_its_four_phases_again_and_again(cycling):
     assert cycling.layers.mode() == CYCLE_MODE
 
 
-def test_each_phase_of_cycle_lasts_half_a_second(qtbot, window, make_tree, models_dir):
+def test_a_phase_of_cycle_lasts_a_second_and_with_keypoints_half_of_it(
+    qtbot, window, make_tree, models_dir
+):
     window.animations.set_models_folder(models_dir)
     open_first(qtbot, window, cycle_tree(make_tree))
     index = window.layers.mode_combo.findData(CYCLE_MODE)
     window.layers.mode_combo.setCurrentIndex(index)
     window.layers.mode_combo.activated.emit(index)
     times = [time.perf_counter()]
-    for expected in PHASES[1:]:
-        qtbot.waitUntil(lambda want=expected: phase(window) == want, timeout=2000)
+    for expected in (*PHASES[1:], PHASES[0]):
+        qtbot.waitUntil(lambda want=expected: phase(window) == want, timeout=3000)
         times.append(time.perf_counter())
-    assert all(0.35 < b - a < 0.8 for a, b in zip(times, times[1:], strict=False))
+    lasted = [b - a for a, b in zip(times, times[1:], strict=False)]
+    assert all(0.85 < seconds < 1.3 for seconds in lasted[:2])
+    assert all(0.35 < seconds < 0.8 for seconds in lasted[2:])
 
 
 def test_leaving_cycle_gives_the_layers_and_the_buttons_back(qtbot, window, make_tree, models_dir):
@@ -3432,10 +3436,10 @@ def test_leaving_cycle_gives_the_layers_and_the_buttons_back(qtbot, window, make
     custom = window.layers.states()
 
     pick_mode(qtbot, window, CYCLE_MODE)
-    assert phase(window) == PHASES[0]
+    assert phase(window) == PHASES[0]  # in its own colors, not red
     assert not takes_clicks(panel.keypoints_button) and not panel.rectangle_button.isEnabled()
     tick(window)
-    assert phase(window) == PHASES[1]  # in its own colors, not red
+    assert phase(window) == PHASES[1]
     pick_mode(qtbot, window, CYCLE_MODE)  # again: from the start, and nothing is forgotten
     assert phase(window) == PHASES[0]
     pick_mode(qtbot, window, CUSTOM_MODE)
@@ -3462,7 +3466,7 @@ def test_cycle_leaves_show_keypoints_off_when_it_was(qtbot, cycling):
 
 
 def test_a_click_on_an_eye_ends_cycle_with_what_was_on_screen(qtbot, cycling):
-    tick(cycling)
+    tick(cycling, 4)
     cycling.layers.toggle_visible("render.z.png")
     shown(qtbot, cycling)
     assert cycling.layers.mode() == CUSTOM_MODE and not cycling._cycle_timer.isActive()
@@ -3475,7 +3479,7 @@ def test_moving_a_layer_ends_cycle(qtbot, cycling):
     cycling.layers.move_to_row("render.png", 0)
     qtbot.waitUntil(lambda: cycling.layers.mode() == CUSTOM_MODE, timeout=5000)
     shown(qtbot, cycling)
-    assert cycling.layers.states()[-1].key == "render.png" and pixel(cycling, 0, 0) == PHOTO
+    assert cycling.layers.states()[-1].key == "render.png" and pixel(cycling, 0, 0) == RENDER
     assert cycling._cycle is None
 
 
@@ -3544,7 +3548,7 @@ def test_cycle_without_keypoints_changes_the_images_and_says_why(qtbot, window, 
     for _ in range(4):
         colors.append(pixel(window, 0, 0))
         tick(window)
-    assert colors == [PHOTO, RENDER, RENDER, PHOTO]
+    assert colors == [RENDER, PHOTO, PHOTO, RENDER]
     assert window.message_label.text() == "Keypoints: no folder with aircraft models"
 
 
@@ -3672,12 +3676,12 @@ def test_a_pause_holds_in_the_next_animation(qtbot, window, make_tree, models_di
     root = cycle_tree(make_tree, *names, without=("anim1/frame0/render-photo.png",))
     open_first(qtbot, window, root)
     pick_mode(qtbot, window, CYCLE_MODE)
-    tick(window, 3)
+    tick(window, 2)
     key_c(window)
     next_animation(qtbot, window, 1)  # without the photo: the render, still with keypoints
     assert phase(window) == (RENDER, True) and window.view.is_editable()
     next_animation(qtbot, window, 2)
-    assert phase(window) == PHASES[3] and window.view.is_editable()
+    assert phase(window) == PHASES[2] and window.view.is_editable()
     assert not window._cycle_timer.isActive()
     key_c(window)
     assert window._cycle_timer.isActive()
@@ -3730,11 +3734,11 @@ def test_the_mask_lies_over_every_phase_of_cycle(qtbot, window, make_tree, mode)
     pick_mode(qtbot, window, CYCLE_MODE)
     pick_mask(qtbot, window, mode)
     window._blink_timer.stop()
-    for color in (PHOTO, RENDER, RENDER, PHOTO):
+    for color in (RENDER, PHOTO, PHOTO, RENDER):
         assert pixel(window, 30, 5) == color and pixel(window, 15, 5) == mask_color(0)
         tick(window)
     if mode == MASK_BLINKING:
         window._on_blink()
-        assert pixel(window, 15, 5) == PHOTO
-        tick(window)
         assert pixel(window, 15, 5) == RENDER
+        tick(window)
+        assert pixel(window, 15, 5) == PHOTO

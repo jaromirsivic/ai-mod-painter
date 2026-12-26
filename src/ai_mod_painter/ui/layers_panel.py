@@ -216,7 +216,7 @@ class LayersPanel(QWidget):
             self.mode_combo.addItem(label, mode)
         self.mode_combo.setToolTip(
             "Default: the preset layer set-up. Any change of a layer switches to Custom.\n"
-            "Cycle: the photo and the render by turns, without and with the keypoints.\n"
+            "Cycle: the render and the photo by turns, without and with the keypoints.\n"
             "C pauses it; while the keypoints are shown then, they can be changed."
         )
         self.mode_combo.activated.connect(self._on_mode_activated)
