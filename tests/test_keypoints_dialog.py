@@ -358,7 +358,8 @@ def test_without_aircraft_there_is_only_all(make_dialog):
 def test_a_new_tic_tac_takes_exactly_two_spheres(make_mixed):
     dialog = make_mixed()
     dialog.new_tic_tac_action.trigger()
-    assert listed(dialog) == ["FRONT", "BACK", "THIRD"]
+    assert listed(dialog) == MIXED  # the points are only disabled
+    assert enabled(dialog.boxes) == enabled(dialog.add_buttons) == ["FRONT", "BACK", "THIRD"]
     assert dialog.points_title.text() == "Spheres, exactly two"
     dialog.add_buttons[1].click()
     assert "BACK" in enabled(dialog.add_buttons) and "FRONT" not in enabled(dialog.add_buttons)
@@ -372,7 +373,13 @@ def test_a_new_tic_tac_takes_exactly_two_spheres(make_mixed):
     assert "THIRD" in enabled(dialog.add_buttons)
 
 
-def test_all_and_none_leave_the_points_not_listed(make_mixed):
+def test_a_tic_tac_and_the_aircraft_disable_together(make_mixed):
+    dialog = make_mixed(ENGINE)
+    dialog.aircraft_combo.setCurrentText("jet")
+    assert listed(dialog) == MIXED and enabled(dialog.boxes) == ["FRONT", "BACK"]
+
+
+def test_all_and_none_leave_the_points_disabled_by_a_tic_tac(make_mixed):
     dialog = make_mixed(ENGINE)
     dialog.none_button.click()
     assert dialog.unticked() == SPHERES
@@ -380,19 +387,20 @@ def test_all_and_none_leave_the_points_not_listed(make_mixed):
     assert dialog.unticked() == set()
 
 
-def test_a_click_on_the_chosen_row_lists_all_names_again(qtbot, make_mixed):
+def test_a_click_on_the_chosen_row_enables_all_names_again(qtbot, make_mixed):
     dialog = make_mixed(ENGINE, KeypointPolygon(("NOSE",), "#FF000000", "#FF000000"), ENGINE)
     texts = [dialog.polygon_list.item(i).text().split("  ")[0] for i in range(3)]
     assert texts == ["Tic tac 1", "Polygon 1", "Tic tac 2"]
-    assert listed(dialog) == ["FRONT", "BACK", "THIRD"]
+    assert enabled(dialog.boxes) == ["FRONT", "BACK", "THIRD"]
     press(qtbot, dialog, 0)
-    assert dialog.polygon_list.currentRow() == -1 and listed(dialog) == MIXED
+    assert dialog.polygon_list.currentRow() == -1 and enabled(dialog.boxes) == MIXED
     assert not dialog.delete_button.isEnabled() and not dialog.line_button.isEnabled()
     press(qtbot, dialog, 1)
-    assert dialog.polygon_list.currentRow() == 1 and listed(dialog) == MIXED
+    assert dialog.polygon_list.currentRow() == 1 and enabled(dialog.boxes) == MIXED
     assert dialog.points_title.text() == "Points, joined in this order"
     press(qtbot, dialog, 2)
-    assert dialog.polygon_list.currentRow() == 2 and listed(dialog) == ["FRONT", "BACK", "THIRD"]
+    assert dialog.polygon_list.currentRow() == 2
+    assert enabled(dialog.boxes) == ["FRONT", "BACK", "THIRD"]
     assert dialog.reports == []
 
 

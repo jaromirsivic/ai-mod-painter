@@ -1,9 +1,9 @@
 """Which keypoints Show Keypoints draws, and the polygons and tic tacs made of them.
 
 On the left a checkbox per keypoint name, an icon that tells a point from a sphere, and a **+**
-that adds it to the polygon or tic tac chosen on the right. A tic tac takes two spheres, so only
-spheres are listed while one is chosen; a click on the chosen row chooses none and lists all. The
-aircraft above the names only disables those it does not have: it is neither saved nor reported.
+that adds it to the polygon or tic tac chosen on the right. A tic tac takes two spheres, so the
+points are disabled while one is chosen; a click on the chosen row chooses none and enables them.
+The aircraft above the names disables those it does not have: it is neither saved nor reported.
 There is no OK: every change is reported at once with ``unticked_changed`` or
 ``polygons_changed``, so the picture behind the dialog follows, also while a color is being
 picked. The dialog does not block the main window: the names of the points can be read in the
@@ -310,7 +310,7 @@ class KeypointsDialog(QDialog):
             box.blockSignals(False)
 
     def _set_all(self, on: bool) -> None:
-        """Tick or untick every name listed and not disabled, and report it once."""
+        """Tick or untick every name that is not disabled, and report it once."""
         names = {box.text() for box in self.boxes if self._can_use(box.text())}
         unticked = {box.text() for box in self.boxes if not box.isChecked()}
         wanted = unticked - names if on else unticked | names
@@ -318,16 +318,12 @@ class KeypointsDialog(QDialog):
             self._tick(wanted)
             self._report()
 
-    def _is_listed(self, name: str) -> bool:
-        return name in self._spheres or not isinstance(self._chosen(), TicTac)
-
-    def _has_aircraft(self, name: str) -> bool:
-        """Whether the aircraft chosen above the names has it."""
+    def _can_use(self, name: str) -> bool:
+        """Whether the aircraft chosen above the names has it and a chosen tic tac can take it."""
+        if isinstance(self._chosen(), TicTac) and name not in self._spheres:
+            return False
         index = self.aircraft_combo.currentIndex()
         return index <= 0 or name in self._aircraft[self.aircraft_combo.itemText(index)]
-
-    def _can_use(self, name: str) -> bool:
-        return self._is_listed(name) and self._has_aircraft(name)
 
     def _report(self) -> None:
         self.saved_row.show_current()
@@ -452,8 +448,7 @@ class KeypointsDialog(QDialog):
         is_full = is_tic_tac and polygon.is_full
         for row, box, add in zip(self.rows, self.boxes, self.add_buttons, strict=True):
             name = box.text()
-            row.setVisible(self._is_listed(name))
-            row.setEnabled(self._has_aircraft(name))
+            row.setEnabled(self._can_use(name))
             add.setEnabled(name not in points and not is_full)
 
 

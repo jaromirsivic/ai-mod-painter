@@ -206,9 +206,9 @@ It also makes **tic tacs**: one outline around two spheres, for example an engin
 `MOTORSPHERE_0` and `MOTORSPHERE_BACK_0`. It has the outer arcs of both and the two lines that touch
 both, and nothing inside.
 
-- **New** and **Tic tac** start one. While a tic tac is chosen, only the spheres are listed on the
-  left, and **+** adds exactly two of them. A click on the chosen row chooses none and lists all
-  names again.
+- **New** and **Tic tac** start one. While a tic tac is chosen, the points on the left are
+  grayed out, and **+** adds exactly two spheres. A click on the chosen row chooses none and
+  enables all names again.
 - **Line…** and **Fill…** are those of the polygons. It is drawn like a polygon, also when its
   spheres are not ticked.
 - A sphere in at least one tic tac is not drawn itself, but keeps its name in the tooltip. On an

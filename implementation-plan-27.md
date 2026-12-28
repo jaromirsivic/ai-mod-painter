@@ -36,8 +36,8 @@ Aircraft [All                    v]   Polygons and tic tacs
 ### Tic tac
 
 - **New** otevře nabídku **Polygon** / **Tic tac**.
-- Když je v seznamu vybraný tic tac, vlevo zůstanou vidět **jen koule** (teď 13 z 69 jmen). Body se skryjí,
-  jen nezešednou: platí pozdější verze z nahrávky (3:02), ne ta dřívější (2:45).
+- Když je v seznamu vybraný tic tac, vlevo jdou použít **jen koule** (teď 13 z 69 jmen). Body zůstanou vidět, ale
+  zešednou (změněno 2026-12-28 po vyzkoušení, původně se skrývaly).
 - Po přidání dvou koulí **+** zešedne. **Remove** kouli odebere. **▲** a **▼** jsou vypnuté, na pořadí nezáleží.
 - Nadpis dolního seznamu se změní na „Spheres, exactly two“.
 - **Line…** a **Fill…** fungují stejně jako u polygonu.
@@ -100,10 +100,10 @@ Aircraft [All                    v]   Polygons and tic tacs
 - **Kde:** `ui/keypoints_dialog.py`, volání v `ui/main_window.py` (`select_keypoints`).
 - **Co:** ikony mezi jménem a **+** (kreslené v kódu, bez obrázkových souborů), výběr letadla, nabídka u New, nadpis
   „Polygons and tic tacs“ a chování pro tic tac popsané výše.
-- **All** a **None** změní jen řádky, které jsou vidět a nejsou zašedlé.
-- Klik na už vybraný řádek v seznamu výběr zruší a vlevo se ukážou všechna jména. Bez toho by se k bodům nedalo dostat,
+- **All** a **None** změní jen řádky, které nejsou zašedlé.
+- Klik na už vybraný řádek v seznamu výběr zruší a vlevo se povolí všechna jména. Bez toho by se k bodům nedalo dostat,
   kdyby existovaly jen tic tacy.
-- **Ověření:** testy ikon, zašednutí podle letadla, skrytí bodů, limitu dvou koulí, All a None, zrušení výběru a uložení
+- **Ověření:** testy ikon, zašednutí podle letadla a u tic tacu, limitu dvou koulí, All a None, zrušení výběru a uložení
   setu s tic tacem.
 
 ### 6. Dokumentace a kontroly
