@@ -10,6 +10,10 @@ The rectangle is the one of Show rectangle. An animation is judged by its first 
 An image without an aircraft does not fit. An animation that cannot be judged (no scene, no
 model) is left as it is. One that fits is approved and gets a prompt as with S, any other is
 marked for deletion. Nothing is deleted.
+
+It takes three steps, so that the user sees the result before anything is written:
+``measure_animations`` reads the rectangles (slow, writes nothing), ``decide`` compares them with
+the limits (fast, so it can be repeated for other limits) and ``apply_decisions`` stores the result.
 """
 
 from __future__ import annotations
@@ -114,6 +118,35 @@ def judge(boxes: Sequence[Box], image_size: tuple[int, int], limits: Limits) -> 
     return next((why for box in boxes if (why := problem_of(box, image_size, limits))), "")
 
 
+@dataclass(frozen=True)
+class Measured:
+    """What an animation is judged by."""
+
+    animation: Path
+    source: Path
+    """``render.png`` of the frame that is judged and gets the prompt."""
+    image_size: tuple[int, int]
+    boxes: tuple[Box, ...]
+
+
+@dataclass
+class Measurement:
+    measured: list[Measured] = field(default_factory=list)
+    not_judged: list[tuple[str, str]] = field(default_factory=list)
+    """The names of those that cannot be judged, and why."""
+
+    @property
+    def done(self) -> int:
+        return len(self.measured) + len(self.not_judged)
+
+
+@dataclass(frozen=True)
+class Decision:
+    measured: Measured
+    why: str
+    """Why it is marked for deletion, or nothing when it is approved."""
+
+
 @dataclass
 class Summary:
     approved: int = 0
@@ -124,7 +157,7 @@ class Summary:
     """The names of those marked for deletion because no aircraft is in the image."""
     without_prompt: list[tuple[str, str]] = field(default_factory=list)
     """Approved, but not queued, and why."""
-    not_judged: list[tuple[str, str]] = field(default_factory=list)
+    not_changed: list[tuple[str, str]] = field(default_factory=list)
     """Left as they were, and why."""
     still_queued: list[tuple[str, str]] = field(default_factory=list)
     """Marked for deletion, but an earlier prompt could not be taken out of the queue, and why."""
@@ -132,92 +165,124 @@ class Summary:
 
     @property
     def done(self) -> int:
-        return self.approved + self.rejected + len(self.not_judged)
+        return self.approved + self.rejected + len(self.not_changed)
 
 
 def _reason(error: Exception) -> str:
     return str(getattr(error, "strerror", None) or error)
 
 
-class AutoApprover:
-    """Judges animations one by one and stores the decisions; for a worker thread."""
+def measure_animations(
+    animations: Sequence[Path],
+    models_folder: Path,
+    report: Callable[[Measurement], None] = lambda measurement: None,
+    is_cancelled: Callable[[], bool] = lambda: False,
+) -> Measurement:
+    """The rectangles of every gray animation; for a worker thread. Writes nothing.
 
-    def __init__(
-        self,
-        limits: Limits,
-        models_folder: Path,
-        prompts_dir: Path,
-        queue_dir: Path,
-        rng: random.Random,
-    ) -> None:
-        self._limits = limits
-        self._library = KeypointLibrary(models_folder)
-        self._prompts_dir, self._queue_dir, self._rng = prompts_dir, queue_dir, rng
+    A cancel stops it before the next one.
+    """
+    library = KeypointLibrary(models_folder)
+    measurement = Measurement()
+    for animation in animations:
+        if is_cancelled():
+            break
+        try:
+            measurement.measured.append(_measure(animation, library))
+        except (CannotJudgeError, KeypointError, OSError) as error:
+            measurement.not_judged.append((animation.name, _reason(error)))
+        report(measurement)
+    return measurement
 
-    def run(
-        self,
-        animations: Sequence[Path],
-        report: Callable[[Summary], None] = lambda summary: None,
-        is_cancelled: Callable[[], bool] = lambda: False,
-    ) -> Summary:
-        """Decide about every gray animation. A cancel stops it before the next one."""
-        summary = Summary()
-        for animation in animations:
-            if is_cancelled():
-                summary.stopped = True
-                break
-            try:
-                self._decide(animation, summary)
-            except (CannotJudgeError, KeypointError, OSError) as error:
-                summary.not_judged.append((animation.name, _reason(error)))
-            report(summary)
-        return summary
 
-    def _decide(self, animation: Path, summary: Summary) -> None:
-        if any(read_review(animation)):
-            raise CannotJudgeError("already decided")
-        scanned = scan_animation(animation)
-        index = first_source_frame(scanned)
-        if index is None:
-            raise CannotJudgeError(f"no frame with {SOURCE_LAYER}")
-        frame = scanned.frames[index]
-        source = frame.files[SOURCE_LAYER]
-        size = QImageReader(str(source)).size()
-        if not size.isValid() or size.isEmpty():
-            raise CannotJudgeError(f"cannot read {SOURCE_LAYER}")
-        image_size = size.width(), size.height()
-        why = judge(shown_boxes(frame.path, self._library, image_size), image_size, self._limits)
+def _measure(animation: Path, library: KeypointLibrary) -> Measured:
+    if any(read_review(animation)):
+        raise CannotJudgeError("already decided")
+    scanned = scan_animation(animation)
+    index = first_source_frame(scanned)
+    if index is None:
+        raise CannotJudgeError(f"no frame with {SOURCE_LAYER}")
+    frame = scanned.frames[index]
+    source = frame.files[SOURCE_LAYER]
+    size = QImageReader(str(source)).size()
+    if not size.isValid() or size.isEmpty():
+        raise CannotJudgeError(f"cannot read {SOURCE_LAYER}")
+    image_size = size.width(), size.height()
+    boxes = tuple(shown_boxes(frame.path, library, image_size))
+    return Measured(animation, source, image_size, boxes)
 
-        review = Review(approved=not why, marked=bool(why))
+
+def decide(measured: Sequence[Measured], limits: Limits) -> list[Decision]:
+    """What becomes of the animations with these limits. Writes nothing."""
+    return [Decision(m, judge(m.boxes, m.image_size, limits)) for m in measured]
+
+
+def apply_decisions(
+    decisions: Sequence[Decision],
+    prompts_dir: Path,
+    queue_dir: Path,
+    rng: random.Random,
+    report: Callable[[Summary], None] = lambda summary: None,
+    is_cancelled: Callable[[], bool] = lambda: False,
+) -> Summary:
+    """Store the decisions and queue the prompts; for a worker thread.
+
+    An animation decided about since it was measured is left as it is. A cancel stops it before
+    the next one.
+    """
+    summary = Summary()
+    for decision in decisions:
+        if is_cancelled():
+            summary.stopped = True
+            break
+        _apply(decision, prompts_dir, queue_dir, rng, summary)
+        report(summary)
+    return summary
+
+
+def _apply(
+    decision: Decision, prompts_dir: Path, queue_dir: Path, rng: random.Random, summary: Summary
+) -> None:
+    animation, why = decision.measured.animation, decision.why
+    if any(read_review(animation)):
+        summary.not_changed.append((animation.name, "already decided"))
+        return
+    review = Review(approved=not why, marked=bool(why))
+    try:
         write_review(animation, review)
-        summary.reviews[animation] = review
-        if not why:
-            summary.approved += 1
-            problem = self._queue(animation, frame.path, source)
-            if problem:
-                summary.without_prompt.append((animation.name, problem))
-            return
-        summary.rejected += 1
-        if why == NO_AIRCRAFT:
-            summary.without_aircraft.append(animation.name)
-        try:
-            withdraw(animation, self._queue_dir)  # one added by hand
-        except OSError as error:
-            summary.still_queued.append((animation.name, _reason(error)))
+    except OSError as error:
+        summary.not_changed.append((animation.name, _reason(error)))
+        return
+    summary.reviews[animation] = review
+    if not why:
+        summary.approved += 1
+        problem = _queue(decision.measured, prompts_dir, queue_dir, rng)
+        if problem:
+            summary.without_prompt.append((animation.name, problem))
+        return
+    summary.rejected += 1
+    if why == NO_AIRCRAFT:
+        summary.without_aircraft.append(animation.name)
+    try:
+        withdraw(animation, queue_dir)  # one added by hand
+    except OSError as error:
+        summary.still_queued.append((animation.name, _reason(error)))
 
-    def _queue(self, animation: Path, frame: Path, source: Path) -> str:
-        """Queue a prompt for the season; what went wrong, or nothing."""
-        folder = prompt_folder(animation.name, self._prompts_dir)
-        prompts = list_prompts(folder) if folder is not None else []
-        if not prompts:
-            return f"no prompts in {folder}" if folder else "no known airport code in the name"
-        try:
-            time = read_weather_time(frame)
-            if time is None:
-                return "no weather_time in the scene"
-            template, season = pick_season_prompt(animation.name, time, prompts, self._rng)
-            if template is None:
-                return f"no prompt for {season} in {folder}"
-            return add_prompt(template, source, time, self._queue_dir).problem
-        except (KeypointError, OSError, UnicodeDecodeError) as error:
-            return _reason(error)
+
+def _queue(measured: Measured, prompts_dir: Path, queue_dir: Path, rng: random.Random) -> str:
+    """Queue a prompt for the season; what went wrong, or nothing."""
+    name, source = measured.animation.name, measured.source
+    folder = prompt_folder(name, prompts_dir)
+    prompts = list_prompts(folder) if folder is not None else []
+    if not prompts:
+        return f"no prompts in {folder}" if folder else "no known airport code in the name"
+    try:
+        time = read_weather_time(source.parent)
+        if time is None:
+            return "no weather_time in the scene"
+        template, season = pick_season_prompt(name, time, prompts, rng)
+        if template is None:
+            return f"no prompt for {season} in {folder}"
+        return add_prompt(template, source, time, queue_dir).problem
+    except (KeypointError, OSError, UnicodeDecodeError) as error:
+        return _reason(error)

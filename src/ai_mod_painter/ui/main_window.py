@@ -39,8 +39,9 @@ them; until then the list is empty and shows how far it is. The filter is saved 
 applied and holds again after a start.
 
 Auto Approve (``auto_approve_dialog.py``) decides about every gray animation listed, on all pages,
-without showing them (``core/auto_approve.py``). An animation that is no longer approved, or marked
-for deletion, loses its prompt in the queue (``withdraw``).
+without showing them (``core/auto_approve.py``); it says how many it would approve and mark, and
+writes nothing before the user goes through with it. An animation that is no longer approved,
+or marked for deletion, loses its prompt in the queue (``withdraw``).
 
 The status line gives the size of the rectangles that are drawn. It names the pixel under the
 cursor and, when the frame shown has
@@ -116,11 +117,12 @@ from ai_mod_painter.core.animation_filter import (
     load_saved,
 )
 from ai_mod_painter.core.auto_approve import (
-    AutoApprover,
-    Limits,
+    Measurement,
     Summary,
+    apply_decisions,
     dump_limits,
     load_limits,
+    measure_animations,
 )
 from ai_mod_painter.core.compositor import canvas_layer, compose, needed_paths, straight_color
 from ai_mod_painter.core.custom_keypoints import without_custom
@@ -1012,7 +1014,10 @@ class MainWindow(QMainWindow):
     # --- Auto Approve ------------------------------------------------------------------
 
     def auto_approve(self) -> None:
-        """The Auto Approve button: the dialog that decides about all gray animations listed."""
+        """The Auto Approve button: the dialog that decides about all gray animations listed.
+
+        It shows the result first; the limits are remembered when the user goes through with it.
+        """
         if self.animations.root is None:
             return
         models = self.animations.models_folder
@@ -1021,12 +1026,19 @@ class MainWindow(QMainWindow):
             return
         self.cancel_batch()
 
-        def approver(limits: Limits) -> AutoApprover:
-            self._settings.setValue("auto_approve", dump_limits(limits))
-            return AutoApprover(limits, models, self._prompts_dir, self._queue_dir, self._rng)
+        def measure_all(animations, report, is_cancelled) -> Measurement:
+            return measure_animations(animations, models, report, is_cancelled)
+
+        def apply_all(decisions, report, is_cancelled) -> Summary:
+            return apply_decisions(
+                decisions, self._prompts_dir, self._queue_dir, self._rng, report, is_cancelled
+            )
 
         limits = load_limits(self._settings.value("auto_approve", "", type=str))
-        dialog = AutoApproveDialog(limits, approver, self)
+        dialog = AutoApproveDialog(limits, measure_all, apply_all, self)
+        dialog.confirmed.connect(
+            lambda chosen: self._settings.setValue("auto_approve", dump_limits(chosen))
+        )
         dialog.done_with.connect(self._on_auto_approved)
         dialog.finished.connect(self._on_auto_approve_closed)
         self._auto_approve_dialog = dialog
@@ -1036,10 +1048,8 @@ class MainWindow(QMainWindow):
     def _show_undecided(self) -> None:
         """Tell the dialog which animations there are, once that is known."""
         if self._auto_approve_dialog is not None:
-            known = self.animations.are_reviews_loaded() and not self._filter_waits
-            self._auto_approve_dialog.set_animations(
-                self.animations.undecided_animations() if known else None
-            )
+            if self.animations.are_reviews_loaded() and not self._filter_waits:
+                self._auto_approve_dialog.set_animations(self.animations.undecided_animations())
 
     def _on_auto_approved(self, summary: Summary) -> None:
         self.animations.show_reviews(summary.reviews)
@@ -1248,10 +1258,12 @@ class MainWindow(QMainWindow):
         dialog.changed.connect(self._update_keypoints)
         dialog.finished.connect(self._on_custom_dialog_closed)
         self._custom_dialog = dialog
+        self.view.set_custom_blinking(False)
         dialog.show()
 
     def _on_custom_dialog_closed(self) -> None:
         self._custom_dialog = None
+        self.view.set_custom_blinking(True)
         library = self._keypoint_library
         if self._keypoints_dialog is not None and library is not None:
             self._keypoints_dialog.set_names(
@@ -1314,6 +1326,7 @@ class MainWindow(QMainWindow):
         boxes: list = []
         labels: list = []
         polygons: list[Polygon] = []
+        custom_spheres: list = []
         image = self._image
         library = self._keypoint_library
         self._set_edit_folder(self._frame_to_edit())
@@ -1353,7 +1366,7 @@ class MainWindow(QMainWindow):
                     )
                     if keypoints_on:
                         dots, spheres = projection.dots, projection.spheres
-                        labels = projection.labels
+                        labels, custom_spheres = projection.labels, projection.custom_spheres
                         names = [s.points for s in self._polygons if not isinstance(s, TicTac)]
                         areas = iter(project_polygons(scene, library, size, names, manual))
                         tic_tac_areas = iter(tic_tacs)
@@ -1372,12 +1385,12 @@ class MainWindow(QMainWindow):
                     notes = [*projection.notes, problem] if problem else projection.notes
                     if notes:
                         message = "Keypoints: " + "; ".join(notes)
-                    elif keypoints_on and unticked and not (dots or spheres or polygons):
+                    elif keypoints_on and unticked and not (dots or labels or polygons):
                         if unticked.issuperset(library.names()):
                             message = "Keypoints: none is ticked (the … next to Show Keypoints)"
             except KeypointError as error:
                 message = f"Keypoints: {error}"
-        self._overlay = (dots, spheres, boxes, labels, polygons)
+        self._overlay = (dots, spheres, boxes, labels, polygons, custom_spheres)
         self._draw_overlay()
         sizes = ""
         if boxes and image is not None:

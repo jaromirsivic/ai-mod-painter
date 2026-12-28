@@ -1,9 +1,11 @@
 """The window of the **+** next to Show Keypoints: keypoints the user adds to a 3D model.
 
-On the left the model (``model_view.py``), on the right its choice, the button that adds points,
-whether they are points or spheres, their list, and at the bottom the values of the chosen one. The
-button has two ways: **Add point on plane** stays pressed and every click on the aircraft adds one;
-**Add point to space** in its menu asks for the coordinates in a small window.
+On the left the model (``model_view.py``), on the right its choice and its bend, whether points or
+spheres are added, the two buttons that add one, their list, and at the bottom the values of the
+chosen one. **Point on plane** stays pressed until a click on the aircraft adds one; **Point to
+space** asks for the coordinates in a small window.
+
+The bend is only that of the model shown here. The coordinates are always those at bend 0.
 
 The points are those of ``KeypointLibrary.custom``: every change holds at once and is told with
 ``changed``, and nothing is saved. The dialog is modal and as large as the user makes it.
@@ -11,7 +13,9 @@ The points are those of ``KeypointLibrary.custom``: every change holds at once a
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
+import math
+
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QIcon, QKeyEvent
 from PySide6.QtWidgets import (
     QComboBox,
@@ -23,18 +27,21 @@ from PySide6.QtWidgets import (
     QLabel,
     QListWidget,
     QListWidgetItem,
-    QMenu,
     QPushButton,
     QRadioButton,
-    QSizePolicy,
-    QToolButton,
+    QSlider,
     QVBoxLayout,
     QWidget,
 )
 
 from ai_mod_painter.core.custom_keypoints import MAX_CUSTOM, CustomKeypoint
-from ai_mod_painter.core.keypoints import HIDDEN_TOLERANCE, KeypointError, KeypointLibrary
-from ai_mod_painter.core.surface import Place
+from ai_mod_painter.core.keypoints import (
+    BEND_STEP,
+    HIDDEN_TOLERANCE,
+    KeypointError,
+    KeypointLibrary,
+)
+from ai_mod_painter.core.surface import Anchor, Place
 from ai_mod_painter.ui.keypoints_dialog import kind_icon
 from ai_mod_painter.ui.model_view import ModelView
 
@@ -43,6 +50,9 @@ FARTHEST = 1000.0
 NEW_RADIUS = 1.0
 SMALLEST_RADIUS = 0.01
 SIDE_WIDTH = 250
+BEND_SETTLED_MS = 200
+"""How long the bend stays the same before it is found out which points the aircraft hides, which
+takes a third of a second for a large one."""
 AXES = (
     ("x", "X", "From the nose to the tail"),
     ("y", "Y", "To the right wing; the left one is negative"),
@@ -112,7 +122,11 @@ class CustomKeypointsDialog(QDialog):
         self.space_dialog: SpacePointDialog | None = None
 
         self.view = ModelView()
-        self.view.placed.connect(lambda place: self._add(place, self._new_radius(), True))
+        self.view.placed.connect(self._add_on_plane)
+        self._bend_timer = QTimer(self)
+        self._bend_timer.setSingleShot(True)
+        self._bend_timer.setInterval(BEND_SETTLED_MS)
+        self._bend_timer.timeout.connect(lambda: self.view.set_hides(self._hides))
         layout = QHBoxLayout(self)
         layout.addWidget(self.view, 1)
         layout.addWidget(self._make_side())
@@ -127,32 +141,38 @@ class CustomKeypointsDialog(QDialog):
         self.model_combo = QComboBox()
         self.model_combo.setToolTip("The aircraft model the points belong to")
 
-        self.add_button = QToolButton()
-        self.add_button.setText("Add point on plane")
-        self.add_button.setToolTip(
-            "While pressed, a click on the aircraft adds a point there; Esc releases it.\n"
-            "The arrow offers a point anywhere in space"
-        )
-        self.add_button.setCheckable(True)
-        self.add_button.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
-        self.add_button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.add_button.toggled.connect(self.view.set_placing)
-        menu = QMenu(self.add_button)
-        self.plane_action = menu.addAction(
-            "Add point on plane", lambda: self.add_button.setChecked(True)
-        )
-        self.space_action = menu.addAction("Add point to space", self._ask_for_place)
-        self.add_button.setMenu(menu)
+        self.bend_slider = QSlider(Qt.Orientation.Horizontal)
+        self.bend_slider.setPageStep(round(1 / BEND_STEP))
+        self.bend_slider.valueChanged.connect(lambda _value: self._on_bent())
+        self.bend_label = QLabel()
+        self.bend_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.bend_label.setMinimumWidth(self.bend_label.fontMetrics().horizontalAdvance("-00.00°"))
+        bend = QHBoxLayout()
+        bend.addWidget(QLabel("Bend"))
+        bend.addWidget(self.bend_slider, 1)
+        bend.addWidget(self.bend_label)
 
         self.point_radio = QRadioButton("Point")
         self.point_radio.setChecked(True)
         self.sphere_radio = QRadioButton("Sphere")
         for radio in (self.point_radio, self.sphere_radio):
             radio.setToolTip("What is added next")
+        self.sphere_radio.toggled.connect(lambda _on: self._name_buttons())
         kinds = QHBoxLayout()
         kinds.addWidget(self.point_radio)
         kinds.addWidget(self.sphere_radio)
         kinds.addStretch(1)
+
+        self.plane_button = QPushButton()
+        self.plane_button.setCheckable(True)
+        self.plane_button.toggled.connect(self.view.set_placing)
+        self.space_button = QPushButton()
+        self.space_button.clicked.connect(self._ask_for_place)
+        adding = QHBoxLayout()
+        for button in (self.plane_button, self.space_button):
+            button.setAutoDefault(False)
+            adding.addWidget(button, 1)
+        self._name_buttons()
 
         self.list = QListWidget()
         self.list.currentRowChanged.connect(lambda _row: self._show_chosen())
@@ -182,17 +202,18 @@ class CustomKeypointsDialog(QDialog):
         layout = QVBoxLayout(side)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.model_combo)
-        layout.addWidget(self.add_button)
+        layout.addLayout(bend)
         layout.addLayout(kinds)
+        layout.addLayout(adding)
         layout.addWidget(self.list, 1)
         layout.addLayout(under_list)
         layout.addLayout(values)
         return side
 
     def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
-        """Esc first releases the button that adds points, and only then closes the dialog."""
-        if event.key() == Qt.Key.Key_Escape and self.add_button.isChecked():
-            self.add_button.setChecked(False)
+        """Esc first releases the button that waits for a click, and only then closes the dialog."""
+        if event.key() == Qt.Key.Key_Escape and self.plane_button.isChecked():
+            self.plane_button.setChecked(False)
             return
         super().keyPressEvent(event)
 
@@ -209,17 +230,44 @@ class CustomKeypointsDialog(QDialog):
         return points[row] if 0 <= row < len(points) else None
 
     def _show_model(self) -> None:
-        model_id = self.model_id()
+        """Show the chosen model as a whole and not bent, with its points."""
+        surface, problem, low, high = None, "", 0.0, 0.0
         try:
-            surface, problem = self._library.surface(model_id), ""
+            surface = self._library.surface(self.model_id())
+            low, high = self._library.bends(self.model_id())
         except KeypointError as error:
-            surface, problem = None, str(error)
-
-        def hides(eye, place) -> bool:
-            return self._library.occluder(model_id, 0.0).hides(eye, place, HIDDEN_TOLERANCE)
-
-        self.view.set_model(surface, problem, hides)
+            problem = str(error)
+        self._bend_timer.stop()
+        self.bend_slider.blockSignals(True)
+        self.bend_slider.setRange(math.ceil(low / BEND_STEP), math.floor(high / BEND_STEP))
+        self.bend_slider.setValue(0)
+        self.bend_slider.blockSignals(False)
+        self.bend_slider.setEnabled(low < high)
+        self.bend_slider.setToolTip(
+            f"Bends the model shown here, from {low:g}° to {high:g}°"
+            if low < high
+            else "This model does not bend"
+        )
+        self.view.set_model(surface, problem, self._hides)
         self._show_points(0)
+
+    def bend(self) -> float:
+        return self.bend_slider.value() * BEND_STEP
+
+    def _hides(self, eye: Place, place: Place) -> bool:
+        occluder = self._library.occluder(self.model_id(), self.bend())
+        return occluder.hides(eye, place, HIDDEN_TOLERANCE)
+
+    def _on_bent(self) -> None:
+        self.view.set_bent(self._library.surface(self.model_id(), self.bend()))
+        self._draw_points()
+        self._bend_timer.start()
+
+    def _draw_points(self) -> None:
+        self.bend_label.setText(f"{self.bend():.2f}°")
+        point = self.chosen()
+        points = self._library.custom_points(self.model_id(), self.bend())
+        self.view.set_points(points, point.name if point is not None else None)
 
     def _show_points(self, chosen: int) -> None:
         self.list.blockSignals(True)
@@ -232,11 +280,9 @@ class CustomKeypointsDialog(QDialog):
         is_full = self._library.custom.is_full(self.model_id())
         can_click = self.view.surface is not None and self.view.can_draw() and not is_full
         if not can_click:
-            self.add_button.setChecked(False)
-        self.add_button.setCheckable(can_click)
-        self.plane_action.setEnabled(can_click)
-        self.space_action.setEnabled(not is_full)
-        self.add_button.setEnabled(not is_full)
+            self.plane_button.setChecked(False)
+        self.plane_button.setEnabled(can_click)
+        self.space_button.setEnabled(not is_full)
         self._show_chosen()
 
     def _show_chosen(self) -> None:
@@ -251,7 +297,7 @@ class CustomKeypointsDialog(QDialog):
             box.setValue(getattr(point, axis) if point is not None else 0.0)
             box.blockSignals(False)
             box.setEnabled(point is not None and (axis != "r" or point.is_sphere))
-        self.view.set_points(self.points(), point.name if point is not None else None)
+        self._draw_points()
 
     def _change(self, axis: str, value: float) -> None:
         self._library.custom.change(self.model_id(), self.chosen().name, **{axis: value})
@@ -266,8 +312,20 @@ class CustomKeypointsDialog(QDialog):
 
     # --- adding ------------------------------------------------------------------------
 
-    def _new_radius(self) -> float:
-        return NEW_RADIUS if self.sphere_radio.isChecked() else 0.0
+    def _name_buttons(self) -> None:
+        kind = "Sphere" if self.sphere_radio.isChecked() else "Point"
+        self.plane_button.setText(f"{kind} on plane")
+        self.plane_button.setToolTip(
+            f"Then click on the aircraft to add a {kind.lower()} there; Esc releases the button"
+        )
+        self.space_button.setText(f"{kind} to space")
+        self.space_button.setToolTip(f"Add a {kind.lower()} anywhere, by its coordinates")
+
+    def _add_on_plane(self, anchor: Anchor) -> None:
+        """One click adds one; the place is kept as it is at bend 0."""
+        self.plane_button.setChecked(False)
+        place = self._library.surface(self.model_id()).at(anchor)
+        self._add(place, NEW_RADIUS if self.sphere_radio.isChecked() else 0.0, True)
 
     def _add(self, place: Place, radius: float, on_plane: bool) -> None:
         x, y, z = (round(value, DECIMALS) for value in place)
@@ -276,6 +334,7 @@ class CustomKeypointsDialog(QDialog):
         self.changed.emit()
 
     def _ask_for_place(self) -> None:
+        self.plane_button.setChecked(False)
         dialog = self.space_dialog = SpacePointDialog(self.sphere_radio.isChecked(), self)
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         dialog.accepted.connect(lambda: self._add(dialog.place(), dialog.radius(), False))

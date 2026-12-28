@@ -2,24 +2,29 @@ from __future__ import annotations
 
 import json
 import random
+import shutil
 import time
 
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QMessageBox
 
+from ai_mod_painter.core import auto_approve
 from ai_mod_painter.core.auto_approve import (
     NO_AIRCRAFT,
-    AutoApprover,
     Limits,
+    apply_decisions,
+    decide,
     dump_limits,
     judge,
     load_limits,
+    measure_animations,
     problem_of,
 )
 from ai_mod_painter.core.keypoints import Box
 from ai_mod_painter.core.manual_keypoints import Manual, ManualPoint, write_manual
 from ai_mod_painter.core.review import Review, prompt_marks, read_review, write_review
+from ai_mod_painter.ui.auto_approve_dialog import Phase
 from ai_mod_painter.ui.main_window import MainWindow
 from tests.scenes import flight_scene, write_jet
 
@@ -115,36 +120,94 @@ def folders(tmp_path):
     return write_jet(tmp_path / "models"), tmp_path / "prompts", tmp_path / "queue"
 
 
-def test_run_decides_and_queues(root, folders):
-    approver = AutoApprover(LIMITS, *folders, random.Random(1))
+def run(animations, folders, limits=LIMITS):
+    models, prompts, queue = folders
+    decisions = decide(measure_animations(animations, models).measured, limits)
+    return apply_decisions(decisions, prompts, queue, random.Random(1))
+
+
+def files_in(*folders):
+    """Every file with its content and time of change."""
+    return {
+        path: (path.read_bytes(), path.stat().st_mtime_ns)
+        for folder in folders
+        for path in folder.rglob("*")
+        if path.is_file()
+    }
+
+
+def test_measuring_and_deciding_write_nothing(root, folders):
+    before = files_in(root)
     seen = []
-    summary = approver.run(sorted(root.iterdir()), lambda s: seen.append(s.done))
+    found = measure_animations(sorted(root.iterdir()), folders[0], lambda m: seen.append(m.done))
     assert seen == [1, 2, 3, 4, 5, 6]
+    assert found.not_judged == [(NO_SCENE, "no scene.json"), (DONE, "already decided")]
+    decisions = decide(found.measured, LIMITS)
+    assert [(d.measured.animation.name, bool(d.why)) for d in decisions] == [
+        (GOOD, False),
+        (CUT, True),
+        (EMPTY, True),
+        (NO_CODE, False),
+    ]
+    assert files_in(root) == before and not folders[2].exists()
+
+
+def test_other_limits_decide_otherwise_about_the_same_measurement(root, folders):
+    measured = measure_animations([root / CUT, root / EMPTY], folders[0]).measured
+    generous = Limits(width=0, height=0, percent=100)
+    assert [bool(d.why) for d in decide(measured, LIMITS)] == [True, True]
+    assert [d.why for d in decide(measured, generous)] == ["", NO_AIRCRAFT]
+
+
+def test_applying_stores_the_decisions_and_queues(root, folders):
+    models, prompts, queue = folders
+    measured = measure_animations(sorted(root.iterdir()), models).measured
+    seen = []
+    summary = apply_decisions(
+        decide(measured, LIMITS), prompts, queue, random.Random(1), lambda s: seen.append(s.done)
+    )
+    assert seen == [1, 2, 3, 4]
     assert (summary.approved, summary.rejected, summary.stopped) == (2, 2, False)
     assert read_review(root / GOOD) == read_review(root / NO_CODE) == Review(approved=True)
     assert read_review(root / CUT) == read_review(root / EMPTY) == Review(marked=True)
     assert read_review(root / NO_SCENE) == Review()
     assert read_review(root / DONE) == Review(approved=True)
-    assert summary.without_aircraft == [EMPTY]
+    assert summary.without_aircraft == [EMPTY] and summary.not_changed == []
     assert summary.without_prompt == [(NO_CODE, "no known airport code in the name")]
-    assert summary.not_judged == [(NO_SCENE, "no scene.json"), (DONE, "already decided")]
-    assert len(list(folders[2].iterdir())) == 1
+    assert len(list(queue.iterdir())) == 1
     assert prompt_marks(root / GOOD) == {"f": "convert_summer.md"}
     assert (root / GOOD / "prompt.md").exists()
+
+
+def test_one_decided_or_gone_since_the_measurement_is_left_as_it_is(root, folders):
+    models, prompts, queue = folders
+    names = (GOOD, CUT, NO_CODE)
+    measured = measure_animations([root / name for name in names], models).measured
+    write_review(root / GOOD, Review(marked=True))
+    shutil.rmtree(root / CUT)
+    summary = apply_decisions(decide(measured, LIMITS), prompts, queue, random.Random(1))
+    assert read_review(root / GOOD) == Review(marked=True) and not queue.exists()
+    assert summary.not_changed[0] == (GOOD, "already decided")
+    assert summary.not_changed[1][0] == CUT and not (root / CUT).exists()
+    assert list(summary.reviews) == [root / NO_CODE]  # it goes on
 
 
 def test_the_points_moved_by_hand_count(root, folders):
     moved = {("aircraft-0", "A"): ManualPoint(-90.0, 100.0, None)}
     write_manual(root / GOOD / "f", Manual((400, 200), moved))
-    summary = AutoApprover(LIMITS, *folders, random.Random(1)).run([root / GOOD])
-    assert summary.rejected == 1
+    assert run([root / GOOD], folders).rejected == 1
 
 
 def test_cancel_stops_before_the_next_one(root, folders):
-    done = []
-    approver = AutoApprover(LIMITS, *folders, random.Random(1))
+    models, prompts, queue = folders
     animations = [root / GOOD, root / CUT]
-    summary = approver.run(animations, done.append, lambda: bool(done))
+    done = []
+    assert measure_animations(animations, models, done.append, lambda: bool(done)).done == 1
+    decisions = decide(measure_animations(animations, models).measured, LIMITS)
+    done = []
+    summary = apply_decisions(
+        decisions, prompts, queue, random.Random(1), done.append, lambda: bool(done)
+    )
     assert summary.stopped and summary.done == 1
     assert read_review(root / CUT) == Review()
 
@@ -163,11 +226,16 @@ def window(qtbot, settings, folders):
     win.close()
 
 
-def open_dialog(qtbot, window):
+def open_dialog(qtbot, window, phase=Phase.PREVIEW):
     window.animations.auto_approve_button.click()
     dialog = window._auto_approve_dialog
-    qtbot.waitUntil(lambda: "Counting" not in dialog.count_label.text(), timeout=5000)
+    qtbot.waitUntil(lambda: dialog.phase is phase, timeout=10000)
     return dialog
+
+
+def confirm(qtbot, dialog):
+    dialog.apply_button.click()
+    qtbot.waitUntil(lambda: dialog.phase is Phase.DONE, timeout=10000)
 
 
 def test_the_button_sits_between_reload_and_delete(window, root):
@@ -196,11 +264,10 @@ def test_the_dialog_decides_all_pages_and_the_rows_follow(qtbot, window, root, m
     with qtbot.waitSignal(window.animation_loaded, timeout=5000):
         panel.select_row(0)
     dialog = open_dialog(qtbot, window)
-    assert dialog.isModal() and dialog.count_label.text() == "5 animations to decide"
-    assert dialog.limits() == Limits()
+    assert dialog.isModal() and dialog.limits() == Limits()
+    assert dialog.apply_button.text() == "Approve 2, mark 2"
     dialog.boxes["left"].setValue(900)
-    dialog.start_button.click()
-    qtbot.waitUntil(lambda: not dialog.is_running, timeout=10000)
+    confirm(qtbot, dialog)
 
     text = dialog.summary.toPlainText()
     assert "Approved: 2" in text and "Marked for deletion: 2" in text
@@ -213,7 +280,8 @@ def test_the_dialog_decides_all_pages_and_the_rows_follow(qtbot, window, root, m
     assert window._auto_approve_dialog is None
 
     again = open_dialog(qtbot, window)
-    assert again.count_label.text() == "1 animation to decide"
+    assert not again.apply_button.isEnabled()  # the one left cannot be judged
+    assert "stay gray: 1" in again.summary.toPlainText()
     assert again.limits() == Limits(left=900)
     again.close_button.click()
 
@@ -227,21 +295,101 @@ def test_the_dialog_decides_all_pages_and_the_rows_follow(qtbot, window, root, m
     assert list((window._queue_dir).iterdir()) == []
 
 
+def test_the_preview_follows_the_limits_and_cancel_changes_nothing(qtbot, window, root, folders):
+    window.open_root(root)
+    before = files_in(root)
+    dialog = open_dialog(qtbot, window)
+    assert dialog.count_label.text() == "Nothing is changed yet."
+    text = dialog.summary.toPlainText()
+    assert "Will be approved: 2" in text and "Will be marked for deletion: 2" in text
+    assert EMPTY in text and f"{NO_SCENE}: no scene.json" in text
+
+    for name, value in (("width", 0), ("height", 0), ("percent", 100)):
+        dialog.boxes[name].setValue(value)
+    assert dialog.apply_button.text() == "Approve 3, mark 1"
+    assert "Will be approved: 3" in dialog.summary.toPlainText()
+
+    dialog.close_button.click()
+    assert window._auto_approve_dialog is None
+    assert files_in(root) == before and not folders[2].exists()
+    assert len(window.animations.undecided_animations()) == 5
+    assert open_dialog(qtbot, window).limits() == Limits()  # not remembered either
+    window._auto_approve_dialog.close_button.click()
+
+
+def test_what_the_preview_shows_is_applied(qtbot, window, root):
+    window.open_root(root)
+    dialog = open_dialog(qtbot, window)
+    for name, value in (("width", 0), ("height", 0), ("percent", 100)):
+        dialog.boxes[name].setValue(value)
+    confirm(qtbot, dialog)
+    assert "Approved: 3" in dialog.summary.toPlainText()
+    assert read_review(root / CUT) == Review(approved=True)
+    assert read_review(root / EMPTY) == Review(marked=True)
+    dialog.close_button.click()
+
+
+def test_enter_after_a_number_does_not_decide(qtbot, window, root):
+    window.open_root(root)
+    before = files_in(root)
+    dialog = open_dialog(qtbot, window)
+    box = dialog.boxes["percent"]
+    box.setFocus()
+    box.selectAll()
+    qtbot.keyClicks(box, "7")
+    qtbot.keyClick(box, Qt.Key.Key_Return)
+    assert dialog.limits().percent == 7
+    assert dialog.phase is Phase.PREVIEW and dialog.isVisible()
+    assert files_in(root) == before
+    dialog.close_button.click()
+
+
+def test_esc_while_measuring_closes_and_changes_nothing(qtbot, window, root, monkeypatch):
+    window.open_root(root)
+    before = files_in(root)
+    measure = auto_approve._measure
+
+    def slowly(animation, library):
+        wait_for_stop(window._auto_approve_dialog)
+        return measure(animation, library)
+
+    monkeypatch.setattr(auto_approve, "_measure", slowly)
+    dialog = open_dialog(qtbot, window, Phase.MEASURING)
+    assert not dialog.apply_button.isEnabled() and dialog.form.isEnabled()
+    qtbot.keyClick(dialog, Qt.Key.Key_Escape)
+    qtbot.waitUntil(lambda: window._auto_approve_dialog is None, timeout=10000)
+    assert files_in(root) == before
+
+
+def test_a_failure_while_measuring_is_shown(qtbot, window, root, monkeypatch):
+    window.open_root(root)
+
+    def fail(animation, library):
+        raise RuntimeError("broken")
+
+    monkeypatch.setattr(auto_approve, "_measure", fail)
+    dialog = open_dialog(qtbot, window, Phase.DONE)
+    assert "Nothing is changed" in dialog.count_label.text()
+    assert "broken" in dialog.summary.toPlainText() and not dialog.apply_button.isVisible()
+    dialog.close_button.click()
+
+
 def test_stop_keeps_what_is_decided(qtbot, window, root, monkeypatch):
     window.open_root(root)
     dialog = open_dialog(qtbot, window)
-    decide = AutoApprover._decide
+    store = auto_approve._apply
 
-    def slowly(self, animation, summary):
-        if animation.name != GOOD:
+    def slowly(decision, *more):
+        if decision.measured.animation.name != GOOD:
             wait_for_stop(dialog)
-        decide(self, animation, summary)
+        store(decision, *more)
 
-    monkeypatch.setattr(AutoApprover, "_decide", slowly)
-    dialog.start_button.click()
+    monkeypatch.setattr(auto_approve, "_apply", slowly)
+    dialog.apply_button.click()
+    assert not dialog.form.isEnabled() and dialog.close_button.text() == "Stop"
     qtbot.keyClick(dialog, Qt.Key.Key_Escape)
     assert dialog.isVisible()
-    qtbot.waitUntil(lambda: not dialog.is_running, timeout=10000)
+    qtbot.waitUntil(lambda: dialog.phase is Phase.DONE, timeout=10000)
     assert dialog.count_label.text().startswith("Stopped: ")
     assert read_review(root / NO_CODE) == Review()
     dialog.close_button.click()
@@ -274,7 +422,7 @@ def test_a_prompt_that_cannot_be_withdrawn_is_named_and_d_stays(qtbot, window, r
 @pytest.mark.parametrize("action", ["toggle_approved", "toggle_marked"])
 def test_the_icons_withdraw_the_prompt_too(qtbot, window, root, folders, action):
     window.open_root(root)
-    AutoApprover(LIMITS, *folders, random.Random(1)).run([root / GOOD])
+    run([root / GOOD], folders)
     window.reload()
     qtbot.waitUntil(window.animations.are_reviews_loaded, timeout=5000)
     assert window.animations.is_approved(root / GOOD)

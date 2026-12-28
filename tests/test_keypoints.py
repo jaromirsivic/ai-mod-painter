@@ -888,7 +888,8 @@ def test_custom_points_are_drawn_but_count_for_no_rectangle(wing):
     assert aircraft_distances(scene, wing) == distances
     names = [label.name for label in after.labels]
     assert names == ["NOSE", "BALL", "Custom 01", "Custom 02", "Custom 04"]
-    assert len(after.dots) == 3 and len(after.spheres) == 2
+    assert [dot.is_custom for dot in after.dots] == [False, True, True]
+    assert after.spheres == before.spheres and len(after.custom_spheres) == 1
     assert [dot.key for dot in after.dots] == [("aircraft-01", "NOSE"), None, None]
     assert len(project(scene, wing, SIZE, skip={"Custom 01", "Custom 04"}).dots) == 2
 
@@ -911,3 +912,31 @@ def test_polygons_and_tic_tacs_take_custom_points(wing):
     assert len(area.corners) == 3
     (areas,), joined = project_tic_tacs(scene, wing, SIZE, [["BALL", "Custom 03"]])
     assert len(areas) == 1 and joined == {(0, "BALL"), (0, "Custom 03")}
+
+
+def test_the_surface_bends_as_the_points_on_it_do(wing):
+    assert wing.bends("jet") == (0, 10)
+    assert wing.surface("jet") is wing.surface("jet")
+    assert wing.surface("jet").corners[0].tolist() == [[-2, -1, 0], [2, -1, 0], [2, 1, 0]]
+    assert wing.surface("jet", 5).corners[0].tolist() == [[-2, -1, 0], [2, 1, 0], [2, 3, 0]]
+    assert wing.surface("jet", 99).corners[0].tolist() == [[-2, -1, 0], [2, 3, 0], [2, 5, 0]]
+
+    bent = wing.surface("jet", 10)
+    anchor = bent.hit((1, 3.2, 9), (0, 0, -1))  # beside the wing that is not bent
+    wing.custom.add("jet", *wing.surface("jet").at(anchor), 0, True)
+    assert place_of(wing, "Custom 01", 10) == pytest.approx((1, 3.2, 0))
+    assert place_of(wing, "Custom 01", 0) == pytest.approx((1, 0.2, 0))
+
+
+def test_a_model_without_samples_does_not_bend(models):
+    models("jet", [sample(0.0, ("NOSE", 0, 0, 0, 0))])
+    models.mesh("jet", {**bending_wing(), "moving": [], "samples": []})
+    library = KeypointLibrary(models.folder)
+    assert library.bends("jet") == (0, 0)
+    assert (library.surface("jet", 8).corners == library.surface("jet").corners).all()
+
+
+def test_a_custom_sphere_at_the_place_of_another_is_one_of_its_own(wing):
+    wing.custom.add("jet", 0, 0, 0, 1, False)
+    result = project(scene_of(plane(at=(0, 0, -20))), wing, SIZE)
+    assert len(result.spheres) == len(result.custom_spheres) == 1

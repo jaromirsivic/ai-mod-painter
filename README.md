@@ -55,7 +55,7 @@ command.
 
 | Where | What |
 |---|---|
-| Left panel | A path box and a **…** button to choose the folder. Animations are listed 100 per page, with **‹ ›** to change pages; the page number between them is a field: type a page and press Enter to jump there (Esc puts the current page back). Rows are gray; the **thumbs-up** near the end of a row approves the animation (green row, `ai-mod-config.json` is written; click again to take it back), the **trash**, the last icon, marks it for deletion (red row, stored in the same file, nothing is deleted yet). Left of them stand the **tags** of the image, when it has any (see [Tags](#tags)), and left of those a filled **K** when a keypoint was changed by hand in any of its frames (see [Changing keypoints by hand](#changing-keypoints-by-hand)). The last one wins: marking an approved row takes the approval back, approving a marked row removes the mark. An animation that loses its approval or gets a mark also loses its prompt in the queue (see [Prompt queue](#prompt-queue)). **Reload** lists the folder again and goes to page 1. **Auto Approve** approves the gray animations whose aircraft are well inside the image and marks the others for deletion (see [Auto Approve](#auto-approve)). **Delete Selected** asks once more and then deletes the marked animation folders **permanently** (no Recycle Bin). It is off until the marks of all pages are read, which takes some seconds in a folder with thousands of animations. Below them, a second path box with **…** holds the folder with the aircraft models (remembered), and **Show Keypoints** draws the keypoints of the aircraft in the frame and lets you change them (**↺** next to it takes the changes back, the **+** adds [keypoints of your own](#custom-keypoints), the **…** picks which ones are drawn and makes polygons and tic tacs of them), and **Show rectangle** a rectangle around each aircraft (see [Keypoints](#keypoints)). **Filter** picks which animations are listed (see [Filter](#filter)). |
+| Left panel | A path box and a **…** button to choose the folder. Animations are listed 100 per page, with **‹ ›** to change pages; the page number between them is a field: type a page and press Enter to jump there (Esc puts the current page back). Rows are gray; the **thumbs-up** near the end of a row approves the animation (green row, `ai-mod-config.json` is written; click again to take it back), the **trash**, the last icon, marks it for deletion (red row, stored in the same file, nothing is deleted yet). Left of them stand the **tags** of the image, when it has any (see [Tags](#tags)), and left of those a filled **K** when a keypoint was changed by hand in any of its frames (see [Changing keypoints by hand](#changing-keypoints-by-hand)). The last one wins: marking an approved row takes the approval back, approving a marked row removes the mark. An animation that loses its approval or gets a mark also loses its prompt in the queue (see [Prompt queue](#prompt-queue)). **Reload** lists the folder again and goes to page 1. **Auto Approve** approves the gray animations whose aircraft are well inside the image and marks the others for deletion, after showing how many (see [Auto Approve](#auto-approve)). **Delete Selected** asks once more and then deletes the marked animation folders **permanently** (no Recycle Bin). It is off until the marks of all pages are read, which takes some seconds in a folder with thousands of animations. Below them, a second path box with **…** holds the folder with the aircraft models (remembered), and **Show Keypoints** draws the keypoints of the aircraft in the frame and lets you change them (**↺** next to it takes the changes back, the **+** adds [keypoints of your own](#custom-keypoints), the **…** picks which ones are drawn and makes polygons and tic tacs of them), and **Show rectangle** a rectangle around each aircraft (see [Keypoints](#keypoints)). **Filter** picks which animations are listed (see [Filter](#filter)). |
 | Bar above the image | **◧ / ◨** show or hide the side panels. **▶ / ■** plays the frames in a loop at 10 fps until Stop. The slider (up to 400 px wide) and its label show the current frame; a short colored line above a frame means a prompt was queued for it. The keypoint slider under it picks the frame whose keypoints are drawn (see Keypoints). The checkbox with two sliders simulates a focused camera (see [Camera focus](#camera-focus)). **F1** to **F5** zoom to an aircraft, **F6** to all of them (see [Zoom to an aircraft](#zoom-to-an-aircraft)). On the right, the prompt combo and **Add** put a prompt into the queue (see below). |
 | Image | Mouse wheel zooms (1/64×–64×) around the cursor, also in the gray area around the image. Drag with the left or middle button to pan, also beside the image (with Show Keypoints on only the middle one, see [Changing keypoints by hand](#changing-keypoints-by-hand)); F brings all of it back to the middle. |
 | Right panel | Layers, with the top row drawn on top. The combo next to the title shows **Default**, **Custom** or **Cycle** (see below). Drag a row to reorder. The **eye** shows or hides a layer, and **R** draws its opaque pixels red with their alpha kept, which works as a mask. Rows dim when the layer is missing from the current frame. **Mask (M)** at the right end of the title row fills every aircraft with a color of its own; its arrow picks **Mask 2**, which blinks (see [Aircraft mask](#aircraft-mask)). When the images of the animation are not all the same size (every image of every frame is compared), the whole panel turns dark red and its bottom line lists the sizes. |
@@ -277,21 +277,28 @@ surface that is shown.
 | Drag with the left button | Turns the model |
 | Drag with the middle button | Moves it |
 | Mouse wheel | Zooms |
-| Click, while **Add point on plane** is pressed | Adds a point right there on the surface |
-| Esc | Releases **Add point on plane**; else closes the window |
+| Click, while **Point on plane** is pressed | Adds a point right there on the surface |
+| Esc | Releases **Point on plane**; else closes the window |
 
-- **Add point on plane** stays pressed until you press it again. The arrow next to it offers **Add
-  point to space**, which asks for X, Y and Z, and for the radius of a sphere.
-- **Point** and **Sphere** choose what is added next. A sphere has its centre where you clicked and a
-  radius of 1 m.
+- **Bend** bends the model shown in this window, from the least to the greatest bend the aircraft has;
+  it is gray for one that does not bend. The images keep the bend of their scene.
+- **Point** and **Sphere** choose what is added next, and the two buttons under them are named after
+  it. A sphere has its centre where you clicked and a radius of 1 m.
+- **Point on plane** adds one point: press it, click on the aircraft, and it is released. A yellow line
+  over the model asks for the click for 5 seconds, and again after a click beside the aircraft. It
+  works on a bent wing too: the point stays at that place of the wing at every bend.
+- **Point to space** asks for X, Y and Z, and for the radius of a sphere.
 - They are called `Custom 01` to `Custom 99`, up to 99 for each model. The number of a deleted one is
   used again only after `Custom 99`.
 - X, Y, Z and the radius of the one chosen in the list can be changed under it, and **Delete** removes
   it. They are metres with the wing not bent: X from the nose to the tail, Y to the right, Z up.
 
 Show Keypoints draws them on every aircraft of that model, like the other keypoints: with the same
-colors and tooltips, and the **…** button lists them for the ticks, polygons and tic tacs. A point
-added on the plane moves with a bent wing, one added to space stays exactly where you put it.
+colors and tooltips. Once the window is closed they **blink**: half a second in that color, half a
+second in blue. The rim of a sphere blinks between cyan and blue.
+
+The **…** button lists them for the ticks, polygons and tic tacs. A point added on the plane moves
+with a bent wing, one added to space stays exactly where you put it.
 
 - **They are not saved.** Closing the application or choosing another models folder forgets them, and
   so are their ticks. A polygon or tic tac keeps the name, and leaves the point out until there is one
@@ -480,8 +487,13 @@ file are kept.
 ### Auto Approve
 
 **Auto Approve** decides about every gray animation in the list, on all pages; with a
-[filter](#filter) only about those it lets through. It needs the models folder. The dialog says how
-many there are and asks for the limits, which it remembers:
+[filter](#filter) only about those it lets through. It needs the models folder. It takes two steps:
+
+1. The dialog checks the animations as soon as it opens and says how many it would approve and how many
+   it would mark for deletion. Change the limits and it counts again at once. **Nothing is written yet**:
+   **Cancel**, Esc or closing the dialog leave everything as it was.
+2. The button with both numbers (**Approve 613, mark 189**) stores the decisions and queues the prompts.
+   It also remembers the limits. Enter in a field only takes the number.
 
 | Field | Default | An aircraft does not fit when |
 |---|---|---|
@@ -495,9 +507,10 @@ many there are and asks for the limits, which it remembers:
   prompt as with **S**. Otherwise it is marked for deletion, also when no aircraft is in the image.
   Nothing is deleted.
 - An animation that cannot be judged (no `render.png`, `scene.json` or model) stays gray.
-- The animations are not shown meanwhile. **Stop** or Esc ends it after the animation it is on; what is
-  decided by then stays. The summary names the animations without an aircraft, those approved
-  without a prompt and those not judged.
+- The animations are not shown meanwhile. In the second step **Stop** or Esc ends it after the animation
+  it is on; what is decided by then stays. The summary names the animations without an aircraft, those
+  approved without a prompt and those not judged.
+- An animation that something else decided about between the two steps is left as it is.
 
 Go through the list afterwards (**Ctrl+↑** and **Ctrl+↓** go from one marked animation to the other)
 and change what you do not agree with (**D**, **S**), then press **Delete Selected**.

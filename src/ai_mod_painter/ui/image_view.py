@@ -9,8 +9,10 @@ dot in a dark ring of the same size on screen at every zoom, green when it is vi
 when its aircraft hides it and gray when that is not known, but red whenever it lies beside
 the image. One changed by hand blinks: half a second in that color, half a second in
 violet. A sphere is its outline in image pixels, so it scales with the zoom, filled at 10 % with
-a cyan rim. A box (Show rectangle) is green when all points of its aircraft are inside the image,
-otherwise yellow. What lies beside the image shows when it is zoomed out.
+a cyan rim. The points and spheres the user added blink in the same rhythm, half a second in blue,
+unless ``set_custom_blinking`` stops them. A box (Show rectangle) is green when all points of its
+aircraft are inside the image, otherwise yellow. What lies beside the image shows when it is
+zoomed out.
 
 The polygons and tic tacs made of keypoints lie under all of these, in their own colors. While
 the mouse is near keypoints, a tooltip lists the names of all of them, each with the type of its
@@ -74,6 +76,8 @@ DOT_UNKNOWN = QColor.fromRgbF(0.70, 0.70, 0.70, 1.0)
 DOT_OUTSIDE = QColor.fromRgbF(0.95, 0.13, 0.13, 1.0)
 DOT_CHANGED = QColor(160, 0, 255)
 """A point changed by hand has it by turns with its own color."""
+DOT_CUSTOM = QColor(0, 70, 255)
+"""The points the user added, and the rims of such spheres, have it by turns with their color."""
 DOT_BLINK_MS = 500
 DOT_RIM = QColor.fromRgbF(0.075, 0.035, 0.012, 0.94)
 DOT_INNER = 3.1  # px on screen
@@ -194,12 +198,14 @@ class ImageView(QGraphicsView):
         """The rect and margin of ``fit_rect``, until the zoom or position changes otherwise."""
         self._dots: list[Dot] = []
         self._blink_timer = QTimer(self)
-        """Runs while there are dots changed by hand."""
+        """Runs while something blinks."""
         self._blink_timer.setInterval(DOT_BLINK_MS)
         self._blink_timer.timeout.connect(self._on_blink)
         self._blink_on = False
-        """The changed dots are in the half with ``DOT_CHANGED``."""
+        """The half with ``DOT_CHANGED`` and ``DOT_CUSTOM``."""
+        self._custom_blinking = True
         self._spheres: list[QPolygonF] = []
+        self._custom_spheres: list[QPolygonF] = []
         self._boxes: list[Box] = []
         self._labels: list[Label] = []
         self._polygons: list[Polygon] = []
@@ -251,11 +257,15 @@ class ImageView(QGraphicsView):
         boxes: Sequence[Box] = (),
         labels: Sequence[Label] = (),
         polygons: Sequence[Polygon] = (),
+        custom_spheres: Sequence[Sequence[tuple[float, float]]] = (),
     ) -> None:
         """What is drawn above the image, and the names for the tooltip, in image pixels."""
         self._dots = list(dots)
         self._boxes = list(boxes)
-        self._spheres = [QPolygonF([QPointF(x, y) for x, y in outline]) for outline in spheres]
+        self._spheres, self._custom_spheres = (
+            [QPolygonF([QPointF(x, y) for x, y in outline]) for outline in outlines]
+            for outlines in (spheres, custom_spheres)
+        )
         self._labels = list(labels)
         self._polygons = list(polygons)
         self._selected &= {dot.key for dot in self._dots}
@@ -263,9 +273,25 @@ class ImageView(QGraphicsView):
         self._update_blinking()
         self.viewport().update()
 
+    def set_custom_blinking(self, on: bool) -> None:
+        """Whether the points and spheres the user added blink, or keep their color."""
+        self._custom_blinking = on
+        self._update_blinking()
+        self.viewport().update()
+
+    def _blinks_blue(self, is_custom: bool) -> bool:
+        return is_custom and self._custom_blinking
+
+    def _dot_color(self, dot: Dot) -> QColor:
+        if self._blink_on and dot.changed:
+            return DOT_CHANGED
+        return DOT_CUSTOM if self._blink_on and self._blinks_blue(dot.is_custom) else dot_color(dot)
+
     def _update_blinking(self) -> None:
         """Go on in the same rhythm (a drag sets new dots all the time), or start with the color."""
-        if not any(dot.changed for dot in self._dots):
+        if not self._blinks_blue(bool(self._custom_spheres)) and not any(
+            dot.changed or self._blinks_blue(dot.is_custom) for dot in self._dots
+        ):
             self._blink_timer.stop()
             self._blink_on = False
         elif not self._blink_timer.isActive():
@@ -430,7 +456,8 @@ class ImageView(QGraphicsView):
         painter.restore()
 
     def _draw_overlay(self, painter: QPainter) -> None:
-        if not self._dots and not self._spheres and not self._boxes and not self._polygons:
+        spheres = self._spheres or self._custom_spheres
+        if not self._dots and not spheres and not self._boxes and not self._polygons:
             return
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -439,13 +466,17 @@ class ImageView(QGraphicsView):
             painter.setWorldTransform(QTransform())
             self._draw_polygons(painter, to_screen)
             painter.setWorldTransform(to_screen)
-        if self._spheres:
+        is_blue = self._blink_on and self._custom_blinking
+        for outlines, rim in (
+            (self._spheres, SPHERE_RIM),
+            (self._custom_spheres, DOT_CUSTOM if is_blue else SPHERE_RIM),
+        ):
             # Image coordinates: the outline grows with the zoom; the rim stays 1.6 px.
-            pen = QPen(SPHERE_RIM, SPHERE_RIM_WIDTH)
+            pen = QPen(rim, SPHERE_RIM_WIDTH)
             pen.setCosmetic(True)
             painter.setPen(pen)
             painter.setBrush(QBrush(SPHERE_FILL))
-            for outline in self._spheres:
+            for outline in outlines:
                 painter.drawPolygon(outline)
         # Screen pixels: the lines of the boxes and the dots keep their size at every zoom.
         painter.setWorldTransform(QTransform())
@@ -472,7 +503,7 @@ class ImageView(QGraphicsView):
             centre = to_screen.map(QPointF(dot.x, dot.y))
             painter.setBrush(DOT_RIM)
             painter.drawEllipse(centre, DOT_OUTER, DOT_OUTER)
-            painter.setBrush(DOT_CHANGED if dot.changed and self._blink_on else dot_color(dot))
+            painter.setBrush(self._dot_color(dot))
             painter.drawEllipse(centre, DOT_INNER, DOT_INNER)
         painter.setBrush(Qt.BrushStyle.NoBrush)
         for dot in self._dots:

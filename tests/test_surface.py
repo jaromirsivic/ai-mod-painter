@@ -12,10 +12,15 @@ WALLS = Surface(
 )
 
 
+def place(surface, origin, direction):
+    return surface.at(surface.hit(origin, direction))
+
+
 def test_a_line_hits_the_first_wall_from_either_side():
-    assert WALLS.hit((0.5, 0.2, 9), (0, 0, -1)) == pytest.approx((0.5, 0.2, 2))
-    assert WALLS.hit((0.5, 0.2, -9), (0, 0, 3)) == pytest.approx((0.5, 0.2, 0))
-    assert WALLS.hit((0.5, 0.2, 1), (0, 0, -1)) == pytest.approx((0.5, 0.2, 0))
+    assert place(WALLS, (0.5, 0.2, 9), (0, 0, -1)) == pytest.approx((0.5, 0.2, 2))
+    assert place(WALLS, (0.5, 0.2, -9), (0, 0, 3)) == pytest.approx((0.5, 0.2, 0))
+    assert place(WALLS, (0.5, 0.2, 1), (0, 0, -1)) == pytest.approx((0.5, 0.2, 0))
+    assert WALLS.hit((-0.5, 0.2, 9), (0, 0, -1)).triangle == 3
 
 
 def test_a_line_beside_away_or_along_the_walls_hits_nothing():
@@ -43,5 +48,5 @@ def test_the_anchor_is_the_nearest_place_on_the_surface(place, nearest):
 def test_a_triangle_without_an_area_has_no_normal_and_does_no_harm():
     surface = Surface([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [(0, 0, 0), (0, 1, 2)])
     assert surface.normals().tolist() == [[0, 0, 0], [0, 0, 1]]
-    assert surface.hit((0.2, 0.2, 1), (0, 0, -1)) == pytest.approx((0.2, 0.2, 0))
+    assert place(surface, (0.2, 0.2, 1), (0, 0, -1)) == pytest.approx((0.2, 0.2, 0))
     assert surface.closest((0.2, 0.2, 1)).triangle == 1

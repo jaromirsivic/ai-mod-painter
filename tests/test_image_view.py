@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QImage, QMouseEvent, QWheelEvent
@@ -9,6 +11,7 @@ from ai_mod_painter.core.keypoints import Area, Dot, Label
 from ai_mod_painter.ui.image_view import (
     DOT_BLINK_MS,
     DOT_CHANGED,
+    DOT_CUSTOM,
     DOT_HIDDEN,
     DOT_OUTSIDE,
     DOT_UNKNOWN,
@@ -521,3 +524,60 @@ def test_a_selected_dot_has_a_white_ring_and_leaves_with_its_dot(editor):
     assert min(screen_colors(editor, ring_at)[0]) > 180 > max(before)
     editor.set_keypoints([dot("B", 876.0, 470.0)], [])
     assert editor.selected() == set()
+
+
+@pytest.mark.parametrize(
+    ("hidden", "outside", "color"),
+    [
+        (False, False, DOT_VISIBLE),
+        (True, False, DOT_HIDDEN),
+        (True, True, DOT_OUTSIDE),
+    ],
+)
+def test_a_custom_dot_blinks_between_its_color_and_blue(view, hidden, outside, color):
+    own = Dot(836, 470, hidden, outside)
+    added = replace(own, x=876, is_custom=True)
+    view.set_keypoints([own, added], [])
+    assert view._blink_timer.isActive()
+    view._blink_timer.stop()  # by hand from here
+    colors = lambda: [view._dot_color(dot).name() for dot in (own, added)]  # noqa: E731
+    assert colors() == [color.name()] * 2
+    view._on_blink()
+    assert colors() == [color.name(), DOT_CUSTOM.name()]
+    view._on_blink()
+    assert colors() == [color.name()] * 2
+
+
+def test_the_rim_of_a_custom_sphere_blinks_and_that_of_another_does_not(view):
+    def square(x):
+        return [(x, 400), (x + 100, 400), (x + 100, 500), (x, 500)]
+
+    def rims():
+        image = view.viewport().grab().toImage()
+        return [image.pixelColor(view.mapFromScene(x + 50, 400)) for x in (600, 800)]
+
+    view.set_keypoints([], [square(600)])
+    assert not view._blink_timer.isActive()
+    view.set_keypoints([], [square(600)], custom_spheres=[square(800)])
+    assert view._blink_timer.isActive()
+    view._blink_timer.stop()
+    own, added = rims()
+    assert own.green() > 150 and added.green() > 150
+    view._on_blink()
+    own, added = rims()
+    assert own.green() > 150 and added.green() < 120 and added.blue() > 180
+
+
+def test_custom_keypoints_can_be_told_not_to_blink(view):
+    added = Dot(836, 470, False, is_custom=True)
+    view.set_custom_blinking(False)
+    view.set_keypoints([added], [], custom_spheres=[[(0, 0), (9, 0), (9, 9)]])
+    assert not view._blink_timer.isActive()
+    view.set_keypoints([added, Dot(876, 470, False, changed=True)], [])
+    assert view._blink_timer.isActive()  # one changed by hand goes on
+    view._on_blink()
+    assert view._dot_color(added) == DOT_VISIBLE
+    view.set_keypoints([added], [])
+    assert not view._blink_timer.isActive()
+    view.set_custom_blinking(True)
+    assert view._blink_timer.isActive() and not view._blink_on

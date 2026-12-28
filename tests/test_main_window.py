@@ -3872,9 +3872,15 @@ def test_a_custom_point_is_drawn_at_once_and_nothing_is_saved(editing, settings,
     assert dialog.isModal() and dialog.model_id() == "jet"
     assert dialog.width() > 0.8 * editing.width()
     dialog._add((0.5, 0.5, 0.0), 0.0, False)
+    dialog._add((0.5, 0.5, 0.0), 1.0, False)
     assert len(dots(editing)) == len(before) + 1 and editing.view.boxes() == boxes
+    assert len(editing.view._custom_spheres) == 1
+    assert not editing.view._blink_timer.isActive()  # only once the window is closed
     dialog.close()
-    assert editing._custom_dialog is None
+    assert editing._custom_dialog is None and editing.view._blink_timer.isActive()
+    editing._keypoint_library.custom.remove("jet", "Custom 02")
+    editing._update_keypoints()
+    names.set_names(["Custom 01"], (), {})
 
     assert [box.text() for box in names.boxes][-1] == "Custom 01"
     names.boxes[-1].click()

@@ -41,8 +41,12 @@ class Surface:
     def _abc(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         return self.corners[:, 0], self.corners[:, 1], self.corners[:, 2]
 
-    def hit(self, origin: Sequence[float], direction: Sequence[float]) -> Place | None:
-        """The first point of the surface on the half-line, or ``None`` beside it."""
+    def at(self, anchor: Anchor) -> Place:
+        x, y, z = np.asarray(anchor.weights) @ self.corners[anchor.triangle]
+        return float(x), float(y), float(z)
+
+    def hit(self, origin: Sequence[float], direction: Sequence[float]) -> Anchor | None:
+        """The first place of the surface on the half-line, or ``None`` beside it."""
         start, step = np.asarray(origin, dtype=float), np.asarray(direction, dtype=float)
         # Moeller-Trumbore for all triangles, from both sides.
         a, b, c = self._abc()
@@ -56,11 +60,12 @@ class Surface:
         turned = np.cross(away, one)
         v = turned @ step * inverse
         far = np.einsum("ij,ij->i", two, turned) * inverse
-        hits = far[usable & (u >= 0) & (v >= 0) & (u + v <= 1) & (far > 0)]
-        if not hits.size:
+        is_hit = usable & (u >= 0) & (v >= 0) & (u + v <= 1) & (far > 0)
+        if not is_hit.any():
             return None
-        x, y, z = start + step * hits.min()
-        return float(x), float(y), float(z)
+        first = int(np.where(is_hit, far, np.inf).argmin())
+        right, up = float(u[first]), float(v[first])
+        return Anchor(first, (1 - right - up, right, up))
 
     def closest(self, place: Sequence[float]) -> Anchor:
         """The place on the surface nearest to a point."""

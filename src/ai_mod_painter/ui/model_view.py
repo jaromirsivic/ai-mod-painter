@@ -2,7 +2,8 @@
 
 Dragging with the left button turns it, with the middle one moves it, and the wheel zooms
 (``core/orbit.py``). While ``set_placing`` is on, a click that is not a drag tells with ``placed``
-where on the surface it was (``core/surface.py``).
+where on the surface it was (``core/surface.py``). A yellow line at the top asks for that click for
+a while, and again after one beside the aircraft.
 
 OpenGL draws the surface, as painting up to 60 000 triangles without it takes a fifth of a second.
 The points and spheres are painted over it in the colors of the image view: a point behind the
@@ -15,7 +16,7 @@ from collections.abc import Callable, Sequence
 from functools import lru_cache
 
 import numpy as np
-from PySide6.QtCore import QPointF, Qt, Signal
+from PySide6.QtCore import QPointF, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QColor,
     QMatrix4x4,
@@ -23,6 +24,7 @@ from PySide6.QtGui import (
     QOffscreenSurface,
     QOpenGLContext,
     QPainter,
+    QPainterPath,
     QPen,
     QPolygonF,
     QSurfaceFormat,
@@ -38,11 +40,12 @@ from PySide6.QtOpenGL import (
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
-from ai_mod_painter.core.custom_keypoints import CustomKeypoint
+from ai_mod_painter.core.keypoints import Keypoint
 from ai_mod_painter.core.orbit import Orbit
 from ai_mod_painter.core.surface import Place, Surface
 from ai_mod_painter.ui.image_view import (
     BACKGROUND,
+    BOX_PARTIAL,
     DOT_HIDDEN,
     DOT_INNER,
     DOT_OUTER,
@@ -59,6 +62,10 @@ from ai_mod_painter.ui.image_view import (
 )
 
 NO_OPENGL = "The 3D model cannot be drawn: OpenGL 3.3 does not start on this computer."
+PROMPT = "Please click on the plane"
+PROMPT_MS = 5000
+PROMPT_SIZE = 24  # px, the letters
+PROMPT_TOP = 16
 MODEL_COLOR = QColor(184, 194, 209)
 _FLOAT, _TRIANGLES, _DEPTH_TEST, _COLOR_AND_DEPTH = 0x1406, 0x0004, 0x0B71, 0x4100
 _STRIDE = 24
@@ -166,21 +173,29 @@ class _Canvas(QOpenGLWidget):
         self._program.release()
         painter = QPainter(self)
         self._view.paint_points(painter)
+        self._view.paint_prompt(painter)
         painter.end()
 
 
 class ModelView(QWidget):
     placed = Signal(object)
-    """The ``Place`` on the surface that was clicked."""
+    """The ``Anchor`` on the surface that was clicked."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.surface: Surface | None = None
         self.orbit: Orbit | None = None
-        self._hides: Hides = lambda _eye, _place: None
-        self._points: Sequence[CustomKeypoint] = ()
+        self._hides: Hides | None = None
+        """``None`` while that is not known yet: the points keep the color they had."""
+        self._colors: dict[str, QColor] = {}
+        self._points: Sequence[Keypoint] = ()
         self._chosen: str | None = None
         self._placing = False
+        self._prompt_timer = QTimer(self)
+        """Runs while the prompt is shown."""
+        self._prompt_timer.setSingleShot(True)
+        self._prompt_timer.setInterval(PROMPT_MS)
+        self._prompt_timer.timeout.connect(self._redraw)
         self._pressed: QPointF | None = None
         """Where the left button went down, until that becomes a drag."""
         self._last: QPointF | None = None
@@ -206,7 +221,8 @@ class ModelView(QWidget):
         """Show a surface as a whole, or without one the message."""
         self.surface = surface
         self.orbit = Orbit(surface.low, surface.high) if surface is not None else None
-        self._hides = hides or (lambda _eye, _place: None)
+        self._hides = hides
+        self._colors = {}
         self._pressed = self._last = None
         if self._canvas is not None:
             self._canvas.setVisible(surface is not None)
@@ -214,7 +230,19 @@ class ModelView(QWidget):
         self.message.setText(message if self.can_draw() or surface is None else NO_OPENGL)
         self._redraw()
 
-    def set_points(self, points: Sequence[CustomKeypoint], chosen: str | None) -> None:
+    def set_bent(self, surface: Surface) -> None:
+        """Show the same model at another bend, from where it is seen now.
+
+        What the surface hides is not known until ``set_hides`` tells.
+        """
+        self.surface, self._hides = surface, None
+        self._redraw()
+
+    def set_hides(self, hides: Hides) -> None:
+        self._hides = hides
+        self._redraw()
+
+    def set_points(self, points: Sequence[Keypoint], chosen: str | None) -> None:
         self._points, self._chosen = points, chosen
         self._redraw()
 
@@ -224,6 +252,14 @@ class ModelView(QWidget):
     def set_placing(self, on: bool) -> None:
         self._placing = on
         self.setCursor(Qt.CursorShape.CrossCursor if on else Qt.CursorShape.ArrowCursor)
+        if on:
+            self._prompt_timer.start()
+        else:
+            self._prompt_timer.stop()
+        self._redraw()
+
+    def is_prompting(self) -> bool:
+        return self._prompt_timer.isActive()
 
     def _redraw(self) -> None:
         if self._canvas is not None:
@@ -260,9 +296,12 @@ class ModelView(QWidget):
         self._last = None
         if clicked is None or not self._placing or self.surface is None:
             return
-        place = self.surface.hit(*self.orbit.ray(clicked.x(), clicked.y(), self._size()))
-        if place is not None:
-            self.placed.emit(place)
+        anchor = self.surface.hit(*self.orbit.ray(clicked.x(), clicked.y(), self._size()))
+        if anchor is not None:
+            self.placed.emit(anchor)
+        else:
+            self._prompt_timer.start()
+            self._redraw()
 
     def wheelEvent(self, event: QWheelEvent) -> None:  # noqa: N802
         if self.orbit is not None:
@@ -271,18 +310,35 @@ class ModelView(QWidget):
 
     # --- points ------------------------------------------------------------------------
 
-    def _color(self, place: Place) -> QColor:
-        hidden = self._hides(self.orbit.eye, place)
-        if hidden is None:
-            return DOT_UNKNOWN
-        return DOT_HIDDEN if hidden else DOT_VISIBLE
+    def _color(self, name: str, place: Place) -> QColor:
+        if self._hides is not None:
+            hidden = self._hides(self.orbit.eye, place)
+            known = DOT_HIDDEN if hidden else DOT_VISIBLE
+            self._colors[name] = DOT_UNKNOWN if hidden is None else known
+        return self._colors.get(name, DOT_UNKNOWN)
+
+    def paint_prompt(self, painter: QPainter) -> None:
+        if not self.is_prompting():
+            return
+        font = self.font()
+        font.setBold(True)
+        font.setPixelSize(PROMPT_SIZE)
+        text = QPainterPath()
+        text.addText(0, 0, font, PROMPT)
+        bounds = text.boundingRect()
+        text.translate(self.width() / 2 - bounds.center().x(), PROMPT_TOP - bounds.top())
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        edge = QPen(DOT_RIM, 5)
+        edge.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        painter.strokePath(text, edge)
+        painter.fillPath(text, BOX_PARTIAL)
 
     def paint_points(self, painter: QPainter) -> None:
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         size = self._size()
         for point in self._points:
             place, is_chosen = (point.x, point.y, point.z), point.name == self._chosen
-            if point.is_sphere:
+            if point.r > 0:
                 outline = self.orbit.outline(place, point.r, size)
                 if outline is not None:
                     pen = QPen(SPHERE_RIM, SPHERE_RIM_WIDTH)
@@ -299,7 +355,7 @@ class ModelView(QWidget):
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(DOT_RIM)
             painter.drawEllipse(centre, DOT_OUTER, DOT_OUTER)
-            painter.setBrush(self._color(place))
+            painter.setBrush(self._color(point.name, place))
             painter.drawEllipse(centre, DOT_INNER, DOT_INNER)
             if is_chosen:
                 painter.setBrush(Qt.BrushStyle.NoBrush)

@@ -65,6 +65,8 @@ from datetime import datetime
 from functools import cached_property
 from pathlib import Path
 
+import numpy as np
+
 from ai_mod_painter.core.clipping import clip_line, clip_polygon, convex_hull
 from ai_mod_painter.core.custom_keypoints import CustomKeypoints
 from ai_mod_painter.core.library import natural_key
@@ -142,6 +144,8 @@ class Dot:
     """Its place in the keypoint file."""
     changed: bool = False
     """The user moved it or set its visibility."""
+    is_custom: bool = False
+    """The user added it to the model."""
 
 
 @dataclass(frozen=True)
@@ -195,6 +199,8 @@ class Projection:
     """In the order of the keypoint files. Several names may lie at one place."""
     spheres: list[list[Point]] = field(default_factory=list)
     """One closed outline of ``SPHERE_SEGMENTS`` image points per sphere."""
+    custom_spheres: list[list[Point]] = field(default_factory=list)
+    """The same of those the user added; they are not in ``spheres``."""
     boxes: list[Box] = field(default_factory=list)
     """One per aircraft with a point in front of the camera, the nearest aircraft first (the
     order of the mask colors); it may reach or lie beside the image."""
@@ -534,20 +540,45 @@ class Mesh:
         """Where in ``moving`` a vertex is."""
         return {vertex: place for place, vertex in enumerate(self.moving)}
 
-    def _around(self, bend: float) -> tuple[list, list, float]:
+    @cached_property
+    def _arrays(self) -> tuple[np.ndarray, np.ndarray, np.ndarray, list[np.ndarray]]:
+        """The vertices, the triangles, ``moving`` and the positions of every sample."""
+        return (
+            np.array(self.vertices, dtype=float),
+            np.array(self.triangles, dtype=int),
+            np.array(self.moving, dtype=int),
+            [np.array(places, dtype=float).reshape(-1, 3) for _bend, places in self.samples],
+        )
+
+    def bends(self) -> tuple[float, float]:
+        """The least and the greatest bend; both 0 for a surface that does not bend."""
+        if not self.moving or not self.samples:
+            return 0.0, 0.0
+        return self.samples[0][0], self.samples[-1][0]
+
+    def _around(self, bend: float) -> tuple[int, int, float]:
         """The samples around a bend and how far it is from the first one to the second."""
         after = next((i for i, s in enumerate(self.samples) if s[0] >= bend), None)
         if after is None or after == 0:
-            closest = self.samples[-1 if after is None else 0][1]
+            closest = len(self.samples) - 1 if after is None else 0
             return closest, closest, 0.0
-        (low, start), (high, end) = self.samples[after - 1], self.samples[after]
-        return start, end, (bend - low) / (high - low)
+        low, high = self.samples[after - 1][0], self.samples[after][0]
+        return after - 1, after, (bend - low) / (high - low)
+
+    def surface_at(self, bend: float) -> Surface:
+        vertices, triangles, moving, samples = self._arrays
+        if samples and bend != 0:  # the vertices are those at bend 0
+            start, end, t = self._around(bend)
+            vertices = vertices.copy()
+            vertices[moving] = samples[start] + (samples[end] - samples[start]) * t
+        return Surface(vertices, triangles)
 
     def vertices_at(self, bend: float) -> list[tuple[float, float, float]]:
         """All vertices at a bend; beyond the samples the closest one is used."""
         if not self.samples:
             return self.vertices
-        start, end, t = self._around(bend)
+        first, second, t = self._around(bend)
+        start, end = self.samples[first][1], self.samples[second][1]
         vertices = list(self.vertices)
         for i, a, b in zip(self.moving, start, end, strict=True):
             vertices[i] = _between(a, b, t)
@@ -557,7 +588,8 @@ class Mesh:
         """How far a bend moves a place on the surface from where it is at bend 0."""
         shift = [0.0, 0.0, 0.0]
         if self.samples:
-            start, end, t = self._around(bend)
+            first, second, t = self._around(bend)
+            start, end = self.samples[first][1], self.samples[second][1]
             for vertex, weight in zip(self.triangles[anchor.triangle], anchor.weights, strict=True):
                 place = self._places.get(vertex)
                 if place is not None:
@@ -632,9 +664,10 @@ class KeypointLibrary:
     def points(self, model_id: str, bend: float) -> list[Keypoint]:
         """The keypoints of a model at a bend, and after them those the user added."""
         own = nearest_sample(self.samples(model_id), bend)
-        return [*own, *self._custom_points(model_id, bend)]
+        return [*own, *self.custom_points(model_id, bend)]
 
-    def _custom_points(self, model_id: str, bend: float) -> list[Keypoint]:
+    def custom_points(self, model_id: str, bend: float) -> list[Keypoint]:
+        """Those the user added, where they are at a bend."""
         points = []
         for point in self.custom.points(model_id):
             x, y, z = point.x, point.y, point.z
@@ -667,12 +700,21 @@ class KeypointLibrary:
             if (self.models_dir / model_id / MESH_FILE).is_file()
         ]
 
-    def surface(self, model_id: str) -> Surface:
-        """The surface of a model at bend 0. Raises ``KeypointError`` without a usable one."""
+    def bends(self, model_id: str) -> tuple[float, float]:
+        """How far the surface of a model bends. Raises ``KeypointError`` without a usable one."""
+        return self._mesh(model_id)[1].bends()
+
+    def surface(self, model_id: str, bend: float = 0.0) -> Surface:
+        """The surface of a model at a bend. Raises ``KeypointError`` without a usable one.
+
+        The triangles have the same order at every bend. Only the one at bend 0 is kept.
+        """
         mtime, mesh = self._mesh(model_id)
+        if bend != 0:
+            return mesh.surface_at(bend)
         cached = self._surfaces.get(model_id)
         if cached is None or cached[0] != mtime:
-            cached = self._surfaces[model_id] = (mtime, Surface(mesh.vertices, mesh.triangles))
+            cached = self._surfaces[model_id] = (mtime, mesh.surface_at(0.0))
         return cached[1]
 
     def state(self) -> str:
@@ -993,7 +1035,8 @@ def project(
         them."""
         complete, behind = True, False
         spheres: dict[tuple[float, ...], list[Point] | None] = {}
-        """By their place, as several names may stand for one physical sphere."""
+        """By their place, as several names may stand for one physical sphere. Those the user
+        added, with ``True`` as the first item, are spheres of their own."""
         joined_places: set[tuple[float, ...]] = set()
         by_name = {point.name: point for point in sample}
         for number, point in enumerate(sample):
@@ -1021,7 +1064,8 @@ def project(
                     local = (point.x, point.y, point.z)
                     hidden = occluder.hides(eye, local, HIDDEN_TOLERANCE / scale)
                 key = changes.key(aircraft, point)
-                dot = Dot(x, y, hidden, outside, key, number, change is not None)
+                changed = change is not None
+                dot = Dot(x, y, hidden, outside, key, number, changed, point.is_custom)
                 if counts:
                     dots.append(dot)
                 if has_dot:
@@ -1030,16 +1074,14 @@ def project(
                     labels.append((number, Label(x, y, point.name, aircraft.type)))
             if not is_sphere:
                 continue
-            place = (*(round(v, 6) for v in world[:3]), point.r, *shift)
+            place = (point.is_custom, *(round(v, 6) for v in world[:3]), point.r, *shift)
             if (index, point.name) in joined:
                 joined_places.add(place)
             elif ticked and place not in spheres:
                 spheres[place] = _sphere_outline(camera, world, point.r * scale, shift)
-        result.spheres += [
-            outline
-            for place, outline in spheres.items()
-            if outline is not None and place not in joined_places
-        ]
+        for place, outline in spheres.items():
+            if outline is not None and place not in joined_places:
+                (result.custom_spheres if place[0] else result.spheres).append(outline)
         if dots:
             complete = complete and not any(dot.outside for dot in dots)
             box = _box(dots, complete, aircraft, behind)
