@@ -55,7 +55,7 @@ command.
 
 | Where | What |
 |---|---|
-| Left panel | A path box and a **…** button to choose the folder. Animations are listed 100 per page, with **‹ ›** to change pages; the page number between them is a field: type a page and press Enter to jump there (Esc puts the current page back). Rows are gray; the **thumbs-up** near the end of a row approves the animation (green row, `ai-mod-config.json` is written; click again to take it back), the **trash**, the last icon, marks it for deletion (red row, stored in the same file, nothing is deleted yet). Left of them stand the **tags** of the image, when it has any (see [Tags](#tags)), and left of those a filled **K** when a keypoint was changed by hand in any of its frames (see [Changing keypoints by hand](#changing-keypoints-by-hand)). The last one wins: marking an approved row takes the approval back, approving a marked row removes the mark. An animation that loses its approval or gets a mark also loses its prompt in the queue (see [Prompt queue](#prompt-queue)). **Reload** lists the folder again and goes to page 1. **Auto Approve** approves the gray animations whose aircraft are well inside the image and marks the others for deletion (see [Auto Approve](#auto-approve)). **Delete Selected** asks once more and then deletes the marked animation folders **permanently** (no Recycle Bin). It is off until the marks of all pages are read, which takes some seconds in a folder with thousands of animations. Below them, a second path box with **…** holds the folder with the aircraft models (remembered), and **Show Keypoints** draws the keypoints of the aircraft in the frame and lets you change them (**R** next to it takes the changes back, the **…** picks which ones are drawn and makes polygons and tic tacs of them), and **Show rectangle** a rectangle around each aircraft (see [Keypoints](#keypoints)). **Filter** picks which animations are listed (see [Filter](#filter)). |
+| Left panel | A path box and a **…** button to choose the folder. Animations are listed 100 per page, with **‹ ›** to change pages; the page number between them is a field: type a page and press Enter to jump there (Esc puts the current page back). Rows are gray; the **thumbs-up** near the end of a row approves the animation (green row, `ai-mod-config.json` is written; click again to take it back), the **trash**, the last icon, marks it for deletion (red row, stored in the same file, nothing is deleted yet). Left of them stand the **tags** of the image, when it has any (see [Tags](#tags)), and left of those a filled **K** when a keypoint was changed by hand in any of its frames (see [Changing keypoints by hand](#changing-keypoints-by-hand)). The last one wins: marking an approved row takes the approval back, approving a marked row removes the mark. An animation that loses its approval or gets a mark also loses its prompt in the queue (see [Prompt queue](#prompt-queue)). **Reload** lists the folder again and goes to page 1. **Auto Approve** approves the gray animations whose aircraft are well inside the image and marks the others for deletion (see [Auto Approve](#auto-approve)). **Delete Selected** asks once more and then deletes the marked animation folders **permanently** (no Recycle Bin). It is off until the marks of all pages are read, which takes some seconds in a folder with thousands of animations. Below them, a second path box with **…** holds the folder with the aircraft models (remembered), and **Show Keypoints** draws the keypoints of the aircraft in the frame and lets you change them (**↺** next to it takes the changes back, the **+** adds [keypoints of your own](#custom-keypoints), the **…** picks which ones are drawn and makes polygons and tic tacs of them), and **Show rectangle** a rectangle around each aircraft (see [Keypoints](#keypoints)). **Filter** picks which animations are listed (see [Filter](#filter)). |
 | Bar above the image | **◧ / ◨** show or hide the side panels. **▶ / ■** plays the frames in a loop at 10 fps until Stop. The slider (up to 400 px wide) and its label show the current frame; a short colored line above a frame means a prompt was queued for it. The keypoint slider under it picks the frame whose keypoints are drawn (see Keypoints). The checkbox with two sliders simulates a focused camera (see [Camera focus](#camera-focus)). **F1** to **F5** zoom to an aircraft, **F6** to all of them (see [Zoom to an aircraft](#zoom-to-an-aircraft)). On the right, the prompt combo and **Add** put a prompt into the queue (see below). |
 | Image | Mouse wheel zooms (1/64×–64×) around the cursor, also in the gray area around the image. Drag with the left or middle button to pan, also beside the image (with Show Keypoints on only the middle one, see [Changing keypoints by hand](#changing-keypoints-by-hand)); F brings all of it back to the middle. |
 | Right panel | Layers, with the top row drawn on top. The combo next to the title shows **Default**, **Custom** or **Cycle** (see below). Drag a row to reorder. The **eye** shows or hides a layer, and **R** draws its opaque pixels red with their alpha kept, which works as a mask. Rows dim when the layer is missing from the current frame. **Mask (M)** at the right end of the title row fills every aircraft with a color of its own; its arrow picks **Mask 2**, which blinks (see [Aircraft mask](#aircraft-mask)). When the images of the animation are not all the same size (every image of every frame is compared), the whole panel turns dark red and its bottom line lists the sizes. |
@@ -148,7 +148,7 @@ longer among the templates of the animation's city is shown gray.
 
 ### Keypoints
 
-**Show Keypoints** is a toggle, off at every start. Pressing it without a models folder
+**Show Keypoints** (or the key **K**) is a toggle, off at every start. Pressing it without a models folder
 says that the folder must be chosen first and stays off. While it is pressed, every frame
 folder with a `scene.json` gets the keypoints of each aircraft in it:
 
@@ -230,7 +230,7 @@ The row on top keeps the ticks and the polygons and tic tacs with their colors u
 The window does not block the application: move it aside and read the names of the points in the
 image, or go to another frame.
 
-**Show rectangle** above it is a toggle of its own, also off at every start, and works with or
+**Show rectangle** (or the key **R**) above it is a toggle of its own, also off at every start, and works with or
 without Show Keypoints: the smallest upright rectangle around all points of each aircraft. It is
 **green** when all of them are inside the image, whether the aircraft hides them or not, and
 **yellow** when at least one is outside the image or behind the camera.
@@ -265,6 +265,41 @@ Its label names the frame, for example `keypoints: frame7  (8 / 40)`.
   the status line says why.
 - Dragging it alone keeps the image and draws the keypoints of the other frame over it.
 
+### Custom keypoints
+
+The **+** next to Show Keypoints opens a window with the 3D model of an aircraft, where you add
+points and spheres of your own. It starts with the main aircraft of the frame shown; the list on the
+top right has every model with a `keypoints-simple.json` and a `mesh-simple.json`, the simplified
+surface that is shown.
+
+| Mouse and keys | |
+| --- | --- |
+| Drag with the left button | Turns the model |
+| Drag with the middle button | Moves it |
+| Mouse wheel | Zooms |
+| Click, while **Add point on plane** is pressed | Adds a point right there on the surface |
+| Esc | Releases **Add point on plane**; else closes the window |
+
+- **Add point on plane** stays pressed until you press it again. The arrow next to it offers **Add
+  point to space**, which asks for X, Y and Z, and for the radius of a sphere.
+- **Point** and **Sphere** choose what is added next. A sphere has its centre where you clicked and a
+  radius of 1 m.
+- They are called `Custom 01` to `Custom 99`, up to 99 for each model. The number of a deleted one is
+  used again only after `Custom 99`.
+- X, Y, Z and the radius of the one chosen in the list can be changed under it, and **Delete** removes
+  it. They are metres with the wing not bent: X from the nose to the tail, Y to the right, Z up.
+
+Show Keypoints draws them on every aircraft of that model, like the other keypoints: with the same
+colors and tooltips, and the **…** button lists them for the ticks, polygons and tic tacs. A point
+added on the plane moves with a bent wing, one added to space stays exactly where you put it.
+
+- **They are not saved.** Closing the application or choosing another models folder forgets them, and
+  so are their ticks. A polygon or tic tac keeps the name, and leaves the point out until there is one
+  called so again.
+- They cannot be moved with the mouse in the image, only in this window.
+- Show rectangle, the filter, Auto Approve, F1 to F6 and the mask do without them.
+- The 3D model needs OpenGL 3.3. Without it the window says so, and points can only be added to space.
+
 ### Changing keypoints by hand
 
 While **Show Keypoints** is on, the mouse changes the points of the frame shown. The left button no
@@ -279,7 +314,7 @@ longer moves the image then; the middle one still does.
 | Ctrl+A | Selects all points drawn of every aircraft with a part in the image, also those of its points that lie beside it |
 | Right click a point | A menu for all selected points: **Visible**, **Hidden**, or **Reset** to the computed place and visibility |
 | Ctrl+Z | Takes back the last change, then the one before it. Going to another frame or switching Show Keypoints off forgets them |
-| **R**, the key or the button next to Show Keypoints | Asks, then takes back all changes in the frame shown, also of points that are not ticked. Ctrl+Z brings them back |
+| **Shift+R** or the **↺** next to Show Keypoints | Asks, then takes back all changes in the frame shown, also of points that are not ticked. Ctrl+Z brings them back |
 
 - Only the points drawn can be changed, and only while the keypoint slider is on the frame shown
   and nothing is playing. In [Cycle](#cycle) only in a pause with the points on screen.
@@ -570,7 +605,9 @@ uv run python -m ai_mod_painter.tagging apply --out <the folder prepare printed>
 | S | Approve the selected animation (never takes an approval back), pick a random prompt for the season of the frame's `weather_time` (see [Prompt queue](#prompt-queue)) and Add it for the frame shown, then the next animation; without such a prompt, without `weather_time` or without `render.png` in the frame it only approves and moves on; an approved animation with a prompt gets no other one (use Add); while the animation is still loading it does nothing |
 | M | Show / hide the [aircraft mask](#aircraft-mask) |
 | C | Pause [Cycle](#cycle) / let it go on |
-| R | Asks, then takes back all manual changes of the keypoints in the frame shown (see [Changing keypoints by hand](#changing-keypoints-by-hand)) |
+| K | Show Keypoints on / off (see [Keypoints](#keypoints)); nothing while [Cycle](#cycle) runs or pauses |
+| R | Show rectangle on / off; nothing while [Cycle](#cycle) runs or pauses |
+| Shift+R | Asks, then takes back all manual changes of the keypoints in the frame shown (see [Changing keypoints by hand](#changing-keypoints-by-hand)) |
 | Ctrl+A | Select all keypoints drawn, to move or change them together |
 | F1 – F5 | [Zoom to an aircraft](#zoom-to-an-aircraft), F1 to the nearest one; again: the whole image |
 | F6 | Zoom to all aircraft together; again: the whole image |
@@ -584,7 +621,7 @@ uv run python -m ai_mod_painter.tagging apply --out <the folder prepare printed>
 | Ctrl+R | Reload (new animations, frames, files and prompts; keeps the page) |
 | Ctrl+O | Open folder |
 
-The arrows, D, S, M, C, R, 0 to 9, F1 to F6, Alt+S, Ctrl+A, Ctrl+Z and Ctrl+Space work wherever the focus is in the window;
+The arrows, D, S, M, C, K, R, 0 to 9, F1 to F6, Alt+S, Shift+R, Ctrl+A, Ctrl+Z and Ctrl+Space work wherever the focus is in the window;
 only the text fields keep the arrows, letters, digits, Ctrl+A and Ctrl+Z for typing (the others work there too).
 
 ### Alt+S

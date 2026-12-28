@@ -43,6 +43,11 @@ put them, as visible as the user said, and the polygons and rectangles follow. T
 ``MOTORSPHERE_<n>`` goes with the point ``MOTOR_<n>`` in its centre, and ``MOTORSPHERE_BACK_<n>``
 at the other end of the engine moves by as much; both keep their size. The sizes of the filter,
 the zoom to an aircraft and the mask do without them.
+
+The points the user added to a model (``custom_keypoints.py``) are drawn with its own ones, also in
+polygons and tic tacs, but count for nothing else: not for the rectangles, sizes and distances.
+They cannot be changed by hand in the image. One on the surface moves with the wing: by as much as
+the nearest triangle of the surface.
 Nothing here needs Qt.
 """
 
@@ -57,12 +62,15 @@ from collections import Counter, OrderedDict
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
+from functools import cached_property
 from pathlib import Path
 
 from ai_mod_painter.core.clipping import clip_line, clip_polygon, convex_hull
+from ai_mod_painter.core.custom_keypoints import CustomKeypoints
 from ai_mod_painter.core.library import natural_key
 from ai_mod_painter.core.manual_keypoints import Key, ManualError, ManualPoint, read_manual
 from ai_mod_painter.core.occlusion import Occluder
+from ai_mod_painter.core.surface import Anchor, Surface
 
 SCENE_FILE = "scene.json"
 KEYPOINTS_FILE = "keypoints-simple.json"
@@ -74,6 +82,8 @@ HIDDEN_TOLERANCE = 0.3
 """Metres: a surface closer than this before a point does not hide it."""
 MAX_OCCLUDERS = 8
 """How many surfaces (a model at one bend) are kept ready."""
+MAX_ANCHORS = 1000
+"""How many places of custom points on a surface are kept."""
 NEAR = 0.1
 """Metres before the camera where the polygons are cut."""
 _ENGINE_SPHERE = re.compile(r"MOTORSPHERE_(?:BACK_)?(\d+)")
@@ -93,6 +103,8 @@ class Keypoint:
     y: float
     z: float
     r: float
+    is_custom: bool = False
+    """Added by the user."""
 
 
 @dataclass(frozen=True)
@@ -517,26 +529,46 @@ class Mesh:
     samples: list[tuple[float, list[tuple[float, float, float]]]]
     """``(bend_deg, positions of the moving vertices)`` sorted by bend."""
 
+    @cached_property
+    def _places(self) -> dict[int, int]:
+        """Where in ``moving`` a vertex is."""
+        return {vertex: place for place, vertex in enumerate(self.moving)}
+
+    def _around(self, bend: float) -> tuple[list, list, float]:
+        """The samples around a bend and how far it is from the first one to the second."""
+        after = next((i for i, s in enumerate(self.samples) if s[0] >= bend), None)
+        if after is None or after == 0:
+            closest = self.samples[-1 if after is None else 0][1]
+            return closest, closest, 0.0
+        (low, start), (high, end) = self.samples[after - 1], self.samples[after]
+        return start, end, (bend - low) / (high - low)
+
     def vertices_at(self, bend: float) -> list[tuple[float, float, float]]:
         """All vertices at a bend; beyond the samples the closest one is used."""
         if not self.samples:
             return self.vertices
-        after = next((i for i, s in enumerate(self.samples) if s[0] >= bend), None)
-        if after is None:
-            moved = self.samples[-1][1]
-        elif after == 0:
-            moved = self.samples[0][1]
-        else:
-            (low, start), (high, end) = self.samples[after - 1], self.samples[after]
-            t = (bend - low) / (high - low)
-            moved = [
-                (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t)
-                for a, b in zip(start, end, strict=True)
-            ]
+        start, end, t = self._around(bend)
         vertices = list(self.vertices)
-        for i, position in zip(self.moving, moved, strict=True):
-            vertices[i] = position
+        for i, a, b in zip(self.moving, start, end, strict=True):
+            vertices[i] = _between(a, b, t)
         return vertices
+
+    def shift_at(self, anchor: Anchor, bend: float) -> tuple[float, float, float]:
+        """How far a bend moves a place on the surface from where it is at bend 0."""
+        shift = [0.0, 0.0, 0.0]
+        if self.samples:
+            start, end, t = self._around(bend)
+            for vertex, weight in zip(self.triangles[anchor.triangle], anchor.weights, strict=True):
+                place = self._places.get(vertex)
+                if place is not None:
+                    moved = _between(start[place], end[place], t)
+                    for axis in range(3):
+                        shift[axis] += weight * (moved[axis] - self.vertices[vertex][axis])
+        return tuple(shift)  # type: ignore[return-value]
+
+
+def _between(a: Sequence[float], b: Sequence[float], t: float) -> tuple[float, float, float]:
+    return (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t)
 
 
 def parse_mesh(data: object) -> Mesh:
@@ -575,6 +607,11 @@ class KeypointLibrary:
         self._cache: dict[str, tuple[int, Samples]] = {}
         self._meshes: dict[str, tuple[int, Mesh]] = {}
         self._occluders: OrderedDict[tuple[str, int, float], Occluder] = OrderedDict()
+        self._surfaces: dict[str, tuple[int, Surface]] = {}
+        self._anchors: dict[tuple, Anchor] = {}
+        """Where on the surface the custom points are, by the model, its time and their place."""
+        self.custom = CustomKeypoints()
+        """The points the user added to the models of this folder."""
 
     def samples(self, model_id: str) -> Samples:
         path = self.models_dir / model_id / KEYPOINTS_FILE
@@ -591,6 +628,52 @@ class KeypointLibrary:
             raise KeypointError(f"{model_id}: {error}") from None
         self._cache[model_id] = (mtime, samples)
         return samples
+
+    def points(self, model_id: str, bend: float) -> list[Keypoint]:
+        """The keypoints of a model at a bend, and after them those the user added."""
+        own = nearest_sample(self.samples(model_id), bend)
+        return [*own, *self._custom_points(model_id, bend)]
+
+    def _custom_points(self, model_id: str, bend: float) -> list[Keypoint]:
+        points = []
+        for point in self.custom.points(model_id):
+            x, y, z = point.x, point.y, point.z
+            if point.on_plane:
+                try:
+                    dx, dy, dz = self._shift(model_id, (x, y, z), bend)
+                    x, y, z = x + dx, y + dy, z + dz
+                except KeypointError:
+                    pass  # without a surface it stays where it is
+            points.append(Keypoint(point.name, x, y, z, point.r, is_custom=True))
+        return points
+
+    def _shift(self, model_id: str, place: tuple[float, float, float], bend: float):
+        mtime, mesh = self._mesh(model_id)
+        if not mesh.samples:
+            return (0.0, 0.0, 0.0)
+        key = (model_id, mtime, place)
+        anchor = self._anchors.get(key)
+        if anchor is None:
+            if len(self._anchors) > MAX_ANCHORS:
+                self._anchors.clear()
+            anchor = self._anchors[key] = self.surface(model_id).closest(place)
+        return mesh.shift_at(anchor, round(bend / BEND_STEP) * BEND_STEP)
+
+    def models_with_surface(self) -> list[str]:
+        """The models with usable keypoints and a ``mesh-simple.json``, sorted naturally."""
+        return [
+            model_id
+            for model_id, _samples in self._all_samples()
+            if (self.models_dir / model_id / MESH_FILE).is_file()
+        ]
+
+    def surface(self, model_id: str) -> Surface:
+        """The surface of a model at bend 0. Raises ``KeypointError`` without a usable one."""
+        mtime, mesh = self._mesh(model_id)
+        cached = self._surfaces.get(model_id)
+        if cached is None or cached[0] != mtime:
+            cached = self._surfaces[model_id] = (mtime, Surface(mesh.vertices, mesh.triangles))
+        return cached[1]
 
     def state(self) -> str:
         """The folder and the times of its keypoint files: another state, other sizes."""
@@ -609,19 +692,26 @@ class KeypointLibrary:
         return hashlib.sha256(text.encode()).hexdigest()
 
     def names(self) -> list[str]:
-        """The keypoint names of all models, each once.
+        """The keypoint names of all models, each once, and at the end those the user added.
 
         The model with the most of them gives the order; names only others have follow. A
         model whose file cannot be used is left out.
         """
-        found = sorted(self.names_by_model().values(), key=len, reverse=True)
-        return list(dict.fromkeys(name for names in found for name in names))
+        found = sorted(self._own_names().values(), key=len, reverse=True)
+        own = [name for names in found for name in names]
+        return list(dict.fromkeys([*own, *self.custom.names()]))
 
     def names_by_model(self) -> dict[str, list[str]]:
         """The keypoint names of every model, by its folder name, sorted naturally.
 
-        A model whose file cannot be used is left out.
+        Those the user added are the last. A model whose file cannot be used is left out.
         """
+        return {
+            model_id: [*names, *(point.name for point in self.custom.points(model_id))]
+            for model_id, names in self._own_names().items()
+        }
+
+    def _own_names(self) -> dict[str, list[str]]:
         return {
             model_id: list(dict.fromkeys(p.name for _bend, points in samples for p in points))
             for model_id, samples in self._all_samples()
@@ -629,7 +719,7 @@ class KeypointLibrary:
 
     def spheres(self) -> frozenset[str]:
         """The names that are a sphere in at least one model."""
-        return frozenset(
+        return self.custom.spheres().union(
             point.name
             for _model_id, samples in self._all_samples()
             for _bend, points in samples
@@ -653,6 +743,20 @@ class KeypointLibrary:
 
     def occluder(self, model_id: str, bend: float) -> Occluder:
         """The surface of a model at ``bend`` rounded to 0.25 degrees, as its keypoints."""
+        mtime, mesh = self._mesh(model_id)
+        rounded = round(bend / BEND_STEP) * BEND_STEP if mesh.samples else 0.0
+        key = (model_id, mtime, rounded)
+        occluder = self._occluders.get(key)
+        if occluder is None:
+            occluder = Occluder(mesh.vertices_at(rounded), mesh.triangles)
+            self._occluders[key] = occluder
+            if len(self._occluders) > MAX_OCCLUDERS:
+                self._occluders.popitem(last=False)
+        self._occluders.move_to_end(key)
+        return occluder
+
+    def _mesh(self, model_id: str) -> tuple[int, Mesh]:
+        """The surface as in its file, and the time of that file."""
         path = self.models_dir / model_id / MESH_FILE
         try:
             mtime = path.stat().st_mtime_ns
@@ -665,17 +769,7 @@ class KeypointLibrary:
             except KeypointError as error:
                 raise KeypointError(f"{model_id}: {error}") from None
             self._meshes[model_id] = cached
-        mesh = cached[1]
-        rounded = round(bend / BEND_STEP) * BEND_STEP if mesh.samples else 0.0
-        key = (model_id, mtime, rounded)
-        occluder = self._occluders.get(key)
-        if occluder is None:
-            occluder = Occluder(mesh.vertices_at(rounded), mesh.triangles)
-            self._occluders[key] = occluder
-            if len(self._occluders) > MAX_OCCLUDERS:
-                self._occluders.popitem(last=False)
-        self._occluders.move_to_end(key)
-        return occluder
+        return cached
 
 
 # --- distances ----------------------------------------------------------------------------
@@ -767,7 +861,7 @@ class _Changes:
         self._ids = Counter(aircraft.id for aircraft in scene.aircraft)
 
     def key(self, aircraft: SceneAircraft, point: Keypoint) -> Key | None:
-        if point.r > 0 or not aircraft.id or self._ids[aircraft.id] > 1:
+        if point.is_custom or point.r > 0 or not aircraft.id or self._ids[aircraft.id] > 1:
             return None
         return aircraft.id, point.name
 
@@ -877,7 +971,7 @@ def project(
     missing: list[str] = []
     for index, aircraft in enumerate(scene.aircraft):
         try:
-            samples = library.samples(aircraft.model_id)
+            sample = library.points(aircraft.model_id, aircraft.bend)
         except KeypointError as error:
             if aircraft.model_id not in missing:
                 missing.append(aircraft.model_id)
@@ -895,23 +989,24 @@ def project(
                 if str(error) not in result.notes:
                     result.notes.append(str(error))
         dots: list[Dot] = []
-        """All points in front of the camera, also the skipped ones: the box needs them."""
+        """All points of the model in front of the camera, also the skipped ones: the box needs
+        them."""
         complete, behind = True, False
         spheres: dict[tuple[float, ...], list[Point] | None] = {}
         """By their place, as several names may stand for one physical sphere."""
         joined_places: set[tuple[float, ...]] = set()
-        sample = nearest_sample(samples, aircraft.bend)
         by_name = {point.name: point for point in sample}
         for number, point in enumerate(sample):
             world = transform(aircraft.matrix, (point.x, point.y, point.z))
             is_sphere = point.r > 0
+            counts = not is_sphere and not point.is_custom
             ticked, is_pinned = point.name not in skip, point.name in pinned
             position = camera.project(world)
             change = changes.get(aircraft, point, by_name, camera)
             shift = (0.0, 0.0)
             if position is None:
-                complete = complete and is_sphere
-                behind = behind or not is_sphere
+                complete = complete and not counts
+                behind = behind or counts
             else:
                 x, y = position
                 if change is not None:
@@ -927,7 +1022,7 @@ def project(
                     hidden = occluder.hides(eye, local, HIDDEN_TOLERANCE / scale)
                 key = changes.key(aircraft, point)
                 dot = Dot(x, y, hidden, outside, key, number, change is not None)
-                if not is_sphere:
+                if counts:
                     dots.append(dot)
                 if has_dot:
                     result.dots.append(dot)
@@ -972,10 +1067,10 @@ def project_polygons(
     result: list[list[Area]] = [[] for _ in polygons]
     for aircraft in scene.aircraft:
         try:
-            samples = library.samples(aircraft.model_id)
+            sample = library.points(aircraft.model_id, aircraft.bend)
         except KeypointError:
             continue
-        points = {p.name: p for p in nearest_sample(samples, aircraft.bend)}
+        points = {p.name: p for p in sample}
 
         def corner(
             point: Keypoint,
@@ -1023,10 +1118,10 @@ def project_tic_tacs(
     joined: set[tuple[int, str]] = set()
     for index, aircraft in enumerate(scene.aircraft):
         try:
-            samples = library.samples(aircraft.model_id)
+            sample = library.points(aircraft.model_id, aircraft.bend)
         except KeypointError:
             continue
-        points = {p.name: p for p in nearest_sample(samples, aircraft.bend)}
+        points = {p.name: p for p in sample}
         scale = _uniform_scale(aircraft.matrix)
         for areas, names in zip(result, tic_tacs, strict=True):
             spheres = [points[name] for name in names if name in points and points[name].r > 0]

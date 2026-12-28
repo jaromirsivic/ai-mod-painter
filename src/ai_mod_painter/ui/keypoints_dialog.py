@@ -137,10 +137,6 @@ class KeypointsDialog(QDialog):
         self.setWindowTitle("Keypoints")
         self.resize(620, 610)
         self._polygons = list(polygons)
-        self._spheres = frozenset(spheres)
-        self._aircraft = {name: frozenset(has) for name, has in (aircraft or {}).items()}
-        self._others = frozenset(unticked).difference(names)
-        """Unticked names of other models: they have no box and keep their state."""
 
         self.saved_row = SavedRow(
             "Keypoints",
@@ -170,7 +166,7 @@ class KeypointsDialog(QDialog):
         buttons.addWidget(self.close_button)
 
         halves = QHBoxLayout()
-        halves.addLayout(self._make_names(names, unticked), 1)
+        halves.addLayout(self._make_names(aircraft or {}), 1)
         halves.addLayout(self._make_polygons(), 1)
         layout = QVBoxLayout(self)
         layout.setSpacing(10)
@@ -178,8 +174,19 @@ class KeypointsDialog(QDialog):
         layout.addLayout(halves, 1)
         layout.addLayout(buttons)
 
+        self._fill_names(names, unticked, spheres, aircraft or {})
         self._show_polygons(0)
         self.saved_row.show_current()
+
+    def set_names(
+        self,
+        names: Sequence[str],
+        spheres: Collection[str],
+        aircraft: Mapping[str, Collection[str]],
+    ) -> None:
+        """Other names of the same models; the ticks stay."""
+        self._fill_names(names, self.unticked(), spheres, aircraft)
+        self._enable_buttons()
 
     def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
         """Enter in the name only ends it; anywhere else it closes the dialog."""
@@ -196,12 +203,34 @@ class KeypointsDialog(QDialog):
         button.clicked.connect(lambda: clicked())
         return button
 
-    def _make_names(self, names: Sequence[str], unticked: Collection[str]) -> QVBoxLayout:
+    def _make_names(self, aircraft: Collection[str]) -> QVBoxLayout:
         self.aircraft_combo = QComboBox()
         self.aircraft_combo.setToolTip("Disables the keypoints this aircraft does not have")
-        self.aircraft_combo.addItems([ALL_AIRCRAFT, *self._aircraft])
-        self.aircraft_combo.setEnabled(bool(self._aircraft))
+        self.aircraft_combo.addItems([ALL_AIRCRAFT, *aircraft])
+        self.aircraft_combo.setEnabled(bool(aircraft))
         self.aircraft_combo.currentIndexChanged.connect(lambda _index: self._enable_buttons())
+        self._names_area = QScrollArea()
+        self._names_area.setWidgetResizable(True)
+        self._names_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        aircraft_row = QHBoxLayout()
+        aircraft_row.addWidget(QLabel("Aircraft"))
+        aircraft_row.addWidget(self.aircraft_combo, 1)
+        layout = QVBoxLayout()
+        layout.addLayout(aircraft_row)
+        layout.addWidget(self._names_area, 1)
+        return layout
+
+    def _fill_names(
+        self,
+        names: Sequence[str],
+        unticked: Collection[str],
+        spheres: Collection[str],
+        aircraft: Mapping[str, Collection[str]],
+    ) -> None:
+        self._spheres = frozenset(spheres)
+        self._aircraft = {name: frozenset(has) for name, has in aircraft.items()}
+        self._others = frozenset(unticked).difference(names)
+        """Unticked names of other models: they have no box and keep their state."""
         self.rows: list[QWidget] = []
         self.boxes: list[QCheckBox] = []
         self.add_buttons: list[QPushButton] = []
@@ -230,17 +259,7 @@ class KeypointsDialog(QDialog):
             self.boxes.append(box)
             self.add_buttons.append(add)
         rows_layout.addStretch(1)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll.setWidget(rows)
-        aircraft_row = QHBoxLayout()
-        aircraft_row.addWidget(QLabel("Aircraft"))
-        aircraft_row.addWidget(self.aircraft_combo, 1)
-        layout = QVBoxLayout()
-        layout.addLayout(aircraft_row)
-        layout.addWidget(scroll, 1)
-        return layout
+        self._names_area.setWidget(rows)  # the rows before are deleted
 
     def _make_polygons(self) -> QVBoxLayout:
         self.polygon_list = ShapeList()

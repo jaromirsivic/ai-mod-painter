@@ -11,10 +11,13 @@ made there; Show Keypoints draws them too, with their points as dots, ticked or 
 there is drawn instead of its two spheres. All of it can be saved there under names
 (``core/keypoint_sets.py``).
 
+The + before the … opens a 3D model to which the user adds points (``custom_keypoints_dialog.py``).
+They are drawn like the others until the application ends or another models folder is chosen.
+
 While Show Keypoints is on and its slider is on the frame shown, the points can be moved and made
 visible or hidden with the mouse (``ImageView.set_editable``). Every change is saved at once
-(``core/manual_keypoints.py``); Ctrl+Z takes back those made since the frame was opened, and R
-next to Show Keypoints all of them.
+(``core/manual_keypoints.py``); Ctrl+Z takes back those made since the frame was opened, and
+Shift+R (↺ next to Show Keypoints) all of them.
 
 F1 to F5 (the buttons in the bar) zoom to an aircraft of the frame shown, F1 to the nearest one,
 F6 to all of them together, and do it again for every new frame while pressed. The mouse can
@@ -120,6 +123,7 @@ from ai_mod_painter.core.auto_approve import (
     load_limits,
 )
 from ai_mod_painter.core.compositor import canvas_layer, compose, needed_paths, straight_color
+from ai_mod_painter.core.custom_keypoints import without_custom
 from ai_mod_painter.core.depth import distance_cm, distances_m, format_distance
 from ai_mod_painter.core.focus import refocus
 from ai_mod_painter.core.image_cache import ImageCache
@@ -192,6 +196,7 @@ from ai_mod_painter.core.review import delete_folder, prompt_marks
 from ai_mod_painter.core.tags import animation_tags
 from ai_mod_painter.ui.animation_panel import AnimationPanel
 from ai_mod_painter.ui.auto_approve_dialog import AutoApproveDialog
+from ai_mod_painter.ui.custom_keypoints_dialog import CustomKeypointsDialog
 from ai_mod_painter.ui.facts_loader import FactsLoader
 from ai_mod_painter.ui.filter_dialog import FilterDialog
 from ai_mod_painter.ui.image_view import ImageView, Polygon, format_zoom
@@ -202,6 +207,8 @@ from ai_mod_painter.ui.master_bar import AIRCRAFT_BUTTONS, ALL_AIRCRAFT, MasterB
 ERROR_COLOR = "#c0392b"
 INFO_COLOR = "#2e9e4f"
 
+CUSTOM_DIALOG_SIZE = 0.85
+"""The part of the window the 3D model of Custom keypoints takes at first."""
 AIRCRAFT_MARGIN = 0.1
 """The part of the image area kept free on each side of an aircraft zoomed to."""
 AIRCRAFT_KEYS = [Qt.Key(Qt.Key.Key_F1 + i) for i in range(AIRCRAFT_BUTTONS)]
@@ -432,6 +439,7 @@ class MainWindow(QMainWindow):
         self._polygons: tuple[Shape, ...] = ()
         self._saved_keypoints: dict[str, KeypointSet] = {}
         self._keypoints_dialog: KeypointsDialog | None = None
+        self._custom_dialog: CustomKeypointsDialog | None = None
         self._filter = AnimationFilter()
         self._saved_filters: dict[str, AnimationFilter] = {}
         self._filter_dialog: FilterDialog | None = None
@@ -504,6 +512,7 @@ class MainWindow(QMainWindow):
         self.animations.rectangle_toggled.connect(self._on_rectangle_toggled)
         self.animations.select_keypoints_clicked.connect(self.select_keypoints)
         self.animations.reset_keypoints_clicked.connect(self.reset_keypoints)
+        self.animations.add_keypoints_clicked.connect(self.add_custom_keypoints)
         self.animations.filter_clicked.connect(self.choose_filter)
 
         self.master = MasterBar()
@@ -1146,16 +1155,16 @@ class MainWindow(QMainWindow):
             self._on_layers_changed()
 
     def _on_keypoints_toggled(self, on: bool) -> None:
-        self._on_overlay_toggled(
-            self.animations.keypoints_button, on, self.animations.is_rectangle_on()
-        )
+        button, other_on = self.animations.keypoints_button, self.animations.is_rectangle_on()
+        self._on_overlay_toggled("Show Keypoints", button, on, other_on)
 
     def _on_rectangle_toggled(self, on: bool) -> None:
-        self._on_overlay_toggled(
-            self.animations.rectangle_button, on, self.animations.is_keypoints_on()
-        )
+        button, other_on = self.animations.rectangle_button, self.animations.is_keypoints_on()
+        self._on_overlay_toggled("Show rectangle", button, on, other_on)
 
-    def _on_overlay_toggled(self, button: QPushButton, on: bool, other_on: bool) -> None:
+    def _on_overlay_toggled(
+        self, title: str, button: QPushButton, on: bool, other_on: bool
+    ) -> None:
         """Show Keypoints or Show rectangle: without a models folder it asks and stays off.
 
         The keypoint slider serves both. The first one switched on puts it on the frame shown.
@@ -1164,12 +1173,17 @@ class MainWindow(QMainWindow):
             button.blockSignals(True)
             button.setChecked(False)
             button.blockSignals(False)
-            self._ask_for_models_folder(button.text())
+            self._ask_for_models_folder(title)
             return
         self.master.set_keypoints_on(on or other_on)
         if on and not other_on:
             self._follow_shown_frame()
         self._update_keypoints()
+
+    def _click_overlay(self, button: QPushButton) -> None:
+        """K and R: like a click on the button, which Cycle does not take either."""
+        if self._cycle is None:
+            button.click()
 
     def _ask_for_models_folder(self, title: str) -> None:
         QMessageBox.information(
@@ -1218,6 +1232,44 @@ class MainWindow(QMainWindow):
     def _on_keypoints_dialog_closed(self) -> None:
         self._keypoints_dialog = None
 
+    def add_custom_keypoints(self) -> None:
+        """Open the 3D models, on the main aircraft of the frame shown, to add keypoints to them."""
+        library = self._keypoint_library
+        if library is None:
+            self._ask_for_models_folder("Custom keypoints")
+            return
+        if not library.models_with_surface():
+            text = f"No aircraft model with keypoints and a surface in\n{library.models_dir}"
+            QMessageBox.information(self, "Custom keypoints", text)
+            return
+        dialog = CustomKeypointsDialog(library, self._main_model(), self)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.resize(self.size() * CUSTOM_DIALOG_SIZE)
+        dialog.changed.connect(self._update_keypoints)
+        dialog.finished.connect(self._on_custom_dialog_closed)
+        self._custom_dialog = dialog
+        dialog.show()
+
+    def _on_custom_dialog_closed(self) -> None:
+        self._custom_dialog = None
+        library = self._keypoint_library
+        if self._keypoints_dialog is not None and library is not None:
+            self._keypoints_dialog.set_names(
+                library.names(), library.spheres(), library.names_by_model()
+            )
+
+    def _main_model(self) -> str | None:
+        """The model of the main aircraft in the frame shown, or of the first one."""
+        if self._animation is None or self._shown_index is None:
+            return None
+        try:
+            scene = read_scene(self._animation.frames[self._shown_index].path)
+        except KeypointError:
+            return None
+        if scene is None or not scene.aircraft:
+            return None
+        return scene.aircraft[scene.main or 0].model_id
+
     def _on_saved_keypoints_changed(self, saved: dict[str, KeypointSet]) -> None:
         self._saved_keypoints = saved
         self._settings.setValue("saved_keypoints", dump_sets(saved))
@@ -1230,7 +1282,7 @@ class MainWindow(QMainWindow):
     def _set_unticked_keypoints(self, names: frozenset[str]) -> None:
         self._unticked_keypoints = names
         # As JSON: QSettings does not give back a list of no or one item as a list.
-        self._settings.setValue("unticked_keypoints", json.dumps(sorted(names)))
+        self._settings.setValue("unticked_keypoints", json.dumps(sorted(without_custom(names))))
         self._update_keypoints()
 
     def _follow_shown_frame(self) -> None:
@@ -1452,7 +1504,7 @@ class MainWindow(QMainWindow):
         self.view.select(frozenset(key for key in keys if key[0] in inside))
 
     def reset_keypoints(self) -> None:
-        """R: ask, then take back every manual change in the frame shown."""
+        """Shift+R: ask, then take back every manual change in the frame shown."""
         folder = self._edit_folder
         if not self._can_edit() or not self._manual.points:
             return
@@ -2248,8 +2300,8 @@ class MainWindow(QMainWindow):
     # --- keys ----------------------------------------------------------------------------
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
-        """Window-wide keys: arrows, D, S, M, R, C, 0 to 9, F1 to F6, Alt+S, Ctrl+A, Ctrl+Z and
-        Ctrl+Space, whatever widget has the focus. A is taken too, and does nothing.
+        """Window-wide keys: arrows, D, S, M, K, R, C, 0 to 9, F1 to F6, Alt+S, Shift+R, Ctrl+A,
+        Ctrl+Z and Ctrl+Space, whatever widget has the focus. A is taken too, and does nothing.
 
         Text fields keep the arrows, letters, Ctrl+A and Ctrl+Z; popups and dialogs are left
         alone. While Alt+S runs, Esc and these keys only stop it.
@@ -2308,6 +2360,8 @@ class MainWindow(QMainWindow):
             return None if in_text_field else self.select_all_keypoints
         if key == Qt.Key.Key_A and modifiers == Qt.KeyboardModifier.ShiftModifier:
             return None if in_text_field else _nothing
+        if key == Qt.Key.Key_R and modifiers == Qt.KeyboardModifier.ShiftModifier:
+            return None if in_text_field else self.reset_keypoints
         digit = self._digit(event)
         if digit == 1 and modifiers == Qt.KeyboardModifier.ControlModifier:
             return self.view.actual_size  # where the menu's shortcut would need Shift
@@ -2327,6 +2381,14 @@ class MainWindow(QMainWindow):
             return lambda: self.master.toggle_aircraft(AIRCRAFT_KEYS.index(key) + 1)
         if in_text_field:
             return None
+        overlays = {
+            Qt.Key.Key_K: self.animations.keypoints_button,
+            Qt.Key.Key_R: self.animations.rectangle_button,
+        }
+        if key in overlays:
+            if event.isAutoRepeat():  # held down: one press, not on and off
+                return _nothing
+            return lambda: self._click_overlay(overlays[key])
         return {
             Qt.Key.Key_Up: lambda: self.animations.select_next(-1),
             Qt.Key.Key_Down: lambda: self.animations.select_next(1),
@@ -2337,7 +2399,6 @@ class MainWindow(QMainWindow):
             Qt.Key.Key_D: self.mark_and_next,
             Qt.Key.Key_S: self.approve_add_and_next,
             Qt.Key.Key_M: self.layers.mask_button.toggle,
-            Qt.Key.Key_R: self.reset_keypoints,
         }.get(key)
 
     # --- status ------------------------------------------------------------------------

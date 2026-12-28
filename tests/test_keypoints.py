@@ -812,3 +812,102 @@ def test_the_library_knows_the_spheres_and_the_names_of_every_model(models):
     library = KeypointLibrary(models.folder)
     assert library.spheres() == {"S"}
     assert list(library.names_by_model().items()) == [("jet 2", ["A"]), ("jet 10", ["A", "S"])]
+
+
+# --- points added by the user ---------------------------------------------------------------
+
+
+def bending_wing():
+    """A plate across the camera axis; a bend of 10 lifts its right edge, at x = 2, by 4 m."""
+    corners = [[-2, -1, 0], [2, -1, 0], [2, 1, 0], [-2, 1, 0]]
+    return {
+        "triangles": [[0, 1, 2], [0, 2, 3]],
+        "vertices": corners,
+        "moving": [1, 2],
+        "samples": [
+            {"bend_deg": 0, "vertices": [[2, -1, 0], [2, 1, 0]]},
+            {"bend_deg": 10, "vertices": [[2, 3, 0], [2, 5, 0]]},
+        ],
+    }
+
+
+@pytest.fixture
+def wing(models):
+    models("jet", [sample(bend, ("NOSE", 0, 0, 0, 0), ("BALL", 0, 0, 0, 1)) for bend in (0, 5, 10)])
+    models.mesh("jet", bending_wing())
+    return KeypointLibrary(models.folder)
+
+
+def place_of(library, name, bend):
+    (point,) = [p for p in library.points("jet", bend) if p.name == name]
+    return point.x, point.y, point.z
+
+
+def test_a_point_on_the_plane_moves_with_the_wing_and_one_in_space_stays(wing):
+    wing.custom.add("jet", 2, 0, 0, 0, True)
+    wing.custom.add("jet", 0, 0, 0, 1, True)
+    wing.custom.add("jet", 2, 0, 0, 0, False)
+    assert place_of(wing, "Custom 01", 0) == pytest.approx((2, 0, 0))
+    assert place_of(wing, "Custom 01", 10) == pytest.approx((2, 4, 0))
+    assert place_of(wing, "Custom 01", 5) == pytest.approx((2, 2, 0))
+    assert place_of(wing, "Custom 02", 10) == pytest.approx((0, 2, 0))
+    assert place_of(wing, "Custom 03", 10) == (2, 0, 0)
+    wing.custom.change("jet", "Custom 01", x=-2.0)  # now at the root, which does not move
+    assert place_of(wing, "Custom 01", 10) == pytest.approx((-2, 0, 0))
+
+
+def test_without_a_surface_a_custom_point_stays_where_it_is(models):
+    models("jet", [sample(0.0, ("NOSE", 0, 0, 0, 0))])
+    library = KeypointLibrary(models.folder)
+    library.custom.add("jet", 2, 0, 0, 0, True)
+    assert place_of(library, "Custom 01", 10) == (2, 0, 0)
+    assert library.models_with_surface() == []
+
+
+def test_custom_names_come_last_and_know_their_model_and_kind(wing, models):
+    models("prop", [sample(0.0, ("PROP", 0, 0, 0, 0))])
+    wing.custom.add("jet", 0, 0, 0, 0, True)
+    wing.custom.add("jet", 0, 0, 0, 1, True)
+    assert wing.names() == ["NOSE", "BALL", "PROP", "Custom 01", "Custom 02"]
+    assert wing.names_by_model()["jet"] == ["NOSE", "BALL", "Custom 01", "Custom 02"]
+    assert wing.names_by_model()["prop"] == ["PROP"]
+    assert wing.spheres() == {"BALL", "Custom 02"} and wing.models_with_surface() == ["jet"]
+
+
+def test_custom_points_are_drawn_but_count_for_no_rectangle(wing):
+    scene = scene_of(plane(at=(0, 0, -20)))
+    before = project(scene, wing, SIZE)
+    distances = aircraft_distances(scene, wing)
+    wing.custom.add("jet", 1, 1, 0, 0, True)
+    wing.custom.add("jet", 0, 500, 0, 0, False)  # beside the image
+    wing.custom.add("jet", 0, 0, 90, 0, False)  # behind the camera
+    wing.custom.add("jet", 1, 0, 0, 0.5, True)
+    after = project(scene, wing, SIZE)
+    assert after.boxes == before.boxes and after.boxes[0].complete and not after.boxes[0].behind
+    assert aircraft_boxes(scene, wing, SIZE) == after.boxes
+    assert aircraft_distances(scene, wing) == distances
+    names = [label.name for label in after.labels]
+    assert names == ["NOSE", "BALL", "Custom 01", "Custom 02", "Custom 04"]
+    assert len(after.dots) == 3 and len(after.spheres) == 2
+    assert [dot.key for dot in after.dots] == [("aircraft-01", "NOSE"), None, None]
+    assert len(project(scene, wing, SIZE, skip={"Custom 01", "Custom 04"}).dots) == 2
+
+
+def test_a_change_saved_under_the_name_of_a_custom_point_does_not_move_it(wing):
+    wing.custom.add("jet", 1, 1, 0, 0, False)
+    scene = scene_of(plane(at=(0, 0, -20)))
+    manual = {("aircraft-01", "Custom 01"): ManualPoint(5, 5, False)}
+    assert project(scene, wing, SIZE, manual=manual).dots == project(scene, wing, SIZE).dots
+
+
+def test_polygons_and_tic_tacs_take_custom_points(wing):
+    scene = scene_of(plane(at=(0, 0, -20)))
+    shape = [["NOSE", "Custom 01", "Custom 02"]]
+    assert project_polygons(scene, wing, SIZE, shape) == [[]]  # one point alone
+    wing.custom.add("jet", 1, 0, 0, 0, True)
+    wing.custom.add("jet", 1, 1, 0, 0, False)
+    wing.custom.add("jet", 2, 0, 0, 1, False)
+    ((area,),) = project_polygons(scene, wing, SIZE, shape)
+    assert len(area.corners) == 3
+    (areas,), joined = project_tic_tacs(scene, wing, SIZE, [["BALL", "Custom 03"]])
+    assert len(areas) == 1 and joined == {(0, "BALL"), (0, "Custom 03")}

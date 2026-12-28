@@ -2,7 +2,8 @@
 
 A set holds the names that are not ticked and the polygons and tic tacs with their colors. Like
 the choice in use it keeps the unticked names, so a name that comes to the models later is ticked
-in every set. All sets are saved as one JSON text. Nothing here needs Qt.
+in every set. All sets are saved as one JSON text, without the ticks of points the user added to a
+model, as those points are not saved. Nothing here needs Qt.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from ai_mod_painter.core.custom_keypoints import without_custom
 from ai_mod_painter.core.keypoint_polygons import (
     Shape,
     plain_polygons,
@@ -30,7 +32,10 @@ class KeypointSet:
 def dump_sets(sets: Mapping[str, KeypointSet]) -> str:
     return json.dumps(
         {
-            name: {"unticked": sorted(s.unticked), "polygons": plain_polygons(s.polygons)}
+            name: {
+                "unticked": sorted(without_custom(s.unticked)),
+                "polygons": plain_polygons(s.polygons),
+            }
             for name, s in sets.items()
         }
     )

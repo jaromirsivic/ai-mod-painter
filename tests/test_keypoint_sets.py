@@ -39,3 +39,8 @@ def test_a_damaged_set_is_left_out():
     ]
     plain = {f"bad {i}": entry for i, entry in enumerate(bad)} | {"good": good}
     assert load_sets(json.dumps(plain)) == {"good": FULL}
+
+
+def test_the_ticks_of_custom_points_are_not_saved():
+    saved = load_sets(dump_sets({"a": KeypointSet(frozenset({"NOSE", "Custom 01"}))}))
+    assert saved == {"a": KeypointSet(frozenset({"NOSE"}))}

@@ -2974,6 +2974,7 @@ def test_ctrl_r_reloads_and_f5_does_not(qtbot, window, monkeypatch):
 
 NOSE, WING = ("aircraft-01", "NOSE"), ("aircraft-01", "WING")
 CTRL = Qt.KeyboardModifier.ControlModifier
+SHIFT = Qt.KeyboardModifier.ShiftModifier
 
 
 @pytest.fixture
@@ -3199,11 +3200,18 @@ def test_r_asks_and_takes_back_every_change_of_the_frame(qtbot, editing, monkeyp
     assert not (editing.folders[1] / MANUAL_FILE).exists() and not button.isEnabled()
 
 
-def test_the_r_button_sits_between_show_keypoints_and_the_choice(window):
+def test_reset_and_plus_sit_between_show_keypoints_and_the_choice(window):
     panel = window.animations
-    row = (panel.keypoints_button, panel.reset_keypoints_button, panel.select_keypoints_button)
+    row = (
+        panel.keypoints_button,
+        panel.reset_keypoints_button,
+        panel.add_keypoints_button,
+        panel.select_keypoints_button,
+    )
     lefts = [button.mapTo(panel, QPoint(0, 0)).x() for button in row]
-    assert lefts == sorted(lefts) and row[1].text() == "R" and not row[1].isEnabled()
+    assert lefts == sorted(lefts) and not row[1].isEnabled() and row[2].isEnabled()
+    assert [button.text() for button in row] == ["Show Keypoints (K)", "↺", "+", "…"]
+    assert panel.rectangle_button.text() == "Show rectangle (R)"
 
 
 def test_points_change_only_while_those_of_the_frame_shown_are_drawn(qtbot, editing):
@@ -3312,7 +3320,7 @@ def test_ctrl_a_marks_the_text_of_a_field(qtbot, editing):
     assert field.selectedText() == field.text() and editing.view.selected() == set()
 
 
-def test_r_asks_like_the_button_and_only_with_something_to_reset(qtbot, editing, monkeypatch):
+def test_shift_r_asks_like_the_button_and_only_with_something_to_reset(qtbot, editing, monkeypatch):
     asked, answers = [], [QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes]
 
     def question(_parent, title, text, *_args):
@@ -3320,15 +3328,15 @@ def test_r_asks_like_the_button_and_only_with_something_to_reset(qtbot, editing,
         return answers.pop(0)
 
     monkeypatch.setattr(QMessageBox, "question", question)
-    send_key(editing, Qt.Key.Key_R)
+    send_key(editing, Qt.Key.Key_R, SHIFT)
     assert asked == []
     choose(editing, {NOSE}, "Hidden")
-    press(qtbot, editing.animations.page_edit, Qt.Key.Key_R)
+    press(qtbot, editing.animations.page_edit, Qt.Key.Key_R, SHIFT)
     assert asked == []
-    send_key(editing, Qt.Key.Key_R)
+    send_key(editing, Qt.Key.Key_R, SHIFT)
     text = "Reset all manual changes of keypoints in frame1? (1 keypoint)"
     assert asked == [("Reset Keypoints", text)] and set(saved_points(editing)) == {NOSE}
-    send_key(editing, Qt.Key.Key_R)
+    send_key(editing, Qt.Key.Key_R, SHIFT)
     assert len(asked) == 2 and saved_points(editing) == {}
 
 
@@ -3593,7 +3601,7 @@ def test_points_cannot_be_changed_while_cycle_runs(cycling, monkeypatch):
     for _ in range(4):
         assert not cycling.view.is_editable()
         assert not cycling.animations.reset_keypoints_button.isEnabled()
-        send_key(cycling, Qt.Key.Key_R)
+        send_key(cycling, Qt.Key.Key_R, SHIFT)
         select_all(cycling)
         assert cycling.view.selected() == set()
         tick(cycling)
@@ -3646,7 +3654,7 @@ def test_points_changed_in_a_pause_stay_changed_in_cycle(qtbot, cycling, monkeyp
     undo(cycling)  # but still known in the next pause
     assert dots(cycling) != moved and saved() == {WING}
     assert cycling.animations.reset_keypoints_button.isEnabled()
-    send_key(cycling, Qt.Key.Key_R)
+    send_key(cycling, Qt.Key.Key_R, SHIFT)
     assert saved() == set() and phase(cycling) == PHASES[3]
 
 
@@ -3745,3 +3753,82 @@ def test_the_mask_lies_over_every_phase_of_cycle(qtbot, window, make_tree, mode)
         assert pixel(window, 15, 5) == RENDER
         tick(window)
         assert pixel(window, 15, 5) == PHOTO
+
+
+# --- K, R and the custom keypoints ----------------------------------------------------------
+
+
+def test_k_and_r_press_and_release_the_two_buttons(qtbot, window, make_tree, models_dir):
+    window.animations.set_models_folder(models_dir)
+    open_first(qtbot, window, keypoint_tree(make_tree))
+    panel = window.animations
+    for key, is_on in (
+        (Qt.Key.Key_K, panel.is_keypoints_on),
+        (Qt.Key.Key_R, panel.is_rectangle_on),
+    ):
+        send_key(window, key)
+        assert is_on()
+        send_key(window, key, repeat=True)  # held down
+        assert is_on()
+        press(qtbot, panel.page_edit, key)  # a text field keeps its letters
+        assert is_on()
+        send_key(window, key)
+        assert not is_on()
+
+
+def test_k_and_r_without_a_models_folder_ask_for_one(window, monkeypatch):
+    shown = []
+    monkeypatch.setattr(QMessageBox, "information", lambda *args: shown.append(args[1]))
+    send_key(window, Qt.Key.Key_K)
+    send_key(window, Qt.Key.Key_R)
+    window.animations.add_keypoints_button.click()
+    assert shown == ["Show Keypoints", "Show rectangle", "Custom keypoints"]
+    assert not window.animations.is_keypoints_on() and not window.animations.is_rectangle_on()
+
+
+def test_k_and_r_do_nothing_in_cycle(cycling):
+    before = phase(cycling)
+    was = (cycling._cycle.keypoints, cycling._cycle.rectangle)
+    send_key(cycling, Qt.Key.Key_K)
+    send_key(cycling, Qt.Key.Key_R)
+    assert phase(cycling) == before and not cycling.animations.is_rectangle_on()
+    cycling._end_cycle()
+    assert (cycling.animations.is_keypoints_on(), cycling.animations.is_rectangle_on()) == was
+
+
+def test_plus_without_a_model_with_a_surface_says_so(window, monkeypatch, tmp_path):
+    shown = []
+    monkeypatch.setattr(QMessageBox, "information", lambda *args: shown.append(args[2]))
+    (tmp_path / "empty").mkdir()
+    window.animations.set_models_folder(tmp_path / "empty")
+    window.animations.add_keypoints_button.click()
+    assert "No aircraft model" in shown[0] and window._custom_dialog is None
+
+
+def test_a_custom_point_is_drawn_at_once_and_nothing_is_saved(editing, settings, models_dir):
+    files = {path: path.read_bytes() for path in models_dir.rglob("*") if path.is_file()}
+    editing.select_keypoints()
+    names = editing._keypoints_dialog
+    editing.animations.rectangle_button.click()
+    before, boxes = dots(editing), editing.view.boxes()
+    editing.animations.add_keypoints_button.click()
+    dialog = editing._custom_dialog
+    assert dialog.isModal() and dialog.model_id() == "jet"
+    assert dialog.width() > 0.8 * editing.width()
+    dialog._add((0.5, 0.5, 0.0), 0.0, False)
+    assert len(dots(editing)) == len(before) + 1 and editing.view.boxes() == boxes
+    dialog.close()
+    assert editing._custom_dialog is None
+
+    assert [box.text() for box in names.boxes][-1] == "Custom 01"
+    names.boxes[-1].click()
+    assert dots(editing) == before and editing._unticked_keypoints == {"Custom 01"}
+    assert json.loads(settings.value("unticked_keypoints")) == []
+    names.boxes[-1].click()
+    select_all(editing)  # it cannot be moved by hand
+    assert editing.view.selected() == {NOSE, WING}
+    assert {p: p.read_bytes() for p in models_dir.rglob("*") if p.is_file()} == files
+
+    editing.animations.set_models_folder(None)
+    editing.animations.set_models_folder(models_dir)
+    assert editing._keypoint_library.custom.names() == []

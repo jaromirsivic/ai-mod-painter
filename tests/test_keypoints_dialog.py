@@ -460,3 +460,19 @@ def test_a_set_keeps_its_tic_tacs(qtbot, answers):
     answers.name = "engine"
     dialog.saved_row.save_button.click()
     assert saves == [{"engine": KeypointSet(frozenset(), (ENGINE,))}]
+
+
+def test_other_names_keep_the_ticks_and_the_chosen_aircraft(qtbot):
+    aircraft = {"jet": ["NOSE", "WING"], "prop": ["NOSE", "TAIL"]}
+    dialog = KeypointsDialog(NAMES, {"WING", "Custom 01"}, aircraft=aircraft)
+    qtbot.addWidget(dialog)
+    dialog.unticked_changed.connect(lambda _names: pytest.fail("nothing was changed"))
+    dialog.aircraft_combo.setCurrentText("prop")
+    aircraft["prop"] += ["Custom 01", "Custom 02"]
+    dialog.set_names([*NAMES, "Custom 01", "Custom 02"], {"Custom 02"}, aircraft)
+    assert [box.text() for box in dialog.boxes][3:] == ["Custom 01", "Custom 02"]
+    assert [box.isChecked() for box in dialog.boxes] == [True, False, True, False, True]
+    assert [row.isEnabled() for row in dialog.rows] == [True, False, True, True, True]
+    assert dialog.unticked() == {"WING", "Custom 01"}
+    dialog.set_names(NAMES, (), aircraft)
+    assert len(dialog.boxes) == 3 and dialog.unticked() == {"WING", "Custom 01"}

@@ -28,7 +28,8 @@ The models folder (the aircraft models with their keypoint files) has its own pa
 and **…** button. Show Keypoints is a toggle (off at every start): while it is on, the
 main window draws the keypoints of the aircraft in the frame. The **…** next to it asks for
 the dialog that picks which ones and makes polygons and tic tacs
-of them (``keypoints_dialog.py``). Show rectangle above it is a toggle of its own (off at every
+of them (``keypoints_dialog.py``), the **+** before it for the one that adds points to a model
+(``custom_keypoints_dialog.py``). Show rectangle above it is a toggle of its own (off at every
 start too): a rectangle around the keypoints of each aircraft, with or without the keypoints
 themselves.
 
@@ -325,6 +326,7 @@ class AnimationPanel(QWidget):
     keypoints_toggled = Signal(bool)
     select_keypoints_clicked = Signal()
     reset_keypoints_clicked = Signal()
+    add_keypoints_clicked = Signal()
     rectangle_toggled = Signal(bool)
     filter_clicked = Signal()
 
@@ -395,7 +397,7 @@ class AnimationPanel(QWidget):
         models_row.addWidget(self._models_path, 1)
         models_row.addWidget(self._models_browse)
 
-        self.rectangle_button = QPushButton("Show rectangle")
+        self.rectangle_button = QPushButton("Show rectangle (R)")
         self.rectangle_button.setCheckable(True)
         self.rectangle_button.setToolTip(
             "While pressed, the smallest rectangle around all keypoints of every aircraft:\n"
@@ -411,7 +413,7 @@ class AnimationPanel(QWidget):
         rectangle_row.addWidget(self.rectangle_button, 1)
         rectangle_row.addWidget(self.filter_button)
 
-        self.keypoints_button = QPushButton("Show Keypoints")
+        self.keypoints_button = QPushButton("Show Keypoints (K)")
         self.keypoints_button.setCheckable(True)
         self.keypoints_button.setToolTip(
             "While pressed, the keypoints of every aircraft in the frame's scene.json are drawn:\n"
@@ -421,13 +423,17 @@ class AnimationPanel(QWidget):
             "Drag a point, or a rectangle around several; the right button sets the visibility"
         )
         self.keypoints_button.toggled.connect(self.keypoints_toggled)
-        self.reset_keypoints_button = QPushButton("R")
+        self.reset_keypoints_button = QPushButton("↺")
         self.reset_keypoints_button.setToolTip(
-            "Take back all manual changes of the keypoints in the frame shown (R)"
+            "Take back all manual changes of the keypoints in the frame shown (Shift+R)"
         )
         self.reset_keypoints_button.setFixedWidth(30)
         self.reset_keypoints_button.setEnabled(False)
         self.reset_keypoints_button.clicked.connect(self.reset_keypoints_clicked)
+        self.add_keypoints_button = QPushButton("+")
+        self.add_keypoints_button.setToolTip("Add keypoints of your own to the 3D model")
+        self.add_keypoints_button.setFixedWidth(30)
+        self.add_keypoints_button.clicked.connect(self.add_keypoints_clicked)
         self.select_keypoints_button = QPushButton("…")
         self.select_keypoints_button.setToolTip(
             "Choose which keypoints are drawn and make polygons and tic tacs of them"
@@ -439,6 +445,7 @@ class AnimationPanel(QWidget):
         keypoints_row.setSpacing(4)
         keypoints_row.addWidget(self.keypoints_button, 1)
         keypoints_row.addWidget(self.reset_keypoints_button)
+        keypoints_row.addWidget(self.add_keypoints_button)
         keypoints_row.addWidget(self.select_keypoints_button)
 
         self._list = QListWidget()
