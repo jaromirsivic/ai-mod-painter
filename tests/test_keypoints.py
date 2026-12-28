@@ -87,6 +87,10 @@ def positions(result):
     return [(dot.x, dot.y) for dot in result.dots]
 
 
+def outlines(result):
+    return [sphere.outline for sphere in result.spheres]
+
+
 def hidden(result):
     return [dot.hidden for dot in result.dots]
 
@@ -144,7 +148,7 @@ def test_a_sphere_outline_has_the_projected_radius(models):
     distance, radius = 100.0, 1.5
     models("jet", [sample(0.0, ("S", 0, 0, 0, radius))])
     result = project(scene_of(plane(at=(0, 0, -distance))), KeypointLibrary(models.folder), SIZE)
-    (outline,) = result.spheres
+    (outline,) = outlines(result)
     assert len(outline) == SPHERE_SEGMENTS
     centre = (SIZE[0] / 2, SIZE[1] / 2)
     expected_x = radius / math.sqrt(distance**2 - radius**2) * A * SIZE[0] / 2
@@ -624,6 +628,66 @@ def test_a_polygon_is_cut_at_the_camera(models):
     assert project_polygons(behind, library, SIZE, [["A", "B", "C"]]) == [[]]
 
 
+def distances_of(areas):
+    return [area.distance for area in areas]
+
+
+def test_a_shape_is_as_far_as_the_mean_of_its_points(models):
+    points = [("A", 0, 0, 0, 0), ("B", 6, 0, 0, 0), ("C", 0, 9, 0, 0), ("D", 3, 0, -9, 0)]
+    models("jet", [sample(0.0, *points, ("F", 0, 0, 4, 1.0), ("G", 2, 6, 0, 2.0))])
+    library, scene = KeypointLibrary(models.folder), scene_of(plane())
+    names = [["A", "B", "C"], ["A", "MISSING", "B", "C"], ["C", "B", "A"], ["A", "D"]]
+    three, missing, reverse, line = project_polygons(scene, library, SIZE, names)
+    expected = pytest.approx(math.dist((0, 0, 0), (2, 3, -50)), abs=1e-5)
+    assert distances_of(three) == [expected]
+    assert distances_of(missing) == distances_of(reverse) == distances_of(three)
+    assert distances_of(line) == [pytest.approx(math.dist((0, 0, 0), (1.5, 0, -54.5)), abs=1e-5)]
+    (tic_tac_areas,), _joined = project_tic_tacs(scene, library, SIZE, [["F", "G"]])
+    # The middle between the centres, whatever the radii are.
+    assert distances_of(tic_tac_areas) == [
+        pytest.approx(math.dist((0, 0, 0), (1, 3, -48)), abs=1e-5)
+    ]
+    assert distances_of(project(scene, library, SIZE).spheres) == [
+        pytest.approx(46, abs=1e-5),
+        pytest.approx(math.dist((0, 0, 0), (2, 6, -50)), abs=1e-5),
+    ]
+
+
+def test_the_distance_is_that_in_the_scene(models):
+    models("jet", [sample(0.0, ("A", 1, 0, 0, 0), ("B", 3, 0, 0, 0), ("S", 2, 0, 0, 0.5))])
+    # Twice as large, its x axis along the scene's y axis; the camera is not at the origin.
+    matrix = ((0, -2, 0, 5), (2, 0, 0, 0), (0, 0, 2, -50), (0, 0, 0, 1))
+    scene = scene_of(replace(plane(), matrix=matrix))
+    scene = replace(scene, camera=translation(1, 1, 2))
+    library = KeypointLibrary(models.folder)
+    expected = pytest.approx(math.dist((1, 1, 2), (5, 4, -50)), abs=1e-5)
+    ((line,),) = project_polygons(scene, library, SIZE, [["A", "B"]])
+    (sphere,) = project(scene, library, SIZE).spheres
+    assert line.distance == sphere.distance == expected
+
+
+def test_a_point_behind_the_camera_counts_for_the_distance(models):
+    models("jet", [sample(0.0, ("A", 0, 0, 0, 0), ("B", 5, 0, 60, 0), ("C", 1, 3, 0, 0))])
+    library, scene = KeypointLibrary(models.folder), scene_of(plane())
+    ((area,),) = project_polygons(scene, library, SIZE, [["A", "B", "C"]])
+    assert area.distance == pytest.approx(math.dist((0, 0, 0), (2, 1, -30)), abs=1e-5)
+
+
+def test_a_change_by_hand_leaves_the_distances(models):
+    engine = [("MOTOR_0", 0, 0, 0, 0), ("MOTORSPHERE_0", 0, 0, 0, 2.0)]
+    models("jet", [sample(0.0, *engine, ("MOTORSPHERE_BACK_0", 4, 1, -3, 1.5))])
+    library, scene = KeypointLibrary(models.folder), scene_of(plane())
+    manual = {("aircraft-01", "MOTOR_0"): ManualPoint(5.0, 900.0, True)}
+    pair = ["MOTORSPHERE_0", "MOTORSPHERE_BACK_0"]
+
+    def found(manual):
+        (line,) = project_polygons(scene, library, SIZE, [["MOTOR_0", pair[1]]], manual)
+        (areas,), _joined = project_tic_tacs(scene, library, SIZE, [pair], manual)
+        return distances_of([*line, *areas, *project(scene, library, SIZE, manual=manual).spheres])
+
+    assert found(manual) == found(None) and len(found(None)) == 4
+
+
 # --- points changed by hand -----------------------------------------------------------------
 
 
@@ -682,11 +746,11 @@ def test_the_sphere_goes_with_the_point_in_its_centre(models):
     names = ("MOTOR_0", 0), ("MOTOR_1", 0), ("MOTORSPHERE_0", 2.0), ("MOTORSPHERE_1", 2.0)
     models("jet", [sample(0.0, *((name, 0, 0, 0, r) for name, r in names))])
     library, scene = KeypointLibrary(models.folder), scene_of(plane())
-    (still,) = project(scene, library, SIZE).spheres
+    (still,) = outlines(project(scene, library, SIZE))
     x, y = SIZE[0] / 2 + 30, SIZE[1] / 2 - 10
     manual = {("aircraft-01", "MOTOR_0"): ManualPoint(x, y, False)}
     result = project(scene, library, SIZE, pinned={"MOTORSPHERE_0"}, manual=manual)
-    moved, other = result.spheres
+    moved, other = outlines(result)
     assert other == still
     assert moved == [(pytest.approx(x + 30), pytest.approx(y - 10)) for x, y in still]
     sphere = [dot for dot in result.dots if dot.key is None]
@@ -722,7 +786,7 @@ def tic_tac(models, *spheres, at=(0, 0, -50), manual=None):
 
 def circles(models):
     """Every sphere drawn on its own."""
-    return project(scene_of(plane()), KeypointLibrary(models.folder), SIZE).spheres
+    return outlines(project(scene_of(plane()), KeypointLibrary(models.folder), SIZE))
 
 
 @pytest.mark.parametrize("radius", [1.0, 2.0])
@@ -787,11 +851,11 @@ def test_both_spheres_of_an_engine_move_by_as_much_as_its_point(models):
     manual = {("aircraft-01", "MOTOR_0"): ManualPoint(SIZE[0] / 2 + 30, SIZE[1] / 2 - 10, False)}
     moved = [
         [(pytest.approx(x + 30), pytest.approx(y - 10)) for x, y in outline]
-        for outline in project(scene, library, SIZE).spheres
+        for outline in outlines(project(scene, library, SIZE))
     ]
     pinned = {"MOTORSPHERE_BACK_0"}
     result = project(scene, library, SIZE, pinned=pinned, manual=manual)
-    assert result.spheres == moved and len(moved) == 2
+    assert outlines(result) == moved and len(moved) == 2
     back = next(dot for dot in result.dots if dot.key is None)
     assert back.hidden is None  # the visibility of the point says nothing about the other end
     pair = [["MOTORSPHERE_0", "MOTORSPHERE_BACK_0"]]
@@ -889,7 +953,7 @@ def test_custom_points_are_drawn_but_count_for_no_rectangle(wing):
     names = [label.name for label in after.labels]
     assert names == ["NOSE", "BALL", "Custom 01", "Custom 02", "Custom 04"]
     assert [dot.is_custom for dot in after.dots] == [False, True, True]
-    assert after.spheres == before.spheres and len(after.custom_spheres) == 1
+    assert after.spheres[:-1] == before.spheres and after.spheres[-1].is_custom
     assert [dot.key for dot in after.dots] == [("aircraft-01", "NOSE"), None, None]
     assert len(project(scene, wing, SIZE, skip={"Custom 01", "Custom 04"}).dots) == 2
 
@@ -939,4 +1003,4 @@ def test_a_model_without_samples_does_not_bend(models):
 def test_a_custom_sphere_at_the_place_of_another_is_one_of_its_own(wing):
     wing.custom.add("jet", 0, 0, 0, 1, False)
     result = project(scene_of(plane(at=(0, 0, -20))), wing, SIZE)
-    assert len(result.spheres) == len(result.custom_spheres) == 1
+    assert [sphere.is_custom for sphere in result.spheres] == [False, True]

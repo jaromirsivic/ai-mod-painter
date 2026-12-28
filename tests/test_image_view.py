@@ -7,7 +7,7 @@ from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QImage, QMouseEvent, QWheelEvent
 from PySide6.QtWidgets import QApplication, QToolTip
 
-from ai_mod_painter.core.keypoints import Area, Dot, Label
+from ai_mod_painter.core.keypoints import Area, Dot, Label, Sphere
 from ai_mod_painter.ui.image_view import (
     DOT_BLINK_MS,
     DOT_CHANGED,
@@ -234,7 +234,7 @@ RED, HALF_BLUE = QColor(255, 0, 0), QColor(0, 0, 255, 128)
 
 
 def ring(*corners):
-    return Area(list(corners), [[*corners, corners[0]]])
+    return Area(list(corners), [[*corners, corners[0]]], 0.0)
 
 
 def screen_colors(view, *image_points):
@@ -251,7 +251,7 @@ def test_a_polygon_has_its_line_and_a_transparent_area_under_the_dots(view):
     view.set_zoom(1.0)
     square = ring((800, 400), (900, 400), (900, 500), (800, 500))
     dot = Dot(850.0, 450.0, False)
-    view.set_keypoints([dot], [], polygons=[Polygon(square, RED, HALF_BLUE)])
+    view.set_keypoints([dot], [Polygon(square, RED, HALF_BLUE)])
     line, area, beside, on_dot = screen_colors(view, (850, 400), (830, 430), (780, 450), (850, 450))
     assert line[0] > 200 and line[2] < 60
     assert area == (0, 0, pytest.approx(128, abs=2))
@@ -262,7 +262,7 @@ def test_a_polygon_has_its_line_and_a_transparent_area_under_the_dots(view):
 def test_the_whole_enclosed_area_is_filled_where_the_lines_cross(view):
     view.set_zoom(1.0)
     star = ring((850, 380), (900, 520), (770, 430), (930, 430), (800, 520))
-    view.set_keypoints([], [], polygons=[Polygon(star, RED, HALF_BLUE)])
+    view.set_keypoints([], [Polygon(star, RED, HALF_BLUE)])
     ((_r, _g, blue),) = screen_colors(view, (850, 450))
     assert blue == pytest.approx(128, abs=2)
 
@@ -270,7 +270,7 @@ def test_the_whole_enclosed_area_is_filled_where_the_lines_cross(view):
 @pytest.mark.parametrize("zoom", [1.0, 64.0])
 def test_a_polygon_reaching_far_beside_the_image_is_drawn(view, zoom):
     far = ring((836, 400), (9e5, -9e5), (9e5, 9e5))
-    view.set_keypoints([], [], polygons=[Polygon(far, RED, HALF_BLUE)])
+    view.set_keypoints([], [Polygon(far, RED, HALF_BLUE)])
     view.fit_rect(QRectF(840, 395, 4, 10), 0.1)
     view.set_zoom(zoom, view.viewport().rect().center())
     inside, outside = screen_colors(view, (842, 400), (835.5, 400))
@@ -279,8 +279,43 @@ def test_a_polygon_reaching_far_beside_the_image_is_drawn(view, zoom):
 
 def test_a_polygon_wholly_off_the_screen_draws_nothing(view):
     away = ring((-9000, 0), (-8000, 0), (-8000, 100))
-    view.set_keypoints([], [], polygons=[Polygon(away, RED, HALF_BLUE)])
+    view.set_keypoints([], [Polygon(away, RED, HALF_BLUE)])
     assert screen_colors(view, (836, 470)) == [(0, 0, 0)]
+
+
+def test_a_later_shape_covers_the_area_and_lines_of_those_before_it(view):
+    view.set_zoom(1.0)
+    green = QColor(0, 255, 0)
+    square = ring((800, 400), (900, 400), (900, 500), (800, 500))
+    polygon = Polygon(square, RED, RED)
+    other = Polygon(ring((850, 380), (950, 380), (950, 520), (850, 520)), green, green)
+    ball = Sphere([(850, 380), (950, 380), (950, 520), (850, 520)], 0.0)
+    # In the overlap: inside both, on the edge of the first one and on that of the second.
+    places = (875, 450), (900, 450), (850, 450)
+
+    view.set_keypoints([], [polygon, other])
+    assert screen_colors(view, *places) == [(0, 255, 0)] * 3
+    view.set_keypoints([], [other, polygon])
+    assert screen_colors(view, *places) == [(255, 0, 0)] * 3
+    view.set_keypoints([], [ball, polygon])
+    assert screen_colors(view, *places) == [(255, 0, 0)] * 3
+    view.set_keypoints([], [polygon, ball])
+    inside, _edge, rim = screen_colors(view, *places)
+    assert 200 < inside[0] < 250 and 10 < inside[1] < 40  # its 10 % over the red
+    assert rim[1] > 100
+    assert view.shapes() == [polygon, ball]
+    assert view.polygons() == [polygon] and view.spheres() == [ball]
+
+
+def test_blinking_keeps_the_order_of_the_shapes(view):
+    view.set_zoom(1.0)
+    added = Sphere([(850, 380), (950, 380), (950, 520), (850, 520)], 0.0, True)
+    polygon = Polygon(ring((800, 400), (900, 400), (900, 500), (800, 500)), RED, RED)
+    view.set_keypoints([], [added, polygon])
+    view._blink_timer.stop()  # by hand from here
+    for _half in range(2):
+        assert screen_colors(view, (850, 450)) == [(255, 0, 0)]
+        view._on_blink()
 
 
 # --- editing keypoints ----------------------------------------------------------------------
@@ -550,7 +585,7 @@ def test_a_custom_dot_blinks_between_its_color_and_blue(view, hidden, outside, c
 
 def test_the_rim_of_a_custom_sphere_blinks_and_that_of_another_does_not(view):
     def square(x):
-        return [(x, 400), (x + 100, 400), (x + 100, 500), (x, 500)]
+        return Sphere([(x, 400), (x + 100, 400), (x + 100, 500), (x, 500)], 0.0, x == 800)
 
     def rims():
         image = view.viewport().grab().toImage()
@@ -558,7 +593,7 @@ def test_the_rim_of_a_custom_sphere_blinks_and_that_of_another_does_not(view):
 
     view.set_keypoints([], [square(600)])
     assert not view._blink_timer.isActive()
-    view.set_keypoints([], [square(600)], custom_spheres=[square(800)])
+    view.set_keypoints([], [square(600), square(800)])
     assert view._blink_timer.isActive()
     view._blink_timer.stop()
     own, added = rims()
@@ -571,7 +606,7 @@ def test_the_rim_of_a_custom_sphere_blinks_and_that_of_another_does_not(view):
 def test_custom_keypoints_can_be_told_not_to_blink(view):
     added = Dot(836, 470, False, is_custom=True)
     view.set_custom_blinking(False)
-    view.set_keypoints([added], [], custom_spheres=[[(0, 0), (9, 0), (9, 9)]])
+    view.set_keypoints([added], [Sphere([(0, 0), (9, 0), (9, 9)], 0.0, True)])
     assert not view._blink_timer.isActive()
     view.set_keypoints([added, Dot(876, 470, False, changed=True)], [])
     assert view._blink_timer.isActive()  # one changed by hand goes on

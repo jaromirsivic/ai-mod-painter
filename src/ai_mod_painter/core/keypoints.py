@@ -37,6 +37,8 @@ beside the image are kept and marked, and every aircraft gets the smallest uprig
 around its points, which knows whether all of them are inside the image. A polygon made of
 keypoints (``project_polygons``) is cut at the camera plane, as its lines may go behind it. A tic
 tac (``project_tic_tacs``) is the outline around two spheres, which are not drawn themselves then.
+Every polygon, tic tac and sphere has a ``distance``: metres from the camera to the mean of its
+points, so that the farthest can be drawn first. A change by hand has no depth and does not count.
 
 Points changed by hand (``manual_keypoints.py``) can be passed to both: they lie where the user
 put them, as visible as the user said, and the polygons and rectangles follow. The sphere
@@ -190,6 +192,20 @@ class Area:
     """The corners to fill, empty when only a line is left."""
     lines: list[list[Point]]
     """The lines between its points; one that ends where it starts is closed."""
+    distance: float
+    """Metres from the camera to the mean of its points (for a tic tac, of the two centres)."""
+
+
+@dataclass(frozen=True)
+class Sphere:
+    """A sphere of one aircraft in the image."""
+
+    outline: list[Point]
+    """Closed, of ``SPHERE_SEGMENTS`` points."""
+    distance: float
+    """Metres from the camera to its centre."""
+    is_custom: bool = False
+    """The user added it to the model."""
 
 
 @dataclass
@@ -197,10 +213,7 @@ class Projection:
     dots: list[Dot] = field(default_factory=list)
     labels: list[Label] = field(default_factory=list)
     """In the order of the keypoint files. Several names may lie at one place."""
-    spheres: list[list[Point]] = field(default_factory=list)
-    """One closed outline of ``SPHERE_SEGMENTS`` image points per sphere."""
-    custom_spheres: list[list[Point]] = field(default_factory=list)
-    """The same of those the user added; they are not in ``spheres``."""
+    spheres: list[Sphere] = field(default_factory=list)
     boxes: list[Box] = field(default_factory=list)
     """One per aircraft with a point in front of the camera, the nearest aircraft first (the
     order of the mask colors); it may reach or lie beside the image."""
@@ -885,6 +898,15 @@ class _Camera:
         """Homogeneous coordinates; ``-w`` is the distance before the camera plane."""
         return transform(self.view_projection, world)
 
+    def distance(self, matrix: Matrix, points: Sequence[Keypoint]) -> float:
+        """Metres to the mean of points of the aircraft with this ``matrix``.
+
+        Rounded, so that shapes with the same middle are at the same distance.
+        """
+        axes = ([p.x for p in points], [p.y for p in points], [p.z for p in points])
+        middle = [sum(axis) / len(points) for axis in axes]
+        return round(math.dist(self.eye, transform(matrix, middle)[:3]), 6)
+
     def image_point(self, clip: Sequence[float]) -> Point:
         x, y, _z, w = clip
         return ((x / -w + 1) * self.sx, (1 - y / -w) * self.sy)
@@ -1034,7 +1056,7 @@ def project(
         """All points of the model in front of the camera, also the skipped ones: the box needs
         them."""
         complete, behind = True, False
-        spheres: dict[tuple[float, ...], list[Point] | None] = {}
+        spheres: dict[tuple[float, ...], Sphere | None] = {}
         """By their place, as several names may stand for one physical sphere. Those the user
         added, with ``True`` as the first item, are spheres of their own."""
         joined_places: set[tuple[float, ...]] = set()
@@ -1078,10 +1100,12 @@ def project(
             if (index, point.name) in joined:
                 joined_places.add(place)
             elif ticked and place not in spheres:
-                spheres[place] = _sphere_outline(camera, world, point.r * scale, shift)
-        for place, outline in spheres.items():
-            if outline is not None and place not in joined_places:
-                (result.custom_spheres if place[0] else result.spheres).append(outline)
+                outline = _sphere_outline(camera, world, point.r * scale, shift)
+                distance = camera.distance(aircraft.matrix, [point])
+                spheres[place] = outline and Sphere(outline, distance, point.is_custom)
+        for place, sphere in spheres.items():
+            if sphere is not None and place not in joined_places:
+                result.spheres.append(sphere)
         if dots:
             complete = complete and not any(dot.outside for dot in dots)
             box = _box(dots, complete, aircraft, behind)
@@ -1126,7 +1150,8 @@ def project_polygons(
             return clip if change is None else camera.moved(clip, change.x, change.y)
 
         for areas, names in zip(result, polygons, strict=True):
-            corners = [corner(points[name]) for name in names if name in points]
+            own = [points[name] for name in names if name in points]
+            corners = [corner(point) for point in own]
             outline = [*corners, corners[0]] if len(corners) > 2 else corners
             lines = clip_line(outline, _before_camera)
             if lines:
@@ -1135,6 +1160,7 @@ def project_polygons(
                     Area(
                         [camera.image_point(point) for point in fill],
                         [[camera.image_point(point) for point in line] for line in lines],
+                        camera.distance(aircraft.matrix, own),
                     )
                 )
     return result
@@ -1181,7 +1207,8 @@ def project_tic_tacs(
             if None in outlines:
                 continue
             hull = convex_hull([point for outline in outlines for point in outline])
-            areas.append(Area(hull, [[*hull, hull[0]]]))
+            distance = camera.distance(aircraft.matrix, spheres)
+            areas.append(Area(hull, [[*hull, hull[0]]], distance))
             joined.update((index, sphere.name) for sphere in spheres)
     return result, frozenset(joined)
 

@@ -5,6 +5,7 @@ import os
 import random
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -14,7 +15,7 @@ from PySide6.QtWidgets import QApplication, QInputDialog, QLineEdit, QMenu, QMes
 
 from ai_mod_painter.core.aircraft_mask import PALETTE
 from ai_mod_painter.core.focus import INFINITY_STEP
-from ai_mod_painter.core.keypoint_polygons import KeypointPolygon
+from ai_mod_painter.core.keypoint_polygons import KeypointPolygon, TicTac
 from ai_mod_painter.core.keypoint_sets import KeypointSet
 from ai_mod_painter.core.keypoints import Box, Dot
 from ai_mod_painter.core.layer_presets import default_preset
@@ -1737,7 +1738,11 @@ def keypoint_tree(make_tree):
 
 
 def dots(window):
-    return [(dot.x, dot.y) for dot in window.view.keypoints()[0]]
+    return [(dot.x, dot.y) for dot in window.view.dots()]
+
+
+def is_empty(window):
+    return window.view.dots() == [] and window.view.shapes() == []
 
 
 def dot_color(window):
@@ -1811,11 +1816,11 @@ def test_unticked_keypoints_are_not_drawn_and_the_rectangle_stays(
     assert [box.text() for box in dialog.boxes] == ["NOSE", "WING", "SPHERE"]
     assert all(box.isChecked() for box in dialog.boxes)
     nose.click()  # drawn at once, with the dialog still open
-    assert dots(window) == [pytest.approx((4.9, 2.0))] and len(window.view.keypoints()[1]) == 1
+    assert dots(window) == [pytest.approx((4.9, 2.0))] and len(window.view.spheres()) == 1
     sphere.click()
-    assert window.view.keypoints()[1] == []
+    assert window.view.spheres() == []
     wing.click()
-    assert window.view.keypoints() == ([], []) and window.view.boxes() == boxes
+    assert is_empty(window) and window.view.boxes() == boxes
     assert "none is ticked" in window.message_label.text()
     dialog.all_button.click()
     assert len(dots(window)) == 2 and window.message_label.text() == ""
@@ -1906,6 +1911,44 @@ def test_polygons_and_their_points_are_drawn_with_show_keypoints(
     assert window.view.polygons() == [] and dots(window) == [] and window.view.boxes()
 
 
+def test_the_shapes_of_all_aircraft_are_drawn_from_the_farthest_to_the_nearest(
+    qtbot, window, make_tree, models_dir
+):
+    # Metres towards the camera, which is 10 m before the first aircraft and 30 m before the second.
+    points = {"A": (0, 0), "B": (4, 0), "BALL": (1, 0.5), "END": (5, 0.5), "FAR": (-1, 0.5)}
+    keypoints = [{"name": n, "x": 0, "y": 0, "z": z, "r": r} for n, (z, r) in points.items()]
+    path = models_dir / "jet" / "keypoints-simple.json"
+    path.write_text(json.dumps([{"bend_deg": 0.0, "keypoints": keypoints}]), encoding="utf-8")
+    scene = json.loads(scene_json())
+    second = json.loads(json.dumps(scene["aircraft"][0]))
+    second["id"], second["position"][2][3] = "aircraft-02", -30
+    scene["aircraft"].append(second)
+    tree = frame_tree(make_tree, extra={"anim/frame0/scene.json": json.dumps(scene)})
+    open_first(qtbot, window, tree)
+    window.animations.set_models_folder(models_dir)
+    window.animations.keypoints_button.click()
+
+    line = KeypointPolygon(("A", "B"), "#FFFF0000", "#00000000")  # in the middle at 2
+    tic_tac = TicTac(("BALL", "END"), "#FF00FF00", "#00000000")  # at 3
+    for order in ((line, tic_tac), (tic_tac, line)):
+        window._set_polygons(order)
+        shapes = window.view.shapes()
+        assert [shape.distance for shape in shapes] == [31, 28, 27, 11, 8, 7]
+        assert [shape.line.name() if hasattr(shape, "line") else "" for shape in shapes] == [
+            "", "#ff0000", "#00ff00", "", "#ff0000", "#00ff00",
+        ]  # fmt: skip
+
+    # At the same distance the order of the list decides, and a sphere is on top.
+    ball = TicTac(("END", "FAR"), "#FF0000FF", "#00000000")  # at 2, like the line
+    for order in ((line, ball), (ball, line)):
+        window._set_polygons(order)
+        nearest = window.view.shapes()[-3:]
+        assert [shape.distance for shape in nearest] == [9, 8, 8]
+        assert [shape.line for shape in nearest[1:]] == [QColor(shape.line) for shape in order]
+    window._set_polygons((replace(line, points=("BALL", "A", "B", "FAR")),))  # at 1, like BALL
+    assert [type(s).__name__ for s in window.view.shapes()[-3:]] == ["Polygon", "Sphere", "Sphere"]
+
+
 def test_a_tic_tac_is_drawn_instead_of_its_spheres_and_restored(
     qtbot, window, settings, make_tree, models_dir
 ):
@@ -1923,10 +1966,10 @@ def test_a_tic_tac_is_drawn_instead_of_its_spheres_and_restored(
     dialog.new_tic_tac_action.trigger()
     boxes = {box.text(): i for i, box in enumerate(dialog.boxes)}
     dialog.add_buttons[boxes["SPHERE"]].click()
-    assert len(window.view.keypoints()[1]) == 2 and window.view.polygons() == []
+    assert len(window.view.spheres()) == 2 and window.view.polygons() == []
     dialog.add_buttons[boxes["BACK"]].click()
     (shape,) = window.view.polygons()
-    assert window.view.keypoints()[1] == [] and shape.line == QColor(dialog.polygons()[0].line)
+    assert window.view.spheres() == [] and shape.line == QColor(dialog.polygons()[0].line)
     assert len(dots(window)) == 2  # its spheres get no dots
 
     # Drawn although nothing is ticked, so nothing has to be explained.
@@ -2017,7 +2060,7 @@ def test_show_keypoints_draws_and_follows_the_frame(qtbot, window, make_tree, mo
     window.animations.keypoints_button.click()
     # 8 x 4 image: the nose straight ahead lands in the centre (4, 2).
     assert dots(window) == [pytest.approx((4.0, 2.0)), pytest.approx((4.0, 2.0))]
-    assert len(window.view.keypoints()[1]) == 1  # the sphere
+    assert len(window.view.spheres()) == 1  # the sphere
 
     window.master.slider.setValue(1)
     qtbot.waitUntil(lambda: window.shown_index == 1, timeout=5000)
@@ -2025,7 +2068,7 @@ def test_show_keypoints_draws_and_follows_the_frame(qtbot, window, make_tree, mo
     assert dots(window) == [pytest.approx((4.8, 2.0)), pytest.approx((4.9, 2.0))]
 
     window.animations.keypoints_button.click()
-    assert window.view.keypoints() == ([], [])
+    assert is_empty(window)
 
 
 def test_dots_are_green_visible_orange_hidden_and_gray_unknown(
@@ -2035,7 +2078,7 @@ def test_dots_are_green_visible_orange_hidden_and_gray_unknown(
     window.animations.set_models_folder(models_dir)
     button = window.animations.keypoints_button
     button.click()
-    assert [dot.hidden for dot in window.view.keypoints()[0]] == [False, False]
+    assert [dot.hidden for dot in window.view.dots()] == [False, False]
     assert dot_color(window) == image_view.DOT_VISIBLE.name()
     assert window.message_label.text() == ""
 
@@ -2043,13 +2086,13 @@ def test_dots_are_green_visible_orange_hidden_and_gray_unknown(
     write_wall(models_dir, 5.25)
     os.utime(models_dir / "jet" / "mesh-simple.json", ns=(1, 1))
     button.click()
-    assert [dot.hidden for dot in window.view.keypoints()[0]] == [True, True]
+    assert [dot.hidden for dot in window.view.dots()] == [True, True]
     assert dot_color(window) == image_view.DOT_HIDDEN.name()
 
     button.click()
     (models_dir / "jet" / "mesh-simple.json").unlink()
     button.click()
-    assert [dot.hidden for dot in window.view.keypoints()[0]] == [None, None]
+    assert [dot.hidden for dot in window.view.dots()] == [None, None]
     assert dot_color(window) == image_view.DOT_UNKNOWN.name()
     assert "no mesh-simple.json for jet" in window.message_label.text()
 
@@ -2097,7 +2140,7 @@ def test_show_rectangle_works_without_show_keypoints(qtbot, window, make_tree, m
 
     rectangle.click()
     assert window.view.boxes() == [Box(4.0, 2.0, 4.0, 2.0, True, "jet", "aircraft-01")]
-    assert window.view.keypoints() == ([], []) and not keypoints.isChecked()
+    assert is_empty(window) and not keypoints.isChecked()
     assert window.message_label.text() == ""
     assert slider.isEnabled()
     slider.setValue(1)
@@ -2225,7 +2268,7 @@ def test_the_keypoint_slider_is_enabled_only_with_show_keypoints(
 
     window.animations.keypoints_button.click()
     assert not slider.isEnabled()
-    assert window.view.keypoints() == ([], [])
+    assert is_empty(window)
 
 
 def test_the_keypoint_slider_draws_another_frame_and_keeps_the_image(
@@ -2273,7 +2316,7 @@ def test_the_keypoint_slider_follows_the_frame_slider(qtbot, window, make_tree, 
     window.master.slider.setValue(2)
     qtbot.waitUntil(lambda: window.shown_index == 2, timeout=5000)
     assert window.master.keypoint_slider.value() == 0
-    assert window.view.keypoints() == ([], [])
+    assert is_empty(window)
     assert "no scene.json in frame2" in window.message_label.text()
 
     # Dragging it again draws that frame over frame2's image.
@@ -2300,7 +2343,7 @@ def test_a_frame_without_scene_json_draws_nothing_and_says_why(
     open_first(qtbot, window, frame_tree(make_tree))
     window.animations.set_models_folder(models_dir)
     window.animations.keypoints_button.click()
-    assert window.view.keypoints() == ([], [])
+    assert is_empty(window)
     assert "no scene.json in frame0" in window.message_label.text()
     window.animations.keypoints_button.click()
     assert window.message_label.text() == ""
@@ -3121,10 +3164,10 @@ def test_the_rectangle_and_the_polygon_follow_a_moved_point(editing):
 
 def test_the_menu_sets_the_visibility_of_all_and_resets_only_its_points(editing):
     choose(editing, {NOSE, WING}, "Visible")
-    assert [dot.hidden for dot in editing.view.keypoints()[0]] == [False, False]
+    assert [dot.hidden for dot in editing.view.dots()] == [False, False]
     assert {key: p.visible for key, p in saved_points(editing).items()} == {NOSE: True, WING: True}
     choose(editing, {WING}, "Hidden")
-    assert [dot.hidden for dot in editing.view.keypoints()[0]] == [False, True]
+    assert [dot.hidden for dot in editing.view.dots()] == [False, True]
     choose(editing, {NOSE}, "Reset")
     assert set(saved_points(editing)) == {WING}
     reset = editing._keypoint_menu(frozenset({NOSE})).actions()[-1]
@@ -3133,7 +3176,7 @@ def test_the_menu_sets_the_visibility_of_all_and_resets_only_its_points(editing)
 
 def test_a_changed_point_blinks_until_it_is_reset(editing):
     def changed():
-        return [dot.changed for dot in editing.view.keypoints()[0]]
+        return [dot.changed for dot in editing.view.dots()]
 
     timer = editing.view._blink_timer
     assert changed() == [False, False] and not timer.isActive()
@@ -3360,7 +3403,7 @@ def test_ctrl_a_takes_only_aircraft_with_a_part_in_the_image(qtbot, window, make
     window.animations.set_models_folder(wide_jets)
     open_first(qtbot, window, root)
     window.animations.keypoints_button.click()
-    assert [dot.outside for dot in window.view.keypoints()[0]] == [False] * 2 + [
+    assert [dot.outside for dot in window.view.dots()] == [False] * 2 + [
         False,
         True,
         True,
@@ -3437,7 +3480,7 @@ def cycling(qtbot, window, make_tree, models_dir):
 
 def phase(window):
     """What is on screen; everything that shows it agrees."""
-    color, drawn = pixel(window, 0, 0), bool(window.view.keypoints()[0])
+    color, drawn = pixel(window, 0, 0), bool(window.view.dots())
     visible = [s.key for s in window.layers.states() if s.visible]
     assert visible == [{PHOTO: "render-photo.png", RENDER: "render.png"}[color]]
     assert window.animations.is_keypoints_on() == drawn
@@ -3513,7 +3556,7 @@ def test_leaving_cycle_gives_the_layers_and_the_buttons_back(qtbot, window, make
     assert window.layers.states() == custom and window.layers.mode() == CUSTOM_MODE
     assert panel.is_keypoints_on() and panel.is_rectangle_on()
     assert takes_clicks(panel.keypoints_button) and panel.rectangle_button.isEnabled()
-    assert window.view.boxes() and window.view.keypoints()[0]
+    assert window.view.boxes() and window.view.dots()
     assert not window._cycle_timer.isActive()
 
     pick_mode(qtbot, window, CYCLE_MODE)
@@ -3528,7 +3571,7 @@ def test_leaving_cycle_gives_the_layers_and_the_buttons_back(qtbot, window, make
 def test_cycle_leaves_show_keypoints_off_when_it_was(qtbot, cycling):
     tick(cycling, 2)
     pick_mode(qtbot, cycling, DEFAULT_MODE)
-    assert not cycling.animations.is_keypoints_on() and not cycling.view.keypoints()[0]
+    assert not cycling.animations.is_keypoints_on() and not cycling.view.dots()
     assert not cycling.master.keypoint_slider.isEnabled()
 
 
@@ -3597,7 +3640,7 @@ def test_cycle_without_any_of_its_images_keeps_the_default_and_says_so(
     pick_mode(qtbot, window, CYCLE_MODE)
     tick(window)
     assert window.layers.states() == states and pixel(window, 0, 0) == GREEN
-    assert not window.view.keypoints()[0] and not window.animations.is_keypoints_on()
+    assert not window.view.dots() and not window.animations.is_keypoints_on()
     message = "Cycle: neither render-photo.png nor render.png in frame0"
     assert window.message_label.text() == message
     key_c(window)
@@ -3874,7 +3917,7 @@ def test_a_custom_point_is_drawn_at_once_and_nothing_is_saved(editing, settings,
     dialog._add((0.5, 0.5, 0.0), 0.0, False)
     dialog._add((0.5, 0.5, 0.0), 1.0, False)
     assert len(dots(editing)) == len(before) + 1 and editing.view.boxes() == boxes
-    assert len(editing.view._custom_spheres) == 1
+    assert len([s for s in editing.view.spheres() if s.is_custom]) == 1
     assert not editing.view._blink_timer.isActive()  # only once the window is closed
     dialog.close()
     assert editing._custom_dialog is None and editing.view._blink_timer.isActive()

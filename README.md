@@ -201,6 +201,8 @@ The right side of that window makes **polygons** of the keypoints, for example a
   alpha channel). The picture follows while you pick; Cancel takes the color back.
 - They are drawn while Show Keypoints is on, on every aircraft, over the image and under the
   points. The points of a polygon are drawn as dots even when they are not ticked.
+- What covers what depends on the distance from the camera and not on the order of the list: see
+  below.
 - A point the model does not have is left out and its neighbours are joined. The aircraft does
   not hide a polygon. What lies behind the camera is cut off.
 
@@ -217,7 +219,15 @@ both, and nothing inside.
   aircraft that lacks one of the two spheres, or while one reaches behind the camera, there is no
   tic tac and the ticked sphere is drawn as usual.
 
-They are saved at every change like the ticks.
+**Polygons, tic tacs and spheres** of all aircraft in the frame are drawn from the farthest to the
+nearest, each with its area and its line before the next one, so a nearer one covers those behind
+it. The distance is that from the camera to the middle of the shape: the mean of the x, y and z of
+all points of a polygon, the point halfway between the two centres of a tic tac, and the centre of a
+sphere. As a shape has one middle, a large polygon such as a wing can cover something that is nearer
+in just that place. A point changed by hand counts where the model has it. At the same distance the
+order of the list decides, and spheres are on top.
+
+Polygons and tic tacs are saved at every change like the ticks.
 
 The row on top keeps the ticks and the polygons and tic tacs with their colors under a name:
 

@@ -143,6 +143,7 @@ from ai_mod_painter.core.keypoints import (
     Dot,
     KeypointError,
     KeypointLibrary,
+    Sphere,
     aircraft_boxes,
     aircraft_distances,
     project,
@@ -1318,15 +1319,14 @@ class MainWindow(QMainWindow):
     def _update_keypoints(self) -> None:
         """Draw the keypoints, polygons, tic tacs and rectangles of the keypoint slider's frame.
 
-        Problems go to the status line. In Cycle the keypoints are made in every phase.
+        The polygons, tic tacs and spheres of all aircraft are drawn from the farthest to the
+        nearest. Problems go to the status line. In Cycle the keypoints are made in every phase.
         """
         message = ""
         dots: list = []
-        spheres: list = []
+        shapes: list[Polygon | Sphere] = []
         boxes: list = []
         labels: list = []
-        polygons: list[Polygon] = []
-        custom_spheres: list = []
         image = self._image
         library = self._keypoint_library
         self._set_edit_folder(self._frame_to_edit())
@@ -1365,8 +1365,7 @@ class MainWindow(QMainWindow):
                         scene, library, size, keypoints_on, unticked, pinned, manual, joined
                     )
                     if keypoints_on:
-                        dots, spheres = projection.dots, projection.spheres
-                        labels, custom_spheres = projection.labels, projection.custom_spheres
+                        dots, labels = projection.dots, projection.labels
                         names = [s.points for s in self._polygons if not isinstance(s, TicTac)]
                         areas = iter(project_polygons(scene, library, size, names, manual))
                         tic_tac_areas = iter(tic_tacs)
@@ -1375,6 +1374,12 @@ class MainWindow(QMainWindow):
                             for shape in self._polygons
                             for area in next(tic_tac_areas if isinstance(shape, TicTac) else areas)
                         ]
+                        # At the same distance they keep this order.
+                        shapes = sorted(
+                            [*polygons, *projection.spheres],
+                            key=lambda shape: shape.distance,
+                            reverse=True,
+                        )
                     self._boxes = projection.boxes
                     if rectangle_on:
                         boxes = projection.boxes
@@ -1385,12 +1390,12 @@ class MainWindow(QMainWindow):
                     notes = [*projection.notes, problem] if problem else projection.notes
                     if notes:
                         message = "Keypoints: " + "; ".join(notes)
-                    elif keypoints_on and unticked and not (dots or labels or polygons):
+                    elif keypoints_on and unticked and not (dots or labels or shapes):
                         if unticked.issuperset(library.names()):
                             message = "Keypoints: none is ticked (the … next to Show Keypoints)"
             except KeypointError as error:
                 message = f"Keypoints: {error}"
-        self._overlay = (dots, spheres, boxes, labels, polygons, custom_spheres)
+        self._overlay = (dots, shapes, boxes, labels)
         self._draw_overlay()
         sizes = ""
         if boxes and image is not None:
@@ -1484,7 +1489,7 @@ class MainWindow(QMainWindow):
         size = (self._image.width(), self._image.height())
         points = {
             dot.key: ManualPoint(dot.x, dot.y, visible)
-            for dot in self.view.keypoints()[0]
+            for dot in self.view.dots()
             if dot.key in keys
         }
         self._change_manual(lambda manual: manual.with_points(points, size))
@@ -1513,7 +1518,7 @@ class MainWindow(QMainWindow):
             return
         size = (self._image.width(), self._image.height())
         inside = {box.aircraft_id for box in self._boxes if box.reaches_into(size)}
-        keys = {dot.key for dot in self.view.keypoints()[0] if dot.key is not None}
+        keys = {dot.key for dot in self.view.dots() if dot.key is not None}
         self.view.select(frozenset(key for key in keys if key[0] in inside))
 
     def reset_keypoints(self) -> None:

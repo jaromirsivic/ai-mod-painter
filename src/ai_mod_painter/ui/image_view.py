@@ -14,9 +14,10 @@ unless ``set_custom_blinking`` stops them. A box (Show rectangle) is green when 
 aircraft are inside the image, otherwise yellow. What lies beside the image shows when it is
 zoomed out.
 
-The polygons and tic tacs made of keypoints lie under all of these, in their own colors. While
-the mouse is near keypoints, a tooltip lists the names of all of them, each with the type of its
-aircraft.
+The polygons and tic tacs made of keypoints have their own colors. They and the spheres lie under
+the boxes and points and come as one list, which is drawn in its order, each with its area and its
+lines before the next one: the owner puts the farthest first. While the mouse is near keypoints, a
+tooltip lists the names of all of them, each with the type of its aircraft.
 
 While ``set_editable`` is on, the left button moves the dots that have a ``key`` instead of the
 image: pressed on one it drags it, or all selected ones together, pressed beside them it draws a
@@ -57,7 +58,7 @@ from PySide6.QtWidgets import (
 )
 
 from ai_mod_painter.core.clipping import clip_line, clip_polygon
-from ai_mod_painter.core.keypoints import Area, Box, Dot, Label
+from ai_mod_painter.core.keypoints import Area, Box, Dot, Label, Sphere
 from ai_mod_painter.core.manual_keypoints import Key
 
 MIN_ZOOM = 1 / 64
@@ -108,6 +109,10 @@ class Polygon(NamedTuple):
     area: Area
     line: QColor
     fill: QColor
+
+    @property
+    def distance(self) -> float:
+        return self.area.distance
 
 
 def dot_color(dot: Dot) -> QColor:
@@ -204,11 +209,9 @@ class ImageView(QGraphicsView):
         self._blink_on = False
         """The half with ``DOT_CHANGED`` and ``DOT_CUSTOM``."""
         self._custom_blinking = True
-        self._spheres: list[QPolygonF] = []
-        self._custom_spheres: list[QPolygonF] = []
+        self._shapes: list[Polygon | Sphere] = []
         self._boxes: list[Box] = []
         self._labels: list[Label] = []
-        self._polygons: list[Polygon] = []
         self._names: list[str] = []
         """The keypoints near the mouse, as the tooltip lists them."""
         self._editable = False
@@ -253,21 +256,18 @@ class ImageView(QGraphicsView):
     def set_keypoints(
         self,
         dots: Sequence[Dot],
-        spheres: Sequence[Sequence[tuple[float, float]]],
+        shapes: Sequence[Polygon | Sphere],
         boxes: Sequence[Box] = (),
         labels: Sequence[Label] = (),
-        polygons: Sequence[Polygon] = (),
-        custom_spheres: Sequence[Sequence[tuple[float, float]]] = (),
     ) -> None:
-        """What is drawn above the image, and the names for the tooltip, in image pixels."""
+        """What is drawn above the image, and the names for the tooltip, in image pixels.
+
+        A later one of the ``shapes`` covers those before it.
+        """
         self._dots = list(dots)
         self._boxes = list(boxes)
-        self._spheres, self._custom_spheres = (
-            [QPolygonF([QPointF(x, y) for x, y in outline]) for outline in outlines]
-            for outlines in (spheres, custom_spheres)
-        )
+        self._shapes = list(shapes)
         self._labels = list(labels)
-        self._polygons = list(polygons)
         self._selected &= {dot.key for dot in self._dots}
         self._update_names()
         self._update_blinking()
@@ -289,7 +289,8 @@ class ImageView(QGraphicsView):
 
     def _update_blinking(self) -> None:
         """Go on in the same rhythm (a drag sets new dots all the time), or start with the color."""
-        if not self._blinks_blue(bool(self._custom_spheres)) and not any(
+        has_custom_sphere = any(sphere.is_custom for sphere in self.spheres())
+        if not self._blinks_blue(has_custom_sphere) and not any(
             dot.changed or self._blinks_blue(dot.is_custom) for dot in self._dots
         ):
             self._blink_timer.stop()
@@ -301,14 +302,20 @@ class ImageView(QGraphicsView):
         self._blink_on = not self._blink_on
         self.viewport().update()
 
-    def keypoints(self) -> tuple[list[Dot], list[QPolygonF]]:
-        return list(self._dots), list(self._spheres)
+    def dots(self) -> list[Dot]:
+        return list(self._dots)
+
+    def shapes(self) -> list[Polygon | Sphere]:
+        return list(self._shapes)
+
+    def spheres(self) -> list[Sphere]:
+        return [shape for shape in self._shapes if isinstance(shape, Sphere)]
 
     def boxes(self) -> list[Box]:
         return list(self._boxes)
 
     def polygons(self) -> list[Polygon]:
-        return list(self._polygons)
+        return [shape for shape in self._shapes if isinstance(shape, Polygon)]
 
     def names_at_mouse(self) -> list[str]:
         return list(self._names)
@@ -413,30 +420,40 @@ class ImageView(QGraphicsView):
             QToolTip.hideText()
         self._names = names
 
-    def _draw_polygons(self, painter: QPainter, to_screen: QTransform) -> None:
+    def _draw_polygon(
+        self, painter: QPainter, polygon: Polygon, to_screen: QTransform, edges: list
+    ) -> None:
         """In screen pixels. A point close to the camera plane lands far away: cut that off."""
-        edges = _edges(QRectF(self.viewport().rect()).adjusted(-10, -10, 10, 10))
-        for area, line_color, fill_color in self._polygons:
-            corners = [to_screen.map(x, y) for x, y in area.corners]
-            lines = [[to_screen.map(x, y) for x, y in line] for line in area.lines]
-            for side in edges:
-                corners = clip_polygon(corners, side)
-                lines = [piece for line in lines for piece in clip_line(line, side)]
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(fill_color)
-            painter.drawPolygon(
-                QPolygonF([QPointF(x, y) for x, y in corners]), Qt.FillRule.WindingFill
-            )
-            # One path, so that a transparent line is not darker where its parts meet.
-            path = QPainterPath()
-            for line in lines:
-                path.addPolygon(QPolygonF([QPointF(x, y) for x, y in line]))
-                if line[0] == line[-1]:
-                    path.closeSubpath()
-            pen = QPen(line_color, POLYGON_WIDTH)
-            pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-            painter.strokePath(path, pen)
+        area, line_color, fill_color = polygon
+        corners = [to_screen.map(x, y) for x, y in area.corners]
+        lines = [[to_screen.map(x, y) for x, y in line] for line in area.lines]
+        for side in edges:
+            corners = clip_polygon(corners, side)
+            lines = [piece for line in lines for piece in clip_line(line, side)]
+        painter.setWorldTransform(QTransform())
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(fill_color)
+        painter.drawPolygon(QPolygonF([QPointF(x, y) for x, y in corners]), Qt.FillRule.WindingFill)
+        # One path, so that a transparent line is not darker where its parts meet.
+        path = QPainterPath()
+        for line in lines:
+            path.addPolygon(QPolygonF([QPointF(x, y) for x, y in line]))
+            if line[0] == line[-1]:
+                path.closeSubpath()
+        pen = QPen(line_color, POLYGON_WIDTH)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        painter.strokePath(path, pen)
+
+    def _draw_sphere(self, painter: QPainter, sphere: Sphere, to_screen: QTransform) -> None:
+        """In image coordinates: the outline grows with the zoom; the rim stays 1.6 px."""
+        painter.setWorldTransform(to_screen)
+        is_blue = self._blink_on and self._blinks_blue(sphere.is_custom)
+        pen = QPen(DOT_CUSTOM if is_blue else SPHERE_RIM, SPHERE_RIM_WIDTH)
+        pen.setCosmetic(True)
+        painter.setPen(pen)
+        painter.setBrush(QBrush(SPHERE_FILL))
+        painter.drawPolygon(QPolygonF([QPointF(x, y) for x, y in sphere.outline]))
 
     def drawForeground(self, painter: QPainter, rect: QRectF) -> None:  # noqa: N802
         super().drawForeground(painter, rect)
@@ -456,33 +473,22 @@ class ImageView(QGraphicsView):
         painter.restore()
 
     def _draw_overlay(self, painter: QPainter) -> None:
-        spheres = self._spheres or self._custom_spheres
-        if not self._dots and not spheres and not self._boxes and not self._polygons:
+        if not self._dots and not self._shapes and not self._boxes:
             return
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         to_screen = painter.worldTransform()
-        if self._polygons:
-            painter.setWorldTransform(QTransform())
-            self._draw_polygons(painter, to_screen)
-            painter.setWorldTransform(to_screen)
-        is_blue = self._blink_on and self._custom_blinking
-        for outlines, rim in (
-            (self._spheres, SPHERE_RIM),
-            (self._custom_spheres, DOT_CUSTOM if is_blue else SPHERE_RIM),
-        ):
-            # Image coordinates: the outline grows with the zoom; the rim stays 1.6 px.
-            pen = QPen(rim, SPHERE_RIM_WIDTH)
-            pen.setCosmetic(True)
-            painter.setPen(pen)
-            painter.setBrush(QBrush(SPHERE_FILL))
-            for outline in outlines:
-                painter.drawPolygon(outline)
+        # A point close to the camera plane lands far away: cut shapes and boxes off the screen.
+        limits = QRectF(self.viewport().rect()).adjusted(-10, -10, 10, 10)
+        edges = _edges(limits)
+        for shape in self._shapes:
+            if isinstance(shape, Sphere):
+                self._draw_sphere(painter, shape, to_screen)
+            else:
+                self._draw_polygon(painter, shape, to_screen, edges)
         # Screen pixels: the lines of the boxes and the dots keep their size at every zoom.
         painter.setWorldTransform(QTransform())
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        # A point close to the camera plane lands far away: cut the box just off the screen.
-        limits = QRectF(self.viewport().rect()).adjusted(-10, -10, 10, 10)
         for box in self._boxes:
             corners = QRectF(QPointF(box.left, box.top), QPointF(box.right, box.bottom))
             outline = to_screen.mapRect(corners)
