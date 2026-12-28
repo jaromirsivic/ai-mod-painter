@@ -41,6 +41,8 @@ Aircraft [All                    v]   Polygons and tic tacs
 - Po přidání dvou koulí **+** zešedne. **Remove** kouli odebere. **▲** a **▼** jsou vypnuté, na pořadí nezáleží.
 - Nadpis dolního seznamu se změní na „Spheres, exactly two“.
 - **Line…** a **Fill…** fungují stejně jako u polygonu.
+- Polygon i tic tac jde pojmenovat v poli **Name** (přidáno 2026-12-28), hned po **New** nebo kdykoli později.
+  Beze jména zůstane „Polygon 1“ nebo „Tic tac 1“.
 - Obrys tvoří vnější oblouky obou koulí a dvě společné tečny. Vnitřní části kružnic se nekreslí.
 
 ## Co jsem ověřil

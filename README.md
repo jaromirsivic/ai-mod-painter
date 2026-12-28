@@ -195,6 +195,8 @@ The right side of that window makes **polygons** of the keypoints, for example a
 - **New** and **Polygon** start one, and the **+** next to a name adds that point to the one chosen
   in the list (without any it starts one). Its lines go through the points in their order and from
   the last one back to the first; **▲**, **▼** and **Remove** change them.
+- **Name** gives the chosen one a name, which can be typed right after **New**. The list shows it
+  instead of `Polygon 1`; without a name the number is back.
 - **Line…** and **Fill…** pick the color of the lines and of the area with its transparency (the
   alpha channel). The picture follows while you pick; Cancel takes the color back.
 - They are drawn while Show Keypoints is on, on every aircraft, over the image and under the
@@ -209,7 +211,7 @@ both, and nothing inside.
 - **New** and **Tic tac** start one. While a tic tac is chosen, the points on the left are
   grayed out, and **+** adds exactly two spheres. A click on the chosen row chooses none and
   enables all names again.
-- **Line…** and **Fill…** are those of the polygons. It is drawn like a polygon, also when its
+- **Name**, **Line…** and **Fill…** are those of the polygons. It is drawn like a polygon, also when its
   spheres are not ticked.
 - A sphere in at least one tic tac is not drawn itself, but keeps its name in the tooltip. On an
   aircraft that lacks one of the two spheres, or while one reaches behind the camera, there is no

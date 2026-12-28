@@ -4,6 +4,7 @@ On the left a checkbox per keypoint name, an icon that tells a point from a sphe
 that adds it to the polygon or tic tac chosen on the right. A tic tac takes two spheres, so the
 points are disabled while one is chosen; a click on the chosen row chooses none and enables them.
 The aircraft above the names disables those it does not have: it is neither saved nor reported.
+A polygon or tic tac can be given a name; the list numbers those without one.
 There is no OK: every change is reported at once with ``unticked_changed`` or
 ``polygons_changed``, so the picture behind the dialog follows, also while a color is being
 picked. The dialog does not block the main window: the names of the points can be read in the
@@ -22,6 +23,7 @@ from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import (
     QColor,
     QIcon,
+    QKeyEvent,
     QMouseEvent,
     QPainter,
     QPen,
@@ -35,6 +37,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QListWidget,
     QListWidgetItem,
     QMenu,
@@ -46,7 +49,6 @@ from PySide6.QtWidgets import (
 )
 
 from ai_mod_painter.core.keypoint_polygons import (
-    KeypointPolygon,
     Shape,
     TicTac,
     new_polygon,
@@ -179,6 +181,14 @@ class KeypointsDialog(QDialog):
         self._show_polygons(0)
         self.saved_row.show_current()
 
+    def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
+        """Enter in the name only ends it; anywhere else it closes the dialog."""
+        is_enter = event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
+        if is_enter and self.title_edit.hasFocus():
+            self.polygon_list.setFocus()
+            return
+        super().keyPressEvent(event)
+
     def _button(self, text: str, tip: str, clicked) -> QPushButton:
         button = QPushButton(text)
         button.setToolTip(tip)
@@ -244,6 +254,9 @@ class KeypointsDialog(QDialog):
         self.new_tic_tac_action = menu.addAction("Tic tac", lambda: self._new(new_tic_tac))
         self.new_button.setMenu(menu)
         self.delete_button = self._button("Delete", "Delete the chosen one", self._delete)
+        self.title_edit = QLineEdit()
+        self.title_edit.setToolTip("Name of the chosen one; without it the list numbers it")
+        self.title_edit.textEdited.connect(self._rename)
 
         self.points_title = QLabel()
 
@@ -268,6 +281,10 @@ class KeypointsDialog(QDialog):
         layout.addWidget(QLabel("Polygons and tic tacs"))
         layout.addWidget(self.polygon_list, 2)
         layout.addLayout(_row(self.new_button, self.delete_button))
+        title_row = QHBoxLayout()
+        title_row.addWidget(QLabel("Name"))
+        title_row.addWidget(self.title_edit, 1)
+        layout.addLayout(title_row)
         layout.addWidget(self.points_title)
         layout.addWidget(self.point_list, 3)
         layout.addLayout(_row(self.up_button, self.down_button, self.remove_button))
@@ -353,7 +370,13 @@ class KeypointsDialog(QDialog):
     def _new(self, make: Callable[[Sequence[Shape]], Shape]) -> None:
         self._polygons.append(make(self._polygons))
         self._show_polygons(len(self._polygons) - 1)
+        self.title_edit.setFocus()  # its name can be typed at once
         self._report_polygons()
+
+    def _rename(self, text: str) -> None:
+        renamed = replace(self._chosen(), title=text.strip())
+        if renamed != self._chosen():
+            self._change(renamed, self.point_list.currentRow())
 
     def _delete(self) -> None:
         row = self.polygon_list.currentRow()
@@ -401,22 +424,35 @@ class KeypointsDialog(QDialog):
     def _show_polygons(self, chosen: int, point: int = 0) -> None:
         self.polygon_list.blockSignals(True)
         self.polygon_list.clear()
-        numbers = {KeypointPolygon: 0, TicTac: 0}
-        for polygon in self._polygons:
-            numbers[type(polygon)] += 1
-            title, what = "Polygon", "point"
-            if isinstance(polygon, TicTac):
-                title, what = "Tic tac", "sphere"
+        for row, polygon in enumerate(self._polygons):
+            what = "sphere" if isinstance(polygon, TicTac) else "point"
             count = len(polygon.names)
             plural = "" if count == 1 else "s"
-            text = f"{title} {numbers[type(polygon)]}  ({count} {what}{plural})"
+            text = f"{polygon.title or self._numbered(row)}  ({count} {what}{plural})"
             QListWidgetItem(swatch(polygon.fill, polygon.line), text, self.polygon_list)
         self.polygon_list.setCurrentRow(chosen)
         self.polygon_list.blockSignals(False)
         self._show_points(point)
 
+    def _numbered(self, row: int) -> str:
+        """What a polygon or tic tac without a name is called: its kind and number."""
+        kind = type(self._polygons[row])
+        number = sum(isinstance(polygon, kind) for polygon in self._polygons[: row + 1])
+        return f"{'Tic tac' if kind is TicTac else 'Polygon'} {number}"
+
+    def _show_title(self) -> None:
+        polygon = self._chosen()
+        title = polygon.title if polygon else ""
+        if self.title_edit.text().strip() != title:  # else a space just typed would be lost
+            self.title_edit.setText(title)
+        self.title_edit.setPlaceholderText(
+            self._numbered(self.polygon_list.currentRow()) if polygon else ""
+        )
+        self.title_edit.setEnabled(polygon is not None)
+
     def _show_points(self, chosen: int) -> None:
         polygon = self._chosen()
+        self._show_title()
         self.point_list.blockSignals(True)
         self.point_list.clear()
         if polygon is not None:

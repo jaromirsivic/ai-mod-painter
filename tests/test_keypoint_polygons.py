@@ -17,12 +17,13 @@ from ai_mod_painter.core.keypoint_polygons import (
 
 WING = KeypointPolygon(("A", "B", "C"), "#FF102030", "#4D405060")
 TAIL = KeypointPolygon((), "#80FFFFFF", "#00000000")
-ENGINE = TicTac(("FRONT", "BACK"), "#FF102030", "#4D405060")
+ENGINE = TicTac(("FRONT", "BACK"), "#FF102030", "#4D405060", "Motor č. 1")
+NAMED = KeypointPolygon(("A",), "#FF102030", "#4D405060", "Křídlo")
 
 
 @pytest.mark.parametrize(
     "polygons",
-    [(), (WING,), (WING, TAIL), (WING, ENGINE, TicTac((), "#FF000000", "#FF000000"), TAIL)],
+    [(), (WING,), (WING, TAIL, NAMED), (WING, ENGINE, TicTac((), "#FF000000", "#FF000000"), TAIL)],
 )
 def test_polygons_come_back_as_saved(polygons):
     assert load_polygons(dump_polygons(polygons)) == polygons
@@ -43,6 +44,7 @@ def test_a_bad_entry_is_left_out_and_a_repeated_name_kept_once():
         {**good, "line": "red"},
         {**good, "fill": "#102030"},
         {**good, "fill": None},
+        {**good, "title": 1},
     ]
     loaded = load_polygons(json.dumps([*bad, good]))
     assert loaded == (KeypointPolygon(("A", "B"), "#ff102030", "#4D405060"),)

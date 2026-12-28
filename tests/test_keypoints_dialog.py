@@ -121,6 +121,54 @@ def test_new_starts_another_polygon_which_gets_the_points(make_polygons):
     assert not any(button.isEnabled() for button in dialog.add_buttons)
 
 
+def titles(dialog):
+    return [dialog.polygon_list.item(i).text() for i in range(dialog.polygon_list.count())]
+
+
+def test_a_new_one_can_be_named_at_once(qtbot, make_mixed):
+    dialog = make_mixed()
+    dialog.activateWindow()
+    dialog.new_tic_tac_action.trigger()
+    assert dialog.focusWidget() is dialog.title_edit
+    assert dialog.title_edit.placeholderText() == "Tic tac 1"
+    qtbot.keyClicks(dialog.title_edit, " Left engine ")
+    assert dialog.title_edit.text() == " Left engine "  # the spaces are not lost while typing
+    assert dialog.polygons()[0].title == "Left engine" == dialog.reports[-1][0].title
+    assert titles(dialog) == ["Left engine  (0 spheres)"]
+    dialog.add_buttons[1].click()
+    assert dialog.polygons()[0].title == "Left engine"
+
+
+def test_the_name_follows_the_chosen_one_and_an_empty_one_brings_the_number_back(
+    qtbot, make_polygons
+):
+    dialog = make_polygons(WING, replace(OTHER, title="Tail"), WING)
+    assert titles(dialog) == ["Polygon 1  (3 points)", "Tail  (1 point)", "Polygon 3  (3 points)"]
+    assert dialog.title_edit.text() == ""
+    dialog.polygon_list.setCurrentRow(1)
+    assert dialog.title_edit.text() == "Tail" and dialog.reports == []
+    dialog.title_edit.selectAll()
+    qtbot.keyClick(dialog.title_edit, Qt.Key.Key_Delete)
+    assert dialog.polygons()[1] == OTHER and titles(dialog)[1] == "Polygon 2  (1 point)"
+    dialog.polygon_list.setCurrentRow(-1)
+    assert not dialog.title_edit.isEnabled() and dialog.title_edit.placeholderText() == ""
+
+
+def test_enter_in_the_name_does_not_close_the_dialog(qtbot, make_polygons):
+    dialog = make_polygons(WING)
+    dialog.show()
+    dialog.point_list.setCurrentRow(2)
+    dialog.activateWindow()
+    dialog.title_edit.setFocus()
+    qtbot.waitUntil(dialog.title_edit.hasFocus)
+    qtbot.keyClicks(dialog.title_edit, "Wing")
+    assert dialog.point_list.currentRow() == 2
+    qtbot.keyClick(dialog.title_edit, Qt.Key.Key_Return)
+    assert dialog.isVisible() and dialog.polygon_list.hasFocus()
+    qtbot.keyClick(dialog, Qt.Key.Key_Return)
+    assert not dialog.isVisible() and dialog.polygons()[0].title == "Wing"
+
+
 def test_points_are_moved_and_removed(make_polygons):
     dialog = make_polygons(WING)
     assert not dialog.up_button.isEnabled() and dialog.down_button.isEnabled()

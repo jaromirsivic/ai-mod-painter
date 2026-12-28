@@ -2,10 +2,11 @@
 
 A polygon is a list of keypoint names, joined in this order and from the last one back to the
 first, with the colors of its line and its area as ``#AARRGGBB``. A tic tac is the outline around
-two spheres, with the same colors; until it has both it is saved, but not drawn. Both hold for
-every aircraft; ``project_polygons`` and ``project_tic_tacs`` in ``keypoints.py`` find them in the
-image. They are saved together, in the order of the dialog, as one JSON text, where a tic tac has
-``spheres`` instead of ``points``. Nothing here needs Qt.
+two spheres, with the same colors; until it has both it is saved, but not drawn. Either can have a
+title, the name the user gave it. Both hold for every aircraft; ``project_polygons`` and
+``project_tic_tacs`` in ``keypoints.py`` find them in the image. They are saved together, in the
+order of the dialog, as one JSON text, where a tic tac has ``spheres`` instead of ``points``.
+Nothing here needs Qt.
 """
 
 from __future__ import annotations
@@ -29,6 +30,8 @@ class KeypointPolygon:
     """Keypoint names, each once."""
     line: str
     fill: str
+    title: str = ""
+    """The name given by the user, empty without one."""
 
     @property
     def names(self) -> tuple[str, ...]:
@@ -44,6 +47,8 @@ class TicTac:
     """Names of spheres, each once and at most ``TIC_TAC_SPHERES``; their order means nothing."""
     line: str
     fill: str
+    title: str = ""
+    """The name given by the user, empty without one."""
 
     @property
     def names(self) -> tuple[str, ...]:
@@ -113,11 +118,14 @@ def _shape(entry: object) -> Shape | None:
     is_tic_tac = "spheres" in entry
     names = entry["spheres"] if is_tic_tac else entry.get("points")
     colors = (entry.get("line"), entry.get("fill"))
+    title = entry.get("title", "")
     if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
         return None
     if not all(isinstance(color, str) and _COLOR.fullmatch(color) for color in colors):
         return None
+    if not isinstance(title, str):
+        return None
     names = tuple(dict.fromkeys(names))
     if not is_tic_tac:
-        return KeypointPolygon(names, *colors)
-    return TicTac(names, *colors) if len(names) <= TIC_TAC_SPHERES else None
+        return KeypointPolygon(names, *colors, title)
+    return TicTac(names, *colors, title) if len(names) <= TIC_TAC_SPHERES else None
