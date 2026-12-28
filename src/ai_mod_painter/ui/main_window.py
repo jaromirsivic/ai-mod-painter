@@ -2261,6 +2261,13 @@ class MainWindow(QMainWindow):
             if not self._withdraw_failed:  # else the message would be gone at once
                 self.animations.select_next(1)
 
+    def select_next_marked(self, delta: int) -> None:
+        """Ctrl+↑ / Ctrl+↓: the previous / next animation marked for deletion, if any."""
+        if not self.animations.are_reviews_loaded():  # it could skip one not read yet
+            self._show_info("Still reading which animations are marked for deletion")
+            return
+        self.animations.select_next_marked(delta)
+
     def toggle_tag(self, tag: int | None) -> None:
         """1 to 9: give the image shown a tag or take it away again; 0 (``None``): take all
         away. The animation stays selected, so that more tags can follow."""
@@ -2301,10 +2308,11 @@ class MainWindow(QMainWindow):
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
         """Window-wide keys: arrows, D, S, M, K, R, C, 0 to 9, F1 to F6, Alt+S, Shift+R, Ctrl+A,
-        Ctrl+Z and Ctrl+Space, whatever widget has the focus. A is taken too, and does nothing.
+        Ctrl+Z, Ctrl+↑, Ctrl+↓ and Ctrl+Space, whatever widget has the focus. A is taken too, and
+        does nothing.
 
-        Text fields keep the arrows, letters, Ctrl+A and Ctrl+Z; popups and dialogs are left
-        alone. While Alt+S runs, Esc and these keys only stop it.
+        Text fields keep the arrows (also with Ctrl), letters, Ctrl+A and Ctrl+Z; popups and
+        dialogs are left alone. While Alt+S runs, Esc and these keys only stop it.
         """
         if event.type() != QEvent.Type.KeyPress or not isinstance(watched, QWidget):
             return False
@@ -2358,6 +2366,12 @@ class MainWindow(QMainWindow):
             return None if in_text_field else self.undo_keypoints
         if key == Qt.Key.Key_A and modifiers == Qt.KeyboardModifier.ControlModifier:
             return None if in_text_field else self.select_all_keypoints
+        if (
+            key in (Qt.Key.Key_Up, Qt.Key.Key_Down)
+            and modifiers == Qt.KeyboardModifier.ControlModifier
+        ):
+            delta = 1 if key == Qt.Key.Key_Down else -1
+            return None if in_text_field else lambda: self.select_next_marked(delta)
         if key == Qt.Key.Key_A and modifiers == Qt.KeyboardModifier.ShiftModifier:
             return None if in_text_field else _nothing
         if key == Qt.Key.Key_R and modifiers == Qt.KeyboardModifier.ShiftModifier:

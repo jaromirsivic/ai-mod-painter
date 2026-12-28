@@ -26,7 +26,7 @@ from ai_mod_painter.core.manual_keypoints import (
     write_manual,
 )
 from ai_mod_painter.core.prompt_queue import queue_file_name
-from ai_mod_painter.core.review import CONFIG_NAME, read_approved
+from ai_mod_painter.core.review import CONFIG_NAME, Review, read_approved, write_review
 from ai_mod_painter.core.tags import TAGS_NAME, read_tags, toggle_tag
 from ai_mod_painter.ui import animation_panel, image_view, main_window
 from ai_mod_painter.ui.animation_panel import (
@@ -740,6 +740,62 @@ def test_up_and_down_move_through_the_list_across_pages_and_stop_at_the_ends(
     press(qtbot, panel.list_widget, Qt.Key.Key_Up)  # the very first animation: stays
     assert panel.current_page == 0
     assert panel.selected_animation().name == "anim0"
+
+
+def test_ctrl_up_and_down_move_between_the_marked_animations_across_pages(
+    qtbot, window, make_tree, monkeypatch
+):
+    monkeypatch.setattr(animation_panel, "PAGE_SIZE", 3)
+    root = make_tree({f"a{i}/": None for i in range(9)})
+    for i in (1, 2, 7):
+        write_review(root / f"a{i}", Review(marked=True))
+    assert window.open_root(root)
+    wait_reviews(qtbot, window)
+    panel = window.animations
+    target = window.layers.list_widget  # keys work wherever the focus is
+    ctrl = Qt.KeyboardModifier.ControlModifier
+
+    seen = []
+    for _ in range(4):  # nothing selected: from the top of the page; stays on the last one
+        press(qtbot, target, Qt.Key.Key_Down, ctrl)
+        seen.append((selected_name(window), panel.current_page))
+    assert seen == [("a1", 0), ("a2", 0), ("a7", 2), ("a7", 2)]  # page 2 has none
+    seen = []
+    for _ in range(3):
+        press(qtbot, panel.list_widget, Qt.Key.Key_Up, ctrl)
+        seen.append((selected_name(window), panel.current_page))
+    assert seen == [("a2", 0), ("a1", 0), ("a1", 0)]
+
+    panel.set_page(1)  # nothing selected there: up looks from its last row
+    press(qtbot, target, Qt.Key.Key_Up, ctrl)
+    assert (selected_name(window), panel.current_page) == ("a2", 0)
+    assert [p.name for p in panel.marked_animations()] == ["a1", "a2", "a7"]
+
+
+def test_ctrl_up_and_down_do_nothing_without_a_marked_animation(qtbot, window, make_tree):
+    assert window.open_root(make_tree({f"a{i}/": None for i in range(3)}))
+    wait_reviews(qtbot, window)
+    panel = window.animations
+    # Nothing selected, then a row; the list itself selects its first row when it gets the focus.
+    for row, widget in ((-1, window.layers.list_widget), (1, panel.list_widget)):
+        panel.select_row(row)
+        before = panel.selected_animation()
+        for key in (Qt.Key.Key_Down, Qt.Key.Key_Up):
+            press(qtbot, widget, key, Qt.KeyboardModifier.ControlModifier)
+            assert panel.selected_animation() == before
+
+
+def test_ctrl_down_waits_until_the_marks_of_all_pages_are_read(
+    qtbot, window, make_tree, monkeypatch
+):
+    root = make_tree({"a1/": None, "a2/": None})
+    write_review(root / "a2", Review(marked=True))
+    assert window.open_root(root)
+    wait_reviews(qtbot, window)
+    monkeypatch.setattr(window.animations, "are_reviews_loaded", lambda: False)
+    press(qtbot, window.layers.list_widget, Qt.Key.Key_Down, Qt.KeyboardModifier.ControlModifier)
+    assert window.animations.selected_animation() is None
+    assert "Still reading" in window.message_label.text()
 
 
 def test_down_opens_the_next_animation(qtbot, window, make_tree):

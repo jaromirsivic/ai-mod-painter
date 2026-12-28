@@ -871,6 +871,23 @@ class AnimationPanel(QWidget):
         self._list.setCurrentRow(target)
         self._list.scrollToItem(self._list.item(target))
 
+    def select_next_marked(self, delta: int) -> None:
+        """Ctrl+↑ / Ctrl+↓: the previous / next animation marked for deletion, across pages.
+
+        Does nothing when there is none in that direction. With no row selected, it looks from
+        the first row of the page down or from the last one up.
+        """
+        row = self._list.currentRow()
+        if row < 0:
+            row = -1 if delta > 0 else self._list.count()
+        here = self._page * PAGE_SIZE + row
+        ahead = self._animations[here + 1 :] if delta > 0 else self._animations[:here][::-1]
+        target = next((path for path in ahead if path in self._marked), None)
+        if target is None:
+            return
+        self.set_page(self._animations.index(target) // PAGE_SIZE)
+        self.select_animation(target)
+
     # --- internals ---------------------------------------------------------------------
 
     def _write_review(self, path: Path, review: Review) -> bool:

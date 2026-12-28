@@ -499,8 +499,8 @@ many there are and asks for the limits, which it remembers:
   decided by then stays. The summary names the animations without an aircraft, those approved
   without a prompt and those not judged.
 
-Go through the list afterwards and change what you do not agree with (**D**, **S**), then press
-**Delete Selected**.
+Go through the list afterwards (**Ctrl+↑** and **Ctrl+↓** go from one marked animation to the other)
+and change what you do not agree with (**D**, **S**), then press **Delete Selected**.
 
 ### Filter
 
@@ -600,6 +600,7 @@ uv run python -m ai_mod_painter.tagging apply --out <the folder prepare printed>
 |---|---|
 | Space | Play / Stop |
 | ↑ / ↓ | Previous / next animation (across pages; stops at the first and the last) |
+| Ctrl+↑ / Ctrl+↓ | Previous / next animation marked for deletion (red row; across pages, only those the filter lists); nothing when there is none in that direction. Right after opening a folder or Reload it only says so until the marks of all pages are read |
 | ← / → or `,` / `.` | Previous / next frame (wraps around) |
 | D | Trash of the selected animation (gray or green row turns red and its prompt leaves the queue, red turns gray), then the next animation |
 | S | Approve the selected animation (never takes an approval back), pick a random prompt for the season of the frame's `weather_time` (see [Prompt queue](#prompt-queue)) and Add it for the frame shown, then the next animation; without such a prompt, without `weather_time` or without `render.png` in the frame it only approves and moves on; an approved animation with a prompt gets no other one (use Add); while the animation is still loading it does nothing |
@@ -621,8 +622,8 @@ uv run python -m ai_mod_painter.tagging apply --out <the folder prepare printed>
 | Ctrl+R | Reload (new animations, frames, files and prompts; keeps the page) |
 | Ctrl+O | Open folder |
 
-The arrows, D, S, M, C, K, R, 0 to 9, F1 to F6, Alt+S, Shift+R, Ctrl+A, Ctrl+Z and Ctrl+Space work wherever the focus is in the window;
-only the text fields keep the arrows, letters, digits, Ctrl+A and Ctrl+Z for typing (the others work there too).
+The arrows, D, S, M, C, K, R, 0 to 9, F1 to F6, Alt+S, Shift+R, Ctrl+A, Ctrl+Z, Ctrl+↑, Ctrl+↓ and Ctrl+Space work wherever the focus is in the window;
+only the text fields keep the arrows (also with Ctrl), letters, digits, Ctrl+A and Ctrl+Z for typing (the others work there too).
 
 ### Alt+S
 
