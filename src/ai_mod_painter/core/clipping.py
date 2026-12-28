@@ -34,6 +34,31 @@ def clip_polygon(corners: Sequence[Vector], side: Side) -> list[Vector]:
     return kept
 
 
+def convex_hull(points: Sequence[Vector]) -> list[Vector]:
+    """The corners of the smallest convex polygon around points of a plane, without repeats.
+
+    Around two outlines that are convex themselves it is their outer parts and the two lines that
+    touch both.
+    """
+    ordered = sorted(set(points))
+    if len(ordered) < 3:
+        return ordered
+    return _half_hull(ordered)[:-1] + _half_hull(ordered[::-1])[:-1]
+
+
+def _half_hull(points: Sequence[Vector]) -> list[Vector]:
+    """One side of the hull of sorted points, from the first to the last one."""
+    half: list[Vector] = []
+    for p in points:
+        while len(half) > 1:
+            (ax, ay), (bx, by) = half[-2], half[-1]
+            if (bx - ax) * (p[1] - ay) - (by - ay) * (p[0] - ax) > 0:
+                break
+            half.pop()
+        half.append(p)
+    return half
+
+
 def clip_line(line: Sequence[Vector], side: Side) -> list[list[Vector]]:
     """The kept pieces of a line through several points."""
     pieces: list[list[Vector]] = []

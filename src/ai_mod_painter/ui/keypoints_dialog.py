@@ -1,30 +1,43 @@
-"""Which keypoints Show Keypoints draws, and the polygons made of them.
+"""Which keypoints Show Keypoints draws, and the polygons and tic tacs made of them.
 
-On the left a checkbox per keypoint name with a **+** that adds it to the polygon chosen on the
-right. There is no OK: every change is reported at once with ``unticked_changed`` or
+On the left a checkbox per keypoint name, an icon that tells a point from a sphere, and a **+**
+that adds it to the polygon or tic tac chosen on the right. A tic tac takes two spheres, so only
+spheres are listed while one is chosen; a click on the chosen row chooses none and lists all. The
+aircraft above the names only disables those it does not have: it is neither saved nor reported.
+There is no OK: every change is reported at once with ``unticked_changed`` or
 ``polygons_changed``, so the picture behind the dialog follows, also while a color is being
 picked. The dialog does not block the main window: the names of the points can be read in the
-picture meanwhile. It knows the names and polygons only from its caller.
+picture meanwhile. It knows the names, spheres and aircraft only from its caller.
 
-The row on top saves the ticks and polygons under a name (``saved_row.py``). Choosing a name shows
-them at once, but asks first when that would lose something not saved under any name.
+The row on top saves the ticks, polygons and tic tacs under a name (``saved_row.py``). Choosing a
+name shows them at once, but asks first when that would lose something not saved under any name.
 """
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import replace
 
-from PySide6.QtCore import QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import (
+    QColor,
+    QIcon,
+    QMouseEvent,
+    QPainter,
+    QPen,
+    QPixmap,
+    QRadialGradient,
+)
 from PySide6.QtWidgets import (
     QCheckBox,
     QColorDialog,
+    QComboBox,
     QDialog,
     QHBoxLayout,
     QLabel,
     QListWidget,
     QListWidgetItem,
+    QMenu,
     QMessageBox,
     QPushButton,
     QScrollArea,
@@ -32,11 +45,19 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ai_mod_painter.core.keypoint_polygons import KeypointPolygon, new_polygon
+from ai_mod_painter.core.keypoint_polygons import (
+    KeypointPolygon,
+    Shape,
+    TicTac,
+    new_polygon,
+    new_tic_tac,
+)
 from ai_mod_painter.core.keypoint_sets import KeypointSet
 from ai_mod_painter.ui.saved_row import SavedRow
 
 SWATCH = QSize(28, 16)
+KIND_ICON = 16
+ALL_AIRCRAFT = "All"
 
 
 def swatch(fill: str, line: str | None = None) -> QIcon:
@@ -57,23 +78,65 @@ def swatch(fill: str, line: str | None = None) -> QIcon:
     return QIcon(pixmap)
 
 
+def kind_icon(is_sphere: bool) -> QPixmap:
+    """A shaded ball for a sphere, a small dot for a point, in the colors of the picture."""
+    scale = 4  # sharp on every screen
+    pixmap = QPixmap(KIND_ICON * scale, KIND_ICON * scale)
+    pixmap.setDevicePixelRatio(scale)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    centre = QPointF(KIND_ICON / 2, KIND_ICON / 2)
+    if is_sphere:
+        shade = QRadialGradient(centre, 7, QPointF(5.5, 5.5))
+        shade.setColorAt(0, QColor(225, 252, 255))
+        shade.setColorAt(0.5, QColor(40, 200, 225))
+        shade.setColorAt(1, QColor(10, 95, 120))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(shade)
+        painter.drawEllipse(centre, 7, 7)
+    else:
+        painter.setPen(QPen(QColor(19, 9, 3), 1))
+        painter.setBrush(QColor(41, 219, 69))
+        painter.drawEllipse(centre, 2.5, 2.5)
+    painter.end()
+    return pixmap
+
+
+class ShapeList(QListWidget):
+    """A list where a click on the chosen row, or beside the rows, chooses none."""
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        before = self.currentRow()
+        super().mousePressEvent(event)
+        row = self.indexAt(event.position().toPoint()).row()
+        if event.button() == Qt.MouseButton.LeftButton and row in (-1, before):
+            self.setCurrentRow(-1)
+            self.clearSelection()
+
+
 class KeypointsDialog(QDialog):
     unticked_changed = Signal(object)  # frozenset[str]
-    polygons_changed = Signal(object)  # tuple[KeypointPolygon, ...]
+    polygons_changed = Signal(object)  # tuple[Shape, ...]
     saved_changed = Signal(object)  # dict[str, KeypointSet]
 
     def __init__(
         self,
         names: Sequence[str],
         unticked: Collection[str],
-        polygons: Sequence[KeypointPolygon] = (),
+        polygons: Sequence[Shape] = (),
         saved: Mapping[str, KeypointSet] | None = None,
         parent: QWidget | None = None,
+        spheres: Collection[str] = (),
+        aircraft: Mapping[str, Collection[str]] | None = None,
     ) -> None:
+        """``spheres`` are those of the names; ``aircraft`` has the names of every aircraft."""
         super().__init__(parent)
         self.setWindowTitle("Keypoints")
         self.resize(620, 610)
         self._polygons = list(polygons)
+        self._spheres = frozenset(spheres)
+        self._aircraft = {name: frozenset(has) for name, has in (aircraft or {}).items()}
         self._others = frozenset(unticked).difference(names)
         """Unticked names of other models: they have no box and keep their state."""
 
@@ -88,9 +151,11 @@ class KeypointsDialog(QDialog):
         self.saved_row.chosen.connect(self._load)
         self.saved_row.saved_changed.connect(self.saved_changed)
 
-        self.all_button = self._button("All", "Tick every keypoint", lambda: self._set_all(True))
+        self.all_button = self._button(
+            "All", "Tick every keypoint that can be ticked here", lambda: self._set_all(True)
+        )
         self.none_button = self._button(
-            "None", "Untick every keypoint", lambda: self._set_all(False)
+            "None", "Untick every keypoint that can be unticked here", lambda: self._set_all(False)
         )
         self.close_button = QPushButton("Close")
         self.close_button.clicked.connect(self.accept)
@@ -103,7 +168,7 @@ class KeypointsDialog(QDialog):
         buttons.addWidget(self.close_button)
 
         halves = QHBoxLayout()
-        halves.addWidget(self._make_names(names, unticked), 1)
+        halves.addLayout(self._make_names(names, unticked), 1)
         halves.addLayout(self._make_polygons(), 1)
         layout = QVBoxLayout(self)
         layout.setSpacing(10)
@@ -121,23 +186,37 @@ class KeypointsDialog(QDialog):
         button.clicked.connect(lambda: clicked())
         return button
 
-    def _make_names(self, names: Sequence[str], unticked: Collection[str]) -> QWidget:
+    def _make_names(self, names: Sequence[str], unticked: Collection[str]) -> QVBoxLayout:
+        self.aircraft_combo = QComboBox()
+        self.aircraft_combo.setToolTip("Disables the keypoints this aircraft does not have")
+        self.aircraft_combo.addItems([ALL_AIRCRAFT, *self._aircraft])
+        self.aircraft_combo.setEnabled(bool(self._aircraft))
+        self.aircraft_combo.currentIndexChanged.connect(lambda _index: self._enable_buttons())
+        self.rows: list[QWidget] = []
         self.boxes: list[QCheckBox] = []
         self.add_buttons: list[QPushButton] = []
         rows = QWidget()
         rows_layout = QVBoxLayout(rows)
+        icons = {is_sphere: kind_icon(is_sphere) for is_sphere in (False, True)}
         for name in names:
             box = QCheckBox(name)
             box.setChecked(name not in unticked)
             box.toggled.connect(self._report)
             add = self._button(
-                "+", "Add to the polygon chosen on the right", lambda name=name: self._add(name)
+                "+", "Add to the one chosen on the right", lambda name=name: self._add(name)
             )
             add.setFixedSize(26, 22)
-            row = QHBoxLayout()
-            row.addWidget(box, 1)
-            row.addWidget(add)
-            rows_layout.addLayout(row)
+            icon = QLabel()
+            icon.setPixmap(icons[name in self._spheres])
+            icon.setToolTip("Sphere" if name in self._spheres else "Point")
+            row = QWidget()
+            row_layout = QHBoxLayout(row)
+            row_layout.setContentsMargins(0, 0, 0, 0)
+            row_layout.addWidget(box, 1)
+            row_layout.addWidget(icon)
+            row_layout.addWidget(add)
+            rows_layout.addWidget(row)
+            self.rows.append(row)
             self.boxes.append(box)
             self.add_buttons.append(add)
         rows_layout.addStretch(1)
@@ -145,21 +224,35 @@ class KeypointsDialog(QDialog):
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setWidget(rows)
-        return scroll
+        aircraft_row = QHBoxLayout()
+        aircraft_row.addWidget(QLabel("Aircraft"))
+        aircraft_row.addWidget(self.aircraft_combo, 1)
+        layout = QVBoxLayout()
+        layout.addLayout(aircraft_row)
+        layout.addWidget(scroll, 1)
+        return layout
 
     def _make_polygons(self) -> QVBoxLayout:
-        self.polygon_list = QListWidget()
+        self.polygon_list = ShapeList()
         self.polygon_list.setIconSize(SWATCH)
         self.polygon_list.currentRowChanged.connect(lambda _row: self._show_points(0))
-        self.new_button = self._button("New", "Start another polygon", self._new)
-        self.delete_button = self._button("Delete", "Delete the chosen polygon", self._delete)
+        self.new_button = QPushButton("New")
+        self.new_button.setToolTip("Start another polygon or tic tac")
+        self.new_button.setAutoDefault(False)
+        menu = QMenu(self.new_button)
+        self.new_polygon_action = menu.addAction("Polygon", lambda: self._new(new_polygon))
+        self.new_tic_tac_action = menu.addAction("Tic tac", lambda: self._new(new_tic_tac))
+        self.new_button.setMenu(menu)
+        self.delete_button = self._button("Delete", "Delete the chosen one", self._delete)
+
+        self.points_title = QLabel()
 
         self.point_list = QListWidget()
         self.point_list.currentRowChanged.connect(lambda _row: self._enable_buttons())
         self.up_button = self._button("▲", "Move the point up", lambda: self._move(-1))
         self.down_button = self._button("▼", "Move the point down", lambda: self._move(1))
         self.remove_button = self._button(
-            "Remove", "Take the point out of the polygon", self._remove
+            "Remove", "Take it out of the one chosen above", self._remove
         )
 
         self.line_button = self._button(
@@ -172,10 +265,10 @@ class KeypointsDialog(QDialog):
             button.setIconSize(SWATCH)
 
         layout = QVBoxLayout()
-        layout.addWidget(QLabel("Polygons"))
+        layout.addWidget(QLabel("Polygons and tic tacs"))
         layout.addWidget(self.polygon_list, 2)
         layout.addLayout(_row(self.new_button, self.delete_button))
-        layout.addWidget(QLabel("Points, joined in this order"))
+        layout.addWidget(self.points_title)
         layout.addWidget(self.point_list, 3)
         layout.addLayout(_row(self.up_button, self.down_button, self.remove_button))
         layout.addLayout(_row(self.line_button, self.fill_button))
@@ -190,7 +283,9 @@ class KeypointsDialog(QDialog):
         """Show a saved set, unless the user wants to keep what no set has."""
         current = self.chosen_set()
         if current != KeypointSet() and not self.saved_row.is_saved(current):
-            question = "The current ticks and polygons are not saved under a name. Replace them?"
+            question = (
+                "The current ticks, polygons and tic tacs are not saved under a name. Replace them?"
+            )
             answer = QMessageBox.question(self, "Keypoints", question)
             if answer != QMessageBox.StandardButton.Yes:
                 self.saved_row.show_current()
@@ -215,11 +310,24 @@ class KeypointsDialog(QDialog):
             box.blockSignals(False)
 
     def _set_all(self, on: bool) -> None:
-        """Tick or untick everything and report it once."""
-        if all(box.isChecked() == on for box in self.boxes):
-            return
-        self._tick(() if on else [box.text() for box in self.boxes])
-        self._report()
+        """Tick or untick every name listed and not disabled, and report it once."""
+        names = {box.text() for box in self.boxes if self._can_use(box.text())}
+        unticked = {box.text() for box in self.boxes if not box.isChecked()}
+        wanted = unticked - names if on else unticked | names
+        if wanted != unticked:
+            self._tick(wanted)
+            self._report()
+
+    def _is_listed(self, name: str) -> bool:
+        return name in self._spheres or not isinstance(self._chosen(), TicTac)
+
+    def _has_aircraft(self, name: str) -> bool:
+        """Whether the aircraft chosen above the names has it."""
+        index = self.aircraft_combo.currentIndex()
+        return index <= 0 or name in self._aircraft[self.aircraft_combo.itemText(index)]
+
+    def _can_use(self, name: str) -> bool:
+        return self._is_listed(name) and self._has_aircraft(name)
 
     def _report(self) -> None:
         self.saved_row.show_current()
@@ -227,26 +335,27 @@ class KeypointsDialog(QDialog):
 
     # --- polygons ----------------------------------------------------------------------
 
-    def polygons(self) -> tuple[KeypointPolygon, ...]:
+    def polygons(self) -> tuple[Shape, ...]:
+        """The polygons and tic tacs."""
         return tuple(self._polygons)
 
     def _report_polygons(self) -> None:
         self.saved_row.show_current()
         self.polygons_changed.emit(self.polygons())
 
-    def _chosen(self) -> KeypointPolygon | None:
+    def _chosen(self) -> Shape | None:
         row = self.polygon_list.currentRow()
         return self._polygons[row] if 0 <= row < len(self._polygons) else None
 
-    def _change(self, polygon: KeypointPolygon, point: int) -> None:
+    def _change(self, polygon: Shape, point: int) -> None:
         """Put ``polygon`` in the place of the chosen one, choose its ``point`` and report."""
         row = self.polygon_list.currentRow()
         self._polygons[row] = polygon
         self._show_polygons(row, point)
         self._report_polygons()
 
-    def _new(self) -> None:
-        self._polygons.append(new_polygon(self._polygons))
+    def _new(self, make: Callable[[Sequence[Shape]], Shape]) -> None:
+        self._polygons.append(make(self._polygons))
         self._show_polygons(len(self._polygons) - 1)
         self._report_polygons()
 
@@ -262,18 +371,18 @@ class KeypointsDialog(QDialog):
             self._polygons.append(new_polygon(self._polygons))
             self._show_polygons(len(self._polygons) - 1)
             polygon = self._polygons[-1]
-        self._change(replace(polygon, points=(*polygon.points, name)), len(polygon.points))
+        self._change(polygon.with_names((*polygon.names, name)), len(polygon.names))
 
     def _remove(self) -> None:
         polygon, row = self._chosen(), self.point_list.currentRow()
-        points = polygon.points[:row] + polygon.points[row + 1 :]
-        self._change(replace(polygon, points=points), min(row, len(points) - 1))
+        points = polygon.names[:row] + polygon.names[row + 1 :]
+        self._change(polygon.with_names(points), min(row, len(points) - 1))
 
     def _move(self, by: int) -> None:
         polygon, row = self._chosen(), self.point_list.currentRow()
-        points = list(polygon.points)
+        points = list(polygon.names)
         points.insert(row + by, points.pop(row))
-        self._change(replace(polygon, points=tuple(points)), row + by)
+        self._change(polygon.with_names(tuple(points)), row + by)
 
     def _pick_color(self, which: str) -> None:
         """Ask for the color of the ``line`` or ``fill``; every color tried shows at once."""
@@ -296,9 +405,15 @@ class KeypointsDialog(QDialog):
     def _show_polygons(self, chosen: int, point: int = 0) -> None:
         self.polygon_list.blockSignals(True)
         self.polygon_list.clear()
-        for number, polygon in enumerate(self._polygons, start=1):
-            count = len(polygon.points)
-            text = f"Polygon {number}  ({count} point{'' if count == 1 else 's'})"
+        numbers = {KeypointPolygon: 0, TicTac: 0}
+        for polygon in self._polygons:
+            numbers[type(polygon)] += 1
+            title, what = "Polygon", "point"
+            if isinstance(polygon, TicTac):
+                title, what = "Tic tac", "sphere"
+            count = len(polygon.names)
+            plural = "" if count == 1 else "s"
+            text = f"{title} {numbers[type(polygon)]}  ({count} {what}{plural})"
             QListWidgetItem(swatch(polygon.fill, polygon.line), text, self.polygon_list)
         self.polygon_list.setCurrentRow(chosen)
         self.polygon_list.blockSignals(False)
@@ -310,7 +425,7 @@ class KeypointsDialog(QDialog):
         self.point_list.clear()
         if polygon is not None:
             self.point_list.addItems(
-                [f"{number}  {name}" for number, name in enumerate(polygon.points, start=1)]
+                [f"{number}  {name}" for number, name in enumerate(polygon.names, start=1)]
             )
             self.point_list.setCurrentRow(chosen)
         self.point_list.blockSignals(False)
@@ -324,14 +439,22 @@ class KeypointsDialog(QDialog):
 
     def _enable_buttons(self) -> None:
         polygon = self._chosen()
-        points = polygon.points if polygon is not None else ()
+        points = polygon.names if polygon is not None else ()
         row = self.point_list.currentRow()
+        is_tic_tac = isinstance(polygon, TicTac)
+        self.points_title.setText(
+            "Spheres, exactly two" if is_tic_tac else "Points, joined in this order"
+        )
         self.delete_button.setEnabled(polygon is not None)
-        self.up_button.setEnabled(row > 0)
-        self.down_button.setEnabled(0 <= row < len(points) - 1)
+        self.up_button.setEnabled(row > 0 and not is_tic_tac)
+        self.down_button.setEnabled(0 <= row < len(points) - 1 and not is_tic_tac)
         self.remove_button.setEnabled(row >= 0)
-        for box, add in zip(self.boxes, self.add_buttons, strict=True):
-            add.setEnabled(box.text() not in points)
+        is_full = is_tic_tac and polygon.is_full
+        for row, box, add in zip(self.rows, self.boxes, self.add_buttons, strict=True):
+            name = box.text()
+            row.setVisible(self._is_listed(name))
+            row.setEnabled(self._has_aircraft(name))
+            add.setEnabled(name not in points and not is_full)
 
 
 def _row(*widgets: QWidget) -> QHBoxLayout:

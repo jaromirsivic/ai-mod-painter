@@ -576,6 +576,10 @@ def test_add_is_disabled_without_prompts(qtbot, window, make_tree):
 # --- review: approve, mark, delete, reload ----------------------------------------------
 
 
+def wait_reviews(qtbot, window):
+    qtbot.waitUntil(window.animations.are_reviews_loaded, timeout=5000)
+
+
 def click_icon(qtbot, panel, row, rect_of):
     view = panel.list_widget
     rect = rect_of(view.visualItemRect(view.item(row)))
@@ -607,13 +611,15 @@ def test_trash_marks_and_approve_clears_the_mark(qtbot, window, make_tree):
     root = make_tree({"a1/": None, "a2/": None})
     assert window.open_root(root)
     panel = window.animations
+    wait_reviews(qtbot, window)
     assert not panel.delete_button.isEnabled()
 
     click_icon(qtbot, panel, 1, trash_rect)
     assert panel.is_marked(root / "a2")
     assert panel.delete_button.isEnabled()
     assert panel.delete_button.text() == "Delete Selected (1)"
-    assert not (root / "a2" / CONFIG_NAME).exists()  # marking writes nothing
+    assert config(root / "a2")["marked_for_deletion"] is True
+    assert config(root / "a2")["marked_changed_at"]
 
     click_icon(qtbot, panel, 1, thumb_rect)
     assert not panel.is_marked(root / "a2")
@@ -628,6 +634,7 @@ def test_delete_selected_asks_and_deletes_only_the_marked_folders(
     frame_tree(make_tree, name="a2")
     make_tree({"a3/frame0/scene.json": "{}"})
     open_first(qtbot, window, root)  # a1 is open
+    wait_reviews(qtbot, window)
     panel = window.animations
     click_icon(qtbot, panel, 0, trash_rect)
     click_icon(qtbot, panel, 2, trash_rect)
@@ -651,7 +658,7 @@ def test_delete_selected_asks_and_deletes_only_the_marked_folders(
     assert window.message_label.text() == "Deleted 2 animation folders"
 
 
-def test_reload_button_goes_to_page_one_and_clears_marks_f5_keeps_both(qtbot, window, make_tree):
+def test_reload_button_goes_to_page_one_f5_keeps_it_and_both_the_marks(qtbot, window, make_tree):
     root = make_tree({f"anim{i}/": None for i in range(150)})
     assert window.open_root(root)
     panel = window.animations
@@ -666,7 +673,8 @@ def test_reload_button_goes_to_page_one_and_clears_marks_f5_keeps_both(qtbot, wi
 
     panel.reload_button.click()
     assert panel.current_page == 0
-    assert not panel.marked_animations()
+    wait_reviews(qtbot, window)
+    assert panel.marked_animations() == [root / "anim120"]
 
 
 def test_trash_is_the_last_icon_of_the_row(window, make_tree):
@@ -1214,9 +1222,19 @@ def test_s_approves_and_adds_a_random_prompt_of_the_season_and_never_unapproves(
         press(qtbot, window.layers.list_widget, Qt.Key.Key_S)
     assert row_state(window.animations, a1) == (True, False)  # still approved
     second = config(a1)
-    assert second["approved_changed_at"] == first["approved_changed_at"]
-    assert len(second["prompts"]) == 6
-    assert {p["prompt"] for p in second["prompts"]} == set(WINTER)  # random winter ones
+    assert second == first  # it has a prompt already
+    assert "has a prompt already" in window.message_label.text()
+
+    prompts = set()
+    for _ in range(8):
+        press(qtbot, window.layers.list_widget, Qt.Key.Key_D)
+        assert queued(tmp_path) == [] and not (a1 / "prompt.md").exists()
+        assert window.master.slider.marks() == {}
+        press(qtbot, window.layers.list_widget, Qt.Key.Key_S)
+        assert len(queued(tmp_path)) == 1 and 0 in window.master.slider.marks()
+        prompts.add(config(a1)["prompts"][-1]["prompt"])
+    assert prompts == set(WINTER)  # random winter ones
+    assert [bool(p.get("removed_at")) for p in config(a1)["prompts"]] == [True] * 8 + [False]
     assert selected_name(window) == A1  # the very last animation: stays
 
 
@@ -1299,6 +1317,7 @@ def test_s_picks_rain_only_in_winter(qtbot, window, make_tree, tmp_path, weather
     root = render_tree(make_tree, names=(A1,), weather_time=weather_time)
     open_first(qtbot, window, root)
     for _ in range(8):
+        press(qtbot, window.layers.list_widget, Qt.Key.Key_D)
         press(qtbot, window.layers.list_widget, Qt.Key.Key_S)
     assert {p["prompt"] for p in config(root / A1)["prompts"]} == picked
 
@@ -1320,6 +1339,7 @@ def test_s_picks_the_season_of_the_southern_hemisphere_in_cape_town(
     root = render_tree(make_tree, names=(name,), weather_time=weather_time)
     open_first(qtbot, window, root)
     for _ in range(8):
+        press(qtbot, window.layers.list_widget, Qt.Key.Key_D)
         press(qtbot, window.layers.list_widget, Qt.Key.Key_S)
     assert {p["prompt"] for p in config(root / name)["prompts"]} == picked
 
@@ -1432,7 +1452,7 @@ def test_alt_s_does_s_on_the_gray_rows_then_selects_the_next_page(
     assert read_approved(root / names[3])
     assert config(root / names[1]) == {"approved": True, "approved_changed_at": approved_at}
     assert panel.is_marked(root / names[2])
-    assert not (root / names[2] / CONFIG_NAME).exists()
+    assert not read_approved(root / names[2])
     assert not (root / names[5] / CONFIG_NAME).exists()
     assert len(queued(tmp_path)) == 2
     assert [r["prompt"] for r in config(root / names[0])["prompts"]] == ["convert_summer.md"]
@@ -1562,57 +1582,6 @@ def test_gray_animations_are_neither_approved_nor_marked(window, make_tree):
     assert panel.is_gray(root / "a")
     assert not panel.is_gray(root / "b")
     assert not panel.is_gray(root / "missing")
-
-
-# --- Photo --------------------------------------------------------------------------------
-
-
-def photo_tree(make_tree):
-    spec = {f"{name}/frame{i}/render.png": {"size": (8, 4)} for name in "abc" for i in range(4)}
-    spec["a/frame1/render-photo.png"] = {"size": (8, 4)}
-    spec["a/frame2/render-photo.png"] = {"size": (8, 4)}
-    spec["b/frame3/render-photo.png"] = {"size": (8, 4)}
-    return make_tree(spec)
-
-
-def test_photo_button_sits_between_reload_and_delete(window):
-    panel = window.animations
-    row = [panel.reload_button, panel.photo_button, panel.delete_button]
-    xs = [button.mapTo(panel, QPoint(0, 0)).x() for button in row]
-    assert xs == sorted(xs)
-    assert panel.photo_button.isCheckable() and not panel.photo_button.isChecked()
-
-
-def test_photo_opens_every_animation_at_its_first_photo(qtbot, window, make_tree):
-    root = photo_tree(make_tree)
-    open_first(qtbot, window, root)
-    assert window.frame_index == 0  # Photo is off: the usual rules
-
-    window.animations.photo_button.click()  # also jumps in the open animation
-    qtbot.waitUntil(lambda: window.shown_index == 1, timeout=5000)
-
-    press(qtbot, window.layers.list_widget, Qt.Key.Key_Down)
-    qtbot.waitUntil(lambda: window.animation.name == "b", timeout=5000)
-    assert window.frame_index == 3
-
-    switch_to(qtbot, window, 2)  # no photo: the frame number is kept
-    assert window.frame_index == 3
-
-    window.animations.photo_button.click()  # off again
-    switch_to(qtbot, window, 0)
-    assert window.frame_index == 3
-
-
-def test_reload_keeps_the_frame_with_photo_on(qtbot, window, make_tree):
-    root = photo_tree(make_tree)
-    window.animations.photo_button.click()
-    open_first(qtbot, window, root)
-    assert window.frame_index == 1
-    window.master.slider.setValue(3)
-    qtbot.waitUntil(lambda: window.shown_index == 3, timeout=5000)
-    with qtbot.waitSignal(window.animation_loaded, timeout=5000):
-        window.reload()
-    assert window.frame_index == 3
 
 
 # --- resolution check ---------------------------------------------------------------------
@@ -1879,6 +1848,40 @@ def test_polygons_and_their_points_are_drawn_with_show_keypoints(
     window.animations.rectangle_button.click()
     window.animations.keypoints_button.click()
     assert window.view.polygons() == [] and dots(window) == [] and window.view.boxes()
+
+
+def test_a_tic_tac_is_drawn_instead_of_its_spheres_and_restored(
+    qtbot, window, settings, make_tree, models_dir
+):
+    path = models_dir / "jet" / "keypoints-simple.json"
+    samples = json.loads(path.read_text(encoding="utf-8"))
+    for entry in samples:
+        entry["keypoints"].append({"name": "BACK", "x": 3, "y": 0, "z": 0, "r": 0.5})
+    path.write_text(json.dumps(samples), encoding="utf-8")
+    open_first(qtbot, window, keypoint_tree(make_tree))
+    window.animations.set_models_folder(models_dir)
+    window.animations.keypoints_button.click()
+    window.select_keypoints()
+    dialog = window.findChild(KeypointsDialog)
+    assert dialog.aircraft_combo.findText("jet") == 1
+    dialog.new_tic_tac_action.trigger()
+    boxes = {box.text(): i for i, box in enumerate(dialog.boxes)}
+    dialog.add_buttons[boxes["SPHERE"]].click()
+    assert len(window.view.keypoints()[1]) == 2 and window.view.polygons() == []
+    dialog.add_buttons[boxes["BACK"]].click()
+    (shape,) = window.view.polygons()
+    assert window.view.keypoints()[1] == [] and shape.line == QColor(dialog.polygons()[0].line)
+    assert len(dots(window)) == 2  # its spheres get no dots
+
+    # Drawn although nothing is ticked, so nothing has to be explained.
+    window._set_unticked_keypoints(frozenset(boxes))
+    assert len(window.view.polygons()) == 1 and "none is ticked" not in window.message_label.text()
+
+    settings.sync()
+    again = MainWindow(settings=QSettings(settings.fileName(), QSettings.Format.IniFormat))
+    qtbot.addWidget(again)
+    assert again._polygons == dialog.polygons() and again._polygons[0].is_full
+    again.close()
 
 
 def test_polygons_are_saved_at_once_and_restored(qtbot, window, settings, models_dir):

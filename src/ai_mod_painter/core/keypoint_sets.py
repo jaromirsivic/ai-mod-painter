@@ -1,8 +1,8 @@
 """What the Keypoints dialog has chosen, saved under names.
 
-A set holds the names that are not ticked and the polygons with their colors. Like the choice in
-use it keeps the unticked names, so a name that comes to the models later is ticked in every set.
-All sets are saved as one JSON text. Nothing here needs Qt.
+A set holds the names that are not ticked and the polygons and tic tacs with their colors. Like
+the choice in use it keeps the unticked names, so a name that comes to the models later is ticked
+in every set. All sets are saved as one JSON text. Nothing here needs Qt.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from ai_mod_painter.core.keypoint_polygons import (
-    KeypointPolygon,
+    Shape,
     plain_polygons,
     read_polygons,
 )
@@ -20,10 +20,11 @@ from ai_mod_painter.core.keypoint_polygons import (
 
 @dataclass(frozen=True)
 class KeypointSet:
-    """Without anything it is what the dialog starts with: all ticked and no polygons."""
+    """Without anything it is what the dialog starts with: all ticked and nothing made of them."""
 
     unticked: frozenset[str] = frozenset()
-    polygons: tuple[KeypointPolygon, ...] = ()
+    polygons: tuple[Shape, ...] = ()
+    """The polygons and tic tacs."""
 
 
 def dump_sets(sets: Mapping[str, KeypointSet]) -> str:

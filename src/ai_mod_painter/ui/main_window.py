@@ -7,8 +7,9 @@ Show Keypoints and Show rectangle, each on its own, draw the scene of the keypoi
 frame over the image shown. The slider follows every newly shown frame; dragging it alone
 changes only them. The names unticked in the dialog of the … button (``keypoints_dialog.py``)
 are not drawn; they are saved at every change and hold for every aircraft. So are the polygons
-made there; Show Keypoints draws them too, with their points as dots, ticked or not. Both can be
-saved there under names (``core/keypoint_sets.py``).
+made there; Show Keypoints draws them too, with their points as dots, ticked or not. A tic tac made
+there is drawn instead of its two spheres. All of it can be saved there under names
+(``core/keypoint_sets.py``).
 
 While Show Keypoints is on and its slider is on the frame shown, the points can be moved and made
 visible or hidden with the mouse (``ImageView.set_editable``). Every change is saved at once
@@ -33,6 +34,10 @@ The filter of the animation list (Filter, ``filter_dialog.py``) needs to know th
 animation. ``FactsLoader`` reads them on a worker thread when the filter or its dialog asks for
 them; until then the list is empty and shows how far it is. The filter is saved when it is
 applied and holds again after a start.
+
+Auto Approve (``auto_approve_dialog.py``) decides about every gray animation listed, on all pages,
+without showing them (``core/auto_approve.py``). An animation that is no longer approved, or marked
+for deletion, loses its prompt in the queue (``withdraw``).
 
 The status line gives the size of the rectangles that are drawn. It names the pixel under the
 cursor and, when the frame shown has
@@ -107,12 +112,20 @@ from ai_mod_painter.core.animation_filter import (
     load_filter,
     load_saved,
 )
+from ai_mod_painter.core.auto_approve import (
+    AutoApprover,
+    Limits,
+    Summary,
+    dump_limits,
+    load_limits,
+)
 from ai_mod_painter.core.compositor import canvas_layer, compose, needed_paths, straight_color
 from ai_mod_painter.core.depth import distance_cm, distances_m, format_distance
 from ai_mod_painter.core.focus import refocus
 from ai_mod_painter.core.image_cache import ImageCache
 from ai_mod_painter.core.keypoint_polygons import (
-    KeypointPolygon,
+    Shape,
+    TicTac,
     dump_polygons,
     load_polygons,
     polygon_names,
@@ -128,6 +141,7 @@ from ai_mod_painter.core.keypoints import (
     aircraft_distances,
     project,
     project_polygons,
+    project_tic_tacs,
     read_scene,
     read_weather_time,
     scene_frames,
@@ -161,26 +175,23 @@ from ai_mod_painter.core.manual_keypoints import (
 )
 from ai_mod_painter.core.prompt_colors import color_of
 from ai_mod_painter.core.prompt_queue import (
-    ANIMATION_PROMPT_NAME,
     PROMPTS_DIR,
     QUEUE_DIR,
     SOURCE_LAYER,
     UTC_PLACEHOLDER,
-    airport_code,
-    copy_to_animation,
-    enqueue,
-    first_photo_frame,
+    add_prompt,
     first_source_frame,
     format_utc,
     list_prompts,
+    pick_season_prompt,
     prompt_folder,
-    season_of,
-    season_prompts,
+    withdraw,
 )
 from ai_mod_painter.core.resolution import describe_sizes, image_sizes, is_uniform
-from ai_mod_painter.core.review import append_prompt_record, delete_folder, prompt_marks
+from ai_mod_painter.core.review import delete_folder, prompt_marks
 from ai_mod_painter.core.tags import animation_tags
 from ai_mod_painter.ui.animation_panel import AnimationPanel
+from ai_mod_painter.ui.auto_approve_dialog import AutoApproveDialog
 from ai_mod_painter.ui.facts_loader import FactsLoader
 from ai_mod_painter.ui.filter_dialog import FilterDialog
 from ai_mod_painter.ui.image_view import ImageView, Polygon, format_zoom
@@ -418,7 +429,7 @@ class MainWindow(QMainWindow):
         self._keypoint_library: KeypointLibrary | None = None
         self._unticked_keypoints: frozenset[str] = frozenset()
         """The names Show Keypoints leaves out; saved, so a new name is drawn."""
-        self._polygons: tuple[KeypointPolygon, ...] = ()
+        self._polygons: tuple[Shape, ...] = ()
         self._saved_keypoints: dict[str, KeypointSet] = {}
         self._keypoints_dialog: KeypointsDialog | None = None
         self._filter = AnimationFilter()
@@ -426,6 +437,9 @@ class MainWindow(QMainWindow):
         self._filter_dialog: FilterDialog | None = None
         self._filter_waits = False
         """The list is to be filtered when the running load is done."""
+        self._auto_approve_dialog: AutoApproveDialog | None = None
+        self._withdraw_failed = False
+        """The last rejected animation still has its prompt in the queue."""
         self._facts = FactsLoader(cache_dir, self)
         self._facts.progress.connect(self._on_facts_progress)
         self._facts.finished.connect(self._on_facts_loaded)
@@ -482,7 +496,9 @@ class MainWindow(QMainWindow):
         self.animations.animation_selected.connect(self._on_animation_selected)
         self.animations.reload_clicked.connect(self.reload_all)
         self.animations.delete_clicked.connect(self.delete_marked)
-        self.animations.photo_toggled.connect(self._on_photo_toggled)
+        self.animations.auto_approve_clicked.connect(self.auto_approve)
+        self.animations.reviews_loaded.connect(self._show_undecided)
+        self.animations.rejected.connect(self._on_rejected)
         self.animations.models_folder_changed.connect(self._on_models_folder_changed)
         self.animations.keypoints_toggled.connect(self._on_keypoints_toggled)
         self.animations.rectangle_toggled.connect(self._on_rectangle_toggled)
@@ -698,9 +714,8 @@ class MainWindow(QMainWindow):
     def open_animation(self, path: Path) -> None:
         """Scan the animation on a worker thread, then show it.
 
-        Playback keeps running. With Photo pressed it starts at the first frame with
-        ``render-photo.png``. Otherwise (or without such a frame) the frame number
-        stays when the new animation has that many frames, else it is the first frame.
+        Playback keeps running. The frame number stays when the new animation has that
+        many frames, else it is the first frame.
         """
         self._scan_token += 1
         token = self._scan_token
@@ -717,7 +732,7 @@ class MainWindow(QMainWindow):
         self.load_prompts()
 
     def reload_all(self) -> None:
-        """The Reload button: like Ctrl+R, but clears the deletion marks and goes to page 1."""
+        """The Reload button: like Ctrl+R, but goes to page 1."""
         self.cancel_batch()
         self.animations.reload_all()
         self._check_facts()
@@ -725,7 +740,12 @@ class MainWindow(QMainWindow):
         self.load_prompts()
 
     def delete_marked(self) -> None:
-        """Delete Selected: after a confirmation, permanently delete the marked animations."""
+        """Delete Selected: after a confirmation, permanently delete the marked animations.
+
+        Their prompts leave the queue first. Does nothing until the marks of all are read.
+        """
+        if not self.animations.are_reviews_loaded():
+            return
         self.cancel_batch()
         marked = self.animations.marked_animations()
         hidden = self.animations.hidden_marked_count()
@@ -737,6 +757,7 @@ class MainWindow(QMainWindow):
         failed = []
         for path in marked:
             try:
+                withdraw(path, self._queue_dir)
                 delete_folder(path)
             except OSError as error:
                 failed.append(f"{path.name} ({error.strerror or error})")
@@ -834,8 +855,6 @@ class MainWindow(QMainWindow):
             names = [f.name for f in animation.frames]
             if previous_frame in names:
                 index = names.index(previous_frame)
-        elif self.animations.is_photo_on() and first_photo_frame(animation) is not None:
-            index = first_photo_frame(animation)
         elif 0 <= previous_index < len(animation.frames):
             index = previous_index
         self._fit_pending = not reloading
@@ -981,12 +1000,46 @@ class MainWindow(QMainWindow):
         phase = self._phase()
         return self._finished.get(phase.layer if phase is not None else WHOLE)
 
-    def _on_photo_toggled(self, on: bool) -> None:
-        """Pressing Photo also jumps in the animation already open."""
-        if on and self._animation is not None:
-            index = first_photo_frame(self._animation)
-            if index is not None:
-                self.set_frame(index)
+    # --- Auto Approve ------------------------------------------------------------------
+
+    def auto_approve(self) -> None:
+        """The Auto Approve button: the dialog that decides about all gray animations listed."""
+        if self.animations.root is None:
+            return
+        models = self.animations.models_folder
+        if models is None:
+            self._ask_for_models_folder("Auto Approve")
+            return
+        self.cancel_batch()
+
+        def approver(limits: Limits) -> AutoApprover:
+            self._settings.setValue("auto_approve", dump_limits(limits))
+            return AutoApprover(limits, models, self._prompts_dir, self._queue_dir, self._rng)
+
+        limits = load_limits(self._settings.value("auto_approve", "", type=str))
+        dialog = AutoApproveDialog(limits, approver, self)
+        dialog.done_with.connect(self._on_auto_approved)
+        dialog.finished.connect(self._on_auto_approve_closed)
+        self._auto_approve_dialog = dialog
+        self._show_undecided()
+        dialog.open()
+
+    def _show_undecided(self) -> None:
+        """Tell the dialog which animations there are, once that is known."""
+        if self._auto_approve_dialog is not None:
+            known = self.animations.are_reviews_loaded() and not self._filter_waits
+            self._auto_approve_dialog.set_animations(
+                self.animations.undecided_animations() if known else None
+            )
+
+    def _on_auto_approved(self, summary: Summary) -> None:
+        self.animations.show_reviews(summary.reviews)
+        self._update_marks()
+
+    def _on_auto_approve_closed(self) -> None:
+        if self._auto_approve_dialog is not None:
+            self._auto_approve_dialog.deleteLater()
+            self._auto_approve_dialog = None
 
     # --- filter ------------------------------------------------------------------------
 
@@ -1034,6 +1087,7 @@ class MainWindow(QMainWindow):
             self._set_note("filter", note)
         else:
             self._set_note("filter", "")
+        self._show_undecided()
 
     def _load_facts(self, sizes: bool) -> bool:
         """Read what is not known yet; ``False`` when that is nothing."""
@@ -1145,7 +1199,13 @@ class MainWindow(QMainWindow):
             )
             return
         dialog = KeypointsDialog(
-            names, self._unticked_keypoints, self._polygons, self._saved_keypoints, self
+            names,
+            self._unticked_keypoints,
+            self._polygons,
+            self._saved_keypoints,
+            self,
+            library.spheres(),
+            library.names_by_model(),
         )
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         dialog.unticked_changed.connect(self._set_unticked_keypoints)
@@ -1162,7 +1222,7 @@ class MainWindow(QMainWindow):
         self._saved_keypoints = saved
         self._settings.setValue("saved_keypoints", dump_sets(saved))
 
-    def _set_polygons(self, polygons: tuple[KeypointPolygon, ...]) -> None:
+    def _set_polygons(self, polygons: tuple[Shape, ...]) -> None:
         self._polygons = polygons
         self._settings.setValue("keypoint_polygons", dump_polygons(polygons))
         self._update_keypoints()
@@ -1192,7 +1252,7 @@ class MainWindow(QMainWindow):
         self._update_keypoints()
 
     def _update_keypoints(self) -> None:
-        """Draw the keypoints, polygons and rectangles of the keypoint slider's frame.
+        """Draw the keypoints, polygons, tic tacs and rectangles of the keypoint slider's frame.
 
         Problems go to the status line. In Cycle the keypoints are made in every phase.
         """
@@ -1234,18 +1294,21 @@ class MainWindow(QMainWindow):
                     if problem:
                         self._moving = None  # it could not be saved: show it where it was
                     manual = (self._moving or saved).points_in(size)
+                    pairs = [s.spheres for s in self._polygons if isinstance(s, TicTac)]
+                    tic_tacs, joined = project_tic_tacs(scene, library, size, pairs, manual)
                     projection = project(
-                        scene, library, size, keypoints_on, unticked, pinned, manual
+                        scene, library, size, keypoints_on, unticked, pinned, manual, joined
                     )
                     if keypoints_on:
                         dots, spheres = projection.dots, projection.spheres
                         labels = projection.labels
-                        names = [polygon.points for polygon in self._polygons]
-                        areas = project_polygons(scene, library, size, names, manual)
+                        names = [s.points for s in self._polygons if not isinstance(s, TicTac)]
+                        areas = iter(project_polygons(scene, library, size, names, manual))
+                        tic_tac_areas = iter(tic_tacs)
                         polygons = [
-                            Polygon(area, QColor(polygon.line), QColor(polygon.fill))
-                            for polygon, found in zip(self._polygons, areas, strict=True)
-                            for area in found
+                            Polygon(area, QColor(shape.line), QColor(shape.fill))
+                            for shape in self._polygons
+                            for area in next(tic_tac_areas if isinstance(shape, TicTac) else areas)
                         ]
                     self._boxes = projection.boxes
                     if rectangle_on:
@@ -1257,7 +1320,7 @@ class MainWindow(QMainWindow):
                     notes = [*projection.notes, problem] if problem else projection.notes
                     if notes:
                         message = "Keypoints: " + "; ".join(notes)
-                    elif keypoints_on and unticked and not (dots or spheres):
+                    elif keypoints_on and unticked and not (dots or spheres or polygons):
                         if unticked.issuperset(library.names()):
                             message = "Keypoints: none is ticked (the … next to Show Keypoints)"
             except KeypointError as error:
@@ -1935,33 +1998,32 @@ class MainWindow(QMainWindow):
             self._show_error(f"Cannot add the prompt {template.stem}: {why}")
             return False
         try:
-            queued = enqueue(template, source, utc_time, self._queue_dir)
+            queued, problem = add_prompt(template, source, utc_time, self._queue_dir)
         except (OSError, UnicodeDecodeError) as error:
             self._show_error(f"Cannot add the prompt {template.stem}: {error}")
             return False
-        where = f"{self._animation.name}/{frame.name}"
-        try:
-            append_prompt_record(self._animation.path, template.name, frame.name, queued.name)
-        except OSError as error:
-            self._show_error(
-                f"Queued {template.stem} for {where} as {queued.name}, but cannot write "
-                f"the log in the animation folder: {error.strerror or error}"
-            )
-            return True
         self._update_marks()
-        try:
-            copy_to_animation(queued, self._animation.path)
-        except OSError as error:
-            self._show_error(
-                f"Queued {template.stem} for {where} as {queued.name}, but cannot write "
-                f"{ANIMATION_PROMPT_NAME} in the animation folder: {error.strerror or error}"
-            )
+        where = f"{self._animation.name}/{frame.name}"
+        if problem:
+            self._show_error(f"Queued {template.stem} for {where} as {queued}, but {problem}")
             return True
         self._show_info(
-            f"Queued {template.stem}{detail} for {where} at {format_utc(utc_time)} UTC "
-            f"as {queued.name}"
+            f"Queued {template.stem}{detail} for {where} at {format_utc(utc_time)} UTC as {queued}"
         )
         return True
+
+    def _on_rejected(self, path: Path) -> None:
+        """An animation lost its approval or got a deletion mark: its prompts leave the queue."""
+        self._withdraw_failed = False
+        try:
+            withdraw(path, self._queue_dir)
+        except OSError as error:
+            self._withdraw_failed = True
+            self._show_error(
+                f"Cannot take the prompt of {path.name} out of the queue: {error.strerror or error}"
+            )
+        if self._animation is not None and self._animation.path == path:
+            self._update_marks()
 
     def approve_and_add_random(self) -> SOutcome:
         """S: approve the animation (never un-approve), then Add a prompt for its season.
@@ -1969,7 +2031,8 @@ class MainWindow(QMainWindow):
         The season at the animation's airport comes from ``weather_time`` in the frame's
         ``scene.json``; the prompt is a random one of the templates for that season,
         without rain outside winter (see ``season_prompts``). Without a weather time, or
-        without a template for the season, it only approves.
+        without a template for the season, it only approves. An animation that was approved
+        and has a prompt gets no other one.
 
         Does nothing while the selected animation is still loading, so the prompt can
         never go to a frame of the animation shown before. The outcome says whether the
@@ -1980,9 +2043,14 @@ class MainWindow(QMainWindow):
             return SOutcome(approved=False, queued=False)
         if self.animations.selected_animation() != self._animation.path:
             return SOutcome(approved=False, queued=False)
+        path = self._animation.path
+        was_approved = self.animations.is_approved(path)
         if not self.animations.approve_selected():
             return SOutcome(approved=False, queued=False)
         only_approved = SOutcome(approved=True, queued=False)
+        if was_approved and prompt_marks(path):
+            self._show_info(f"{path.name} is approved and has a prompt already")
+            return only_approved
         prompts = self.master.prompts()
         if not prompts:
             folder = self._prompt_folder()
@@ -1996,12 +2064,12 @@ class MainWindow(QMainWindow):
         if weather_time is None:
             self._show_error(f"Approved; no prompt added: {why}")
             return only_approved
-        season = season_of(weather_time.month, airport_code(self._animation.name))
-        candidates = season_prompts(prompts, season)
-        if not candidates:
+        name = self._animation.name
+        template, season = pick_season_prompt(name, weather_time, prompts, self._rng)
+        if template is None:
             self._show_error(f"Approved; no prompt for {season} in {self._prompt_folder()}")
             return only_approved
-        self.master.select_prompt(self._rng.choice(candidates))
+        self.master.select_prompt(template)
         return SOutcome(approved=True, queued=self.add_prompt(f" ({season})"))
 
     def approve_add_and_next(self) -> None:
@@ -2136,8 +2204,10 @@ class MainWindow(QMainWindow):
     def mark_and_next(self) -> None:
         """D: mark or unmark the selected animation for deletion, then the next one."""
         if self.animations.selected_animation() is not None:
+            self._withdraw_failed = False
             self.animations.toggle_marked_selected()
-            self.animations.select_next(1)
+            if not self._withdraw_failed:  # else the message would be gone at once
+                self.animations.select_next(1)
 
     def toggle_tag(self, tag: int | None) -> None:
         """1 to 9: give the image shown a tag or take it away again; 0 (``None``): take all
@@ -2382,6 +2452,9 @@ class MainWindow(QMainWindow):
         self._cycle_timer.stop()
         if self._keypoints_dialog is not None:
             self._keypoints_dialog.close()
+        if self._auto_approve_dialog is not None:
+            self._auto_approve_dialog.shutdown()
+        self.animations.shutdown()
         self._facts.shutdown()
         self._settings.setValue("geometry", self.saveGeometry())
         self._settings.setValue("splitter", self.splitter.saveState())

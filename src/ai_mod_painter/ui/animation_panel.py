@@ -1,4 +1,4 @@
-"""Left panel: root folder path, Reload / Photo / Delete Selected, the models folder and
+"""Left panel: root folder path, Reload / Auto Approve / Delete Selected, the models folder and
 Show Keypoints, the filter, the animations, the pager.
 
 Animations are listed 100 per page. Each row has a thumbs-up icon (approve: the row
@@ -6,13 +6,17 @@ turns green and ``ai-mod-config.json`` is written into the animation folder) and
 last item, a trash icon (mark for deletion: the row turns red, nothing is deleted until
 Delete Selected). Rows are gray otherwise (``gray_animations``: what Alt+S goes
 through). Both icons are switches and the last one wins: marking an approved row takes
-the approval back, approving a marked row removes the mark. Deletion marks are kept in
-memory only. Left of the icons stand the tags of the animation's image (keys 1 to 9, see
-``core/tags.py``); the more there are, the shorter is the name. Left of them stands a filled **K**
-when a keypoint was changed by hand in any frame of the animation (``core/manual_keypoints.py``).
+the approval back, approving a marked row removes the mark. Both decisions are kept in that file.
+``ReviewLoader`` reads those of all animations after a folder is opened or reloaded; until then
+Delete Selected is off. ``rejected`` tells that an animation lost its approval or got a mark, so
+that its prompt can be taken out of the queue.
 
-Photo is a toggle (off at every start): while it is on, the main window shows the
-first frame with a processed photo of every animation it opens.
+Left of the icons stand the tags of the animation's image (keys 1 to 9, see ``core/tags.py``);
+the more there are, the shorter is the name. Left of them stands a filled **K** when a keypoint
+was changed by hand in any frame of the animation (``core/manual_keypoints.py``).
+
+Auto Approve asks for the dialog that decides about all gray animations listed, on every page
+(``auto_approve_dialog.py``).
 
 Filter, next to Show rectangle, asks for the dialog that picks which animations are listed
 (``filter_dialog.py``); its funnel is full while a filter is on. The panel only gets a function
@@ -23,9 +27,10 @@ row stays when its new tags no longer fit.
 The models folder (the aircraft models with their keypoint files) has its own path box
 and **…** button. Show Keypoints is a toggle (off at every start): while it is on, the
 main window draws the keypoints of the aircraft in the frame. The **…** next to it asks for
-the dialog that picks which ones and makes polygons of them (``keypoints_dialog.py``). Show
-rectangle above it is a toggle of its own (off at every start too): a rectangle around the
-keypoints of each aircraft, with or without the keypoints themselves.
+the dialog that picks which ones and makes polygons and tic tacs
+of them (``keypoints_dialog.py``). Show rectangle above it is a toggle of its own (off at every
+start too): a rectangle around the keypoints of each aircraft, with or without the keypoints
+themselves.
 
 The pager under the list shows ``‹ [2] / 151 · 15007 animations ›``: the page number is a
 field. A number and Enter jump to that page; Esc, a number outside the pages or leaving
@@ -34,7 +39,7 @@ the field put the current page back. Afterwards the focus goes to the list.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -70,8 +75,9 @@ from PySide6.QtWidgets import (
 
 from ai_mod_painter.core.library import PAGE_SIZE, list_animations, page, page_count
 from ai_mod_painter.core.manual_keypoints import has_changes
-from ai_mod_painter.core.review import read_approved, write_approved
+from ai_mod_painter.core.review import Review, read_review, write_review
 from ai_mod_painter.core.tags import Tags, TagsError, animation_tags, clear_tags, toggle_tag
+from ai_mod_painter.ui.review_loader import ReviewLoader
 
 PATH_ROLE = Qt.ItemDataRole.UserRole + 1
 APPROVED_ROLE = Qt.ItemDataRole.UserRole + 2
@@ -312,7 +318,9 @@ class AnimationPanel(QWidget):
     animation_selected = Signal(object)  # Path
     reload_clicked = Signal()
     delete_clicked = Signal()
-    photo_toggled = Signal(bool)
+    auto_approve_clicked = Signal()
+    rejected = Signal(object)  # Path
+    reviews_loaded = Signal()
     models_folder_changed = Signal(object)  # Path or None
     keypoints_toggled = Signal(bool)
     select_keypoints_clicked = Signal()
@@ -330,7 +338,11 @@ class AnimationPanel(QWidget):
         self._fits: Callable[[Path], bool] | None = None
         self._waiting_for: Path | None = None
         """The animation selected when the filter was set, until ``refilter``."""
+        self._approved: set[Path] = set()
         self._marked: set[Path] = set()
+        """What is known of the decisions; of all animations once ``are_reviews_loaded``."""
+        self._reviews = ReviewLoader(self)
+        self._reviews.finished.connect(self._on_reviews_loaded)
         self._page = 0
 
         self._path = QLineEdit()
@@ -348,16 +360,14 @@ class AnimationPanel(QWidget):
         path_row.addWidget(self._browse)
 
         self.reload_button = QPushButton("Reload")
-        self.reload_button.setToolTip(
-            "List the folder again, clear the deletion marks and go to page 1"
-        )
+        self.reload_button.setToolTip("List the folder again and go to page 1")
         self.reload_button.clicked.connect(self.reload_clicked)
-        self.photo_button = QPushButton("Photo")
-        self.photo_button.setCheckable(True)
-        self.photo_button.setToolTip(
-            "While pressed, every animation opens at its first frame with render-photo.png"
+        self.auto_approve_button = QPushButton("Auto Approve")
+        self.auto_approve_button.setToolTip(
+            "Approve the gray animations whose aircraft are well inside the image,\n"
+            "and mark the others for deletion"
         )
-        self.photo_button.toggled.connect(self.photo_toggled)
+        self.auto_approve_button.clicked.connect(self.auto_approve_clicked)
         self.delete_button = QPushButton("Delete Selected")
         self.delete_button.setToolTip("Permanently delete the animations marked with the trash")
         self.delete_button.clicked.connect(self.delete_clicked)
@@ -365,7 +375,7 @@ class AnimationPanel(QWidget):
         button_row = QHBoxLayout()
         button_row.setSpacing(4)
         button_row.addWidget(self.reload_button)
-        button_row.addWidget(self.photo_button)
+        button_row.addWidget(self.auto_approve_button)
         button_row.addWidget(self.delete_button)
 
         self._models_path = QLineEdit()
@@ -420,7 +430,7 @@ class AnimationPanel(QWidget):
         self.reset_keypoints_button.clicked.connect(self.reset_keypoints_clicked)
         self.select_keypoints_button = QPushButton("…")
         self.select_keypoints_button.setToolTip(
-            "Choose which keypoints are drawn and make polygons of them"
+            "Choose which keypoints are drawn and make polygons and tic tacs of them"
         )
         self.select_keypoints_button.setFixedWidth(50)
         self.select_keypoints_button.clicked.connect(self.select_keypoints_clicked)
@@ -516,9 +526,6 @@ class AnimationPanel(QWidget):
         item = self._item_of(path)
         return item is not None and bool(item.data(APPROVED_ROLE))
 
-    def is_photo_on(self) -> bool:
-        return self.photo_button.isChecked()
-
     def set_overlays(self, keypoints: bool, rectangle: bool, enabled: bool) -> None:
         """Press or release Show Keypoints and Show rectangle without telling anybody.
 
@@ -559,6 +566,14 @@ class AnimationPanel(QWidget):
         """The gray rows of this page, top first (what Alt+S goes through)."""
         return [path for path in self.visible_animations() if self.is_gray(path)]
 
+    def are_reviews_loaded(self) -> bool:
+        """Whether the decisions about the animations of every page are known."""
+        return not self._reviews.is_loading()
+
+    def undecided_animations(self) -> list[Path]:
+        """The gray animations on all pages, in list order (what Auto Approve goes through)."""
+        return [p for p in self._animations if p not in self._approved and p not in self._marked]
+
     def has_next_page(self) -> bool:
         return self._page < self.page_total() - 1
 
@@ -590,7 +605,9 @@ class AnimationPanel(QWidget):
         self._all = animations
         self._animations = [] if self._fits is not None else animations  # until ``refilter``
         self._waiting_for = None
+        self._approved.clear()
         self._marked.clear()
+        self._reviews.load(animations)
         self._page = 0
         self._fill()
         self.root_opened.emit(root)
@@ -674,9 +691,10 @@ class AnimationPanel(QWidget):
     # --- reload ------------------------------------------------------------------------
 
     def reload_root(self, refilter: bool = True) -> None:
-        """Ctrl+R: list the root again (new animations), keeping the page, selection and marks.
+        """Ctrl+R: list the root again (new animations), keeping the page and selection.
 
-        Without ``refilter`` a filtered list only loses the animations that are gone.
+        Without ``refilter`` a filtered list only loses the animations that are gone, and the
+        decisions are not read again.
         """
         if self._root is None:
             return
@@ -692,12 +710,15 @@ class AnimationPanel(QWidget):
             self._animations = self._filtered()
         else:
             self._animations = [p for p in self._animations if p in there]
+        self._approved &= there
         self._marked &= there
+        if refilter:
+            self._reviews.load(self._all)
         self._page = min(page_index, self.page_total() - 1)
         self._fill(select=current)
 
     def reload_all(self) -> None:
-        """The Reload button: list the root again, clear the marks, go to page 1."""
+        """The Reload button: list the root again and go to page 1."""
         if self._root is None:
             return
         current = self.selected_animation()
@@ -707,7 +728,10 @@ class AnimationPanel(QWidget):
             self.error.emit(f"Cannot open {self._root}: {error.strerror or error}")
             return
         self._animations = self._filtered()
-        self._marked.clear()
+        there = set(self._all)
+        self._approved &= there
+        self._marked &= there
+        self._reviews.load(self._all)
         self._page = 0
         self._fill(select=current)
 
@@ -749,10 +773,8 @@ class AnimationPanel(QWidget):
         if item is None:
             return
         approved = not bool(item.data(APPROVED_ROLE))
-        if not self._write_approval(item, approved):
-            return
-        if approved:
-            self._set_marked(path, False)
+        if self._write_review(path, Review(approved=approved)) and not approved:
+            self.rejected.emit(path)
 
     def approve(self, path: Path) -> bool:
         """S: approve (never take an approval back) and remove a deletion mark.
@@ -764,20 +786,25 @@ class AnimationPanel(QWidget):
         item = self._item_of(path)
         if item is None:
             return False
-        if not bool(item.data(APPROVED_ROLE)) and not self._write_approval(item, True):
-            return False
-        self._set_marked(path, False)
-        return True
+        return bool(item.data(APPROVED_ROLE)) or self._write_review(path, Review(approved=True))
 
     def toggle_marked(self, path: Path) -> None:
         """Trash / D: mark or unmark for deletion; marking takes an approval back."""
         path = Path(path)
         marked = not self.is_marked(path)
-        item = self._item_of(path)
-        if marked and item is not None and bool(item.data(APPROVED_ROLE)):
-            if not self._write_approval(item, False):
-                return
-        self._set_marked(path, marked)
+        if self._write_review(path, Review(marked=marked)) and marked:
+            self.rejected.emit(path)
+
+    def show_reviews(self, reviews: Mapping[Path, Review]) -> None:
+        """Take over decisions that are stored already (by Auto Approve)."""
+        for path, review in reviews.items():
+            self._remember(path, review)
+        for row in range(self._list.count()):
+            item = self._list.item(row)
+            review = reviews.get(item.data(PATH_ROLE))
+            if review is not None:
+                self._show_review(item, review)
+        self._update_buttons()
 
     def toggle_tag(self, frame_folder: Path, tag: int | None) -> Tags | None:
         """0 to 9: switch a tag of the image in a frame folder (``None``: take all away).
@@ -839,15 +866,40 @@ class AnimationPanel(QWidget):
 
     # --- internals ---------------------------------------------------------------------
 
-    def _write_approval(self, item: QListWidgetItem, approved: bool) -> bool:
-        path = item.data(PATH_ROLE)
+    def _write_review(self, path: Path, review: Review) -> bool:
         try:
-            write_approved(path, approved)
+            write_review(path, review)
         except OSError as error:
-            self.error.emit(f"Cannot write the approval of {path.name}: {error.strerror or error}")
+            self.error.emit(f"Cannot write the decision on {path.name}: {error.strerror or error}")
             return False
-        item.setData(APPROVED_ROLE, approved)
+        self._remember(path, review)
+        item = self._item_of(path)
+        if item is not None:
+            self._show_review(item, review)
+        self._update_buttons()
         return True
+
+    def _remember(self, path: Path, review: Review) -> None:
+        self._reviews.changed(path, review)
+        for known, value in ((self._approved, review.approved), (self._marked, review.marked)):
+            if value:
+                known.add(path)
+            else:
+                known.discard(path)
+
+    @staticmethod
+    def _show_review(item: QListWidgetItem, review: Review) -> None:
+        item.setData(APPROVED_ROLE, review.approved)
+        item.setData(MARKED_ROLE, review.marked)
+
+    def _on_reviews_loaded(self, reviews: dict[Path, Review]) -> None:
+        self._approved = {path for path, review in reviews.items() if review.approved}
+        self._marked = {path for path, review in reviews.items() if review.marked}
+        self._update_buttons()
+        self.reviews_loaded.emit()
+
+    def shutdown(self) -> None:
+        self._reviews.shutdown()
 
     def _item_of(self, path: Path) -> QListWidgetItem | None:
         for row in range(self._list.count()):
@@ -855,17 +907,6 @@ class AnimationPanel(QWidget):
             if item.data(PATH_ROLE) == Path(path):
                 return item
         return None
-
-    def _set_marked(self, path: Path, marked: bool) -> None:
-        path = Path(path)
-        if marked:
-            self._marked.add(path)
-        else:
-            self._marked.discard(path)
-        item = self._item_of(path)
-        if item is not None:
-            item.setData(MARKED_ROLE, marked)
-        self._update_buttons()
 
     def _on_approve_clicked(self, index: QModelIndex) -> None:
         item = self._list.item(index.row())
@@ -891,16 +932,16 @@ class AnimationPanel(QWidget):
         self._list.clear()
         paths = page(self._animations, self._page, PAGE_SIZE)
         with ThreadPoolExecutor(READERS) as readers:
-            approvals = readers.map(read_approved, paths)
+            reviews = readers.map(read_review, paths)
             tagged = readers.map(animation_tags, paths)
             changes = readers.map(has_changes, paths)
-        for path, approved, tags, changed in zip(paths, approvals, tagged, changes, strict=True):
+        for path, review, tags, changed in zip(paths, reviews, tagged, changes, strict=True):
+            self._remember(path, review)
             item = QListWidgetItem(path.name)
             item.setData(PATH_ROLE, path)
-            item.setData(APPROVED_ROLE, approved)
+            self._show_review(item, review)
             item.setData(TAGS_ROLE, tags)
             item.setData(KEYPOINTS_ROLE, changed)
-            item.setData(MARKED_ROLE, path in self._marked)
             item.setToolTip(str(path))
             self._list.addItem(item)
             if select is not None and path == select:
@@ -940,7 +981,8 @@ class AnimationPanel(QWidget):
     def _update_buttons(self) -> None:
         self.reload_button.setEnabled(self._root is not None)
         self.filter_button.setEnabled(self._root is not None)
-        count = len(self.marked_animations())
+        self.auto_approve_button.setEnabled(self._root is not None)
+        count = len(self.marked_animations()) if self.are_reviews_loaded() else 0
         self.delete_button.setEnabled(count > 0)
         self.delete_button.setText(f"Delete Selected ({count})" if count else "Delete Selected")
 

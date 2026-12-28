@@ -8,11 +8,16 @@ rewritten::
     {
       "approved": true,
       "approved_changed_at": "2026-11-24T06:35:12+01:00",
+      "marked_for_deletion": false,
+      "marked_changed_at": "2026-11-24T06:35:12+01:00",
       "prompts": [
         {"prompt": "convert_autumn.md", "frame": "frame3",
          "queued_at": "2026-11-24T06:36:40+01:00", "queue_file": "3f9a0c1d2e4b5a67.md"}
       ]
     }
+
+An animation is approved or marked for deletion, never both. A prompt taken out of the queue
+again gets ``removed_at`` and stays in the list.
 
 Times are local ISO 8601 with the UTC offset, to the second.
 """
@@ -25,11 +30,23 @@ import shutil
 import stat
 from datetime import datetime
 from pathlib import Path
+from typing import NamedTuple
 
 CONFIG_NAME = "ai-mod-config.json"
 APPROVED_KEY = "approved"
 APPROVED_CHANGED_KEY = "approved_changed_at"
+MARKED_KEY = "marked_for_deletion"
+MARKED_CHANGED_KEY = "marked_changed_at"
 PROMPTS_KEY = "prompts"
+REMOVED_KEY = "removed_at"
+
+
+class Review(NamedTuple):
+    """The decision about an animation: a green row, a red one, or neither (gray)."""
+
+    approved: bool = False
+    marked: bool = False
+    """For deletion."""
 
 
 def timestamp(now: datetime | None = None) -> str:
@@ -52,19 +69,32 @@ def _write_config(folder: Path, config: dict) -> None:
     os.replace(temp, folder / CONFIG_NAME)
 
 
+def read_review(folder: Path) -> Review:
+    """The decision about an animation; neither without a usable config file."""
+    config = _read_config(folder)
+    approved = config.get(APPROVED_KEY) is True
+    return Review(approved, not approved and config.get(MARKED_KEY) is True)
+
+
 def read_approved(folder: Path) -> bool:
     """``True`` only when the config file exists and says ``"approved": true``."""
-    return _read_config(folder).get(APPROVED_KEY) is True
+    return read_review(folder).approved
 
 
-def write_approved(folder: Path, approved: bool, now: datetime | None = None) -> None:
-    """Store the approval and the time of the change, atomically.
+def write_review(folder: Path, review: Review, now: datetime | None = None) -> None:
+    """Store the decision, atomically, with the time of what changed.
 
-    Raises ``OSError`` when it cannot be written.
+    What was never set and is not set now is not written. Raises ``OSError`` when it cannot be
+    written.
     """
     config = _read_config(folder)
-    config[APPROVED_KEY] = approved
-    config[APPROVED_CHANGED_KEY] = timestamp(now)
+    for key, changed_key, value in (
+        (APPROVED_KEY, APPROVED_CHANGED_KEY, review.approved),
+        (MARKED_KEY, MARKED_CHANGED_KEY, review.marked),
+    ):
+        if (config.get(key) is True) != value:
+            config[key] = value
+            config[changed_key] = timestamp(now)
     _write_config(folder, config)
 
 
@@ -90,22 +120,44 @@ def append_prompt_record(
     _write_config(folder, config)
 
 
+def _queued_records(config: dict) -> list[dict]:
+    """The entries of ``prompts`` that were not removed again. Broken entries are skipped."""
+    records = config.get(PROMPTS_KEY)
+    if not isinstance(records, list):
+        return []
+    return [r for r in records if isinstance(r, dict) and not r.get(REMOVED_KEY)]
+
+
 def prompt_marks(folder: Path) -> dict[str, str]:
     """Frame name -> prompt file name of the last ``prompts`` entry for that frame.
 
-    The log is in time order, so the last entry wins. Broken entries are skipped.
+    The log is in time order, so the last entry wins. Removed prompts do not count.
     """
-    records = _read_config(folder).get(PROMPTS_KEY)
     marks: dict[str, str] = {}
-    if not isinstance(records, list):
-        return marks
-    for record in records:
-        if not isinstance(record, dict):
-            continue
+    for record in _queued_records(_read_config(folder)):
         frame, prompt = record.get("frame"), record.get("prompt")
         if isinstance(frame, str) and isinstance(prompt, str):
             marks[frame] = prompt
     return marks
+
+
+def queued_files(folder: Path) -> list[str]:
+    """The names of the queue files of the prompts that were not removed, each once."""
+    names = [r.get("queue_file") for r in _queued_records(_read_config(folder))]
+    return list(dict.fromkeys(n for n in names if isinstance(n, str) and Path(n).name == n))
+
+
+def mark_prompts_removed(folder: Path, now: datetime | None = None) -> None:
+    """Add ``removed_at`` to every prompt that has none; they stay as a history.
+
+    Raises ``OSError`` when it cannot be written.
+    """
+    config = _read_config(folder)
+    records = _queued_records(config)
+    for record in records:
+        record[REMOVED_KEY] = timestamp(now)
+    if records:
+        _write_config(folder, config)
 
 
 def _retry_writable(function, path, error: BaseException) -> None:

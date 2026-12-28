@@ -4,12 +4,14 @@ import json
 
 import pytest
 
-from ai_mod_painter.core.keypoint_polygons import KeypointPolygon
+from ai_mod_painter.core.keypoint_polygons import KeypointPolygon, TicTac
 from ai_mod_painter.core.keypoint_sets import KeypointSet, dump_sets, load_sets
 
 WING = KeypointPolygon(("B", "A", "C"), "#FF102030", "#4D405060")
 TAIL = KeypointPolygon((), "#80FFFFFF", "#00000000")
-FULL = KeypointSet(frozenset({"NOSE", "Å"}), (WING, TAIL))
+FULL = KeypointSet(
+    frozenset({"NOSE", "Å"}), (WING, TicTac(("FRONT",), "#FF102030", "#4D405060"), TAIL)
+)
 
 
 @pytest.mark.parametrize(

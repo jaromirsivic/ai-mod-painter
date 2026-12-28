@@ -251,6 +251,7 @@ def test_delete_selected_leaves_the_marked_ones_the_filter_hides(qtbot, window, 
         lambda *a: asked.append(a[2]) or QMessageBox.StandardButton.Yes,
     )
     window.open_root(root)
+    qtbot.waitUntil(window.animations.are_reviews_loaded, timeout=5000)
     for name in NAMES[1:4]:
         window.animations.toggle_marked(root / name)
     use(qtbot, window, airports("LKPR"))

@@ -9,12 +9,14 @@ import pytest
 
 from ai_mod_painter.core.review import (
     CONFIG_NAME,
+    Review,
     append_prompt_record,
     delete_folder,
     prompt_marks,
     read_approved,
+    read_review,
     timestamp,
-    write_approved,
+    write_review,
 )
 
 NOW = datetime(2026, 11, 24, 6, 35, 12, 345000)
@@ -36,7 +38,7 @@ def read(folder):
 
 def test_write_and_read_back_with_the_time_keeping_other_keys(tmp_path):
     (tmp_path / CONFIG_NAME).write_text('{"note": "keep me"}', encoding="utf-8")
-    write_approved(tmp_path, True, now=NOW)
+    write_review(tmp_path, Review(approved=True), now=NOW)
     assert read_approved(tmp_path)
     assert read(tmp_path) == {
         "note": "keep me",
@@ -45,10 +47,28 @@ def test_write_and_read_back_with_the_time_keeping_other_keys(tmp_path):
     }
 
     later = NOW + timedelta(minutes=5)
-    write_approved(tmp_path, False, now=later)
+    write_review(tmp_path, Review(approved=False), now=later)
     assert not read_approved(tmp_path)
     assert read(tmp_path)["approved_changed_at"] == timestamp(later)
     assert sorted(p.name for p in tmp_path.iterdir()) == [CONFIG_NAME]  # no temp file left
+
+
+def test_marked_for_deletion_is_kept_and_approved_wins(tmp_path):
+    assert read_review(tmp_path) == Review()
+    write_review(tmp_path, Review(approved=True), now=NOW)
+    later = NOW + timedelta(minutes=5)
+    write_review(tmp_path, Review(marked=True), now=later)
+    assert read_review(tmp_path) == Review(marked=True)
+    assert read(tmp_path) == {
+        "approved": False,
+        "approved_changed_at": timestamp(later),
+        "marked_for_deletion": True,
+        "marked_changed_at": timestamp(later),
+    }
+    (tmp_path / CONFIG_NAME).write_text(
+        '{"approved": true, "marked_for_deletion": true}', encoding="utf-8"
+    )
+    assert read_review(tmp_path) == Review(approved=True)
 
 
 def test_timestamp_is_local_iso_with_offset_to_the_second():
@@ -58,7 +78,7 @@ def test_timestamp_is_local_iso_with_offset_to_the_second():
 
 
 def test_prompt_records_are_appended(tmp_path):
-    write_approved(tmp_path, True, now=NOW)
+    write_review(tmp_path, Review(approved=True), now=NOW)
     append_prompt_record(tmp_path, "convert_autumn.md", "frame3", "aaaa.md", now=NOW)
     append_prompt_record(tmp_path, "convert_winter.md", "frame0", "bbbb.md", now=NOW)
     data = read(tmp_path)
@@ -97,7 +117,7 @@ def test_prompt_marks_skip_broken_entries(tmp_path):
 
 def test_write_into_a_missing_folder_raises(tmp_path):
     with pytest.raises(OSError):
-        write_approved(tmp_path / "missing", True)
+        write_review(tmp_path / "missing", Review(approved=True))
 
 
 def test_delete_folder_removes_everything_also_read_only_files(tmp_path):

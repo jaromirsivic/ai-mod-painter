@@ -55,7 +55,7 @@ command.
 
 | Where | What |
 |---|---|
-| Left panel | A path box and a **…** button to choose the folder. Animations are listed 100 per page, with **‹ ›** to change pages; the page number between them is a field: type a page and press Enter to jump there (Esc puts the current page back). Rows are gray; the **thumbs-up** near the end of a row approves the animation (green row, `ai-mod-config.json` is written; click again to take it back), the **trash**, the last icon, marks it for deletion (red row, nothing is deleted yet). Left of them stand the **tags** of the image, when it has any (see [Tags](#tags)), and left of those a filled **K** when a keypoint was changed by hand in any of its frames (see [Changing keypoints by hand](#changing-keypoints-by-hand)). The last one wins: marking an approved row takes the approval back, approving a marked row removes the mark. **Reload** lists the folder again, clears the deletion marks and goes to page 1. **Photo** is a toggle, off at every start: while it is pressed, every animation you open (click or ↑ / ↓) starts at its first frame with `render-photo.png`, and pressing it jumps there in the open animation too. **Delete Selected** asks once more and then deletes the marked animation folders **permanently** (no Recycle Bin). Below them, a second path box with **…** holds the folder with the aircraft models (remembered), and **Show Keypoints** draws the keypoints of the aircraft in the frame and lets you change them (**R** next to it takes the changes back, the **…** picks which ones are drawn and makes polygons of them), and **Show rectangle** a rectangle around each aircraft (see [Keypoints](#keypoints)). **Filter** picks which animations are listed (see [Filter](#filter)). |
+| Left panel | A path box and a **…** button to choose the folder. Animations are listed 100 per page, with **‹ ›** to change pages; the page number between them is a field: type a page and press Enter to jump there (Esc puts the current page back). Rows are gray; the **thumbs-up** near the end of a row approves the animation (green row, `ai-mod-config.json` is written; click again to take it back), the **trash**, the last icon, marks it for deletion (red row, stored in the same file, nothing is deleted yet). Left of them stand the **tags** of the image, when it has any (see [Tags](#tags)), and left of those a filled **K** when a keypoint was changed by hand in any of its frames (see [Changing keypoints by hand](#changing-keypoints-by-hand)). The last one wins: marking an approved row takes the approval back, approving a marked row removes the mark. An animation that loses its approval or gets a mark also loses its prompt in the queue (see [Prompt queue](#prompt-queue)). **Reload** lists the folder again and goes to page 1. **Auto Approve** approves the gray animations whose aircraft are well inside the image and marks the others for deletion (see [Auto Approve](#auto-approve)). **Delete Selected** asks once more and then deletes the marked animation folders **permanently** (no Recycle Bin). It is off until the marks of all pages are read, which takes some seconds in a folder with thousands of animations. Below them, a second path box with **…** holds the folder with the aircraft models (remembered), and **Show Keypoints** draws the keypoints of the aircraft in the frame and lets you change them (**R** next to it takes the changes back, the **…** picks which ones are drawn and makes polygons and tic tacs of them), and **Show rectangle** a rectangle around each aircraft (see [Keypoints](#keypoints)). **Filter** picks which animations are listed (see [Filter](#filter)). |
 | Bar above the image | **◧ / ◨** show or hide the side panels. **▶ / ■** plays the frames in a loop at 10 fps until Stop. The slider (up to 400 px wide) and its label show the current frame; a short colored line above a frame means a prompt was queued for it. The keypoint slider under it picks the frame whose keypoints are drawn (see Keypoints). The checkbox with two sliders simulates a focused camera (see [Camera focus](#camera-focus)). **F1** to **F5** zoom to an aircraft, **F6** to all of them (see [Zoom to an aircraft](#zoom-to-an-aircraft)). On the right, the prompt combo and **Add** put a prompt into the queue (see below). |
 | Image | Mouse wheel zooms (1/64×–64×) around the cursor, also in the gray area around the image. Drag with the left or middle button to pan, also beside the image (with Show Keypoints on only the middle one, see [Changing keypoints by hand](#changing-keypoints-by-hand)); F brings all of it back to the middle. |
 | Right panel | Layers, with the top row drawn on top. The combo next to the title shows **Default**, **Custom** or **Cycle** (see below). Drag a row to reorder. The **eye** shows or hides a layer, and **R** draws its opaque pixels red with their alpha kept, which works as a mask. Rows dim when the layer is missing from the current frame. **Mask (M)** at the right end of the title row fills every aircraft with a color of its own; its arrow picks **Mask 2**, which blinks (see [Aircraft mask](#aircraft-mask)). When the images of the animation are not all the same size (every image of every frame is compared), the whole panel turns dark red and its bottom line lists the sizes. |
@@ -75,10 +75,8 @@ Defaults and rules:
 - **Cycle:** shows the render and the photo by turns, see [Cycle](#cycle).
 - **Canvas size:** the bottom-most layer present in a frame gives the size. Other
   layers are stretched to it.
-- **Switching animations:** playback keeps running. With **Photo** pressed the
-  animation starts at its first frame with `render-photo.png`; otherwise (or without
-  such a frame) the frame number stays when the new animation has that many frames,
-  else it starts at the first frame. Ctrl+R and Reload keep the current frame.
+- **Switching animations:** playback keeps running. The frame number stays when the new
+  animation has that many frames, else it starts at the first frame. Ctrl+R and Reload keep the current frame.
 - **Distance from the camera:** when the frame shown has `render.z.png`, the status line
   adds the distance of the point under the cursor from the camera centre, in metres with
   two decimals (`0,0  #6E8FB4FF  distance 2177.29 m from camera`), whether the layer is
@@ -131,7 +129,13 @@ holds the last prompt queued for that animation. Every Add is also recorded in t
 review log. A frame without a `weather_time` (no `scene.json`, or a sun that was not
 drawn at random) gets no prompt: Add and S say why and queue nothing. Another
 program processes the queue and moves each finished file to `prompt_queue/processed`;
-the app only fills `to_process`.
+the app only works with `to_process`.
+
+An animation that is no longer approved (the thumbs-up again) or gets a deletion mark (**D**, the
+trash, Auto Approve, and Delete Selected before it deletes) loses its prompts: their files leave
+`to_process`, also those added with **Add**, and `prompt.md` is deleted. **S** queues a new one. A prompt
+already processed stays, and so does its `render-photo.png`. One that is being processed at that
+moment is not stopped.
 
 Each template has a color, shown as a square in the combo: the templates in
 alphabetical order take red, orange, yellow, green, cyan, blue and magenta (the Watch Me
@@ -181,11 +185,16 @@ lie at the same place (a twin-engine aircraft has `MOTOR_0` and `MOTOR_1` in one
 that point goes only when all of them are unticked. The rectangle and the mask always use all
 points.
 
+The icon next to a name tells what it is: a small dot for a point, a ball for a sphere. **Aircraft**
+above the names picks a model (by the name of its folder) and grays out the names it does not have,
+with their ticks as they are; **All** and **None** leave these alone. It only helps in this window:
+it changes nothing in the image and starts with **All** again next time.
+
 The right side of that window makes **polygons** of the keypoints, for example a wing:
 
-- **New** starts a polygon, and the **+** next to a name adds that point to the one chosen in the
-  list (without any it starts one). Its lines go through the points in their order and from the
-  last one back to the first; **▲**, **▼** and **Remove** change them.
+- **New** and **Polygon** start one, and the **+** next to a name adds that point to the one chosen
+  in the list (without any it starts one). Its lines go through the points in their order and from
+  the last one back to the first; **▲**, **▼** and **Remove** change them.
 - **Line…** and **Fill…** pick the color of the lines and of the area with its transparency (the
   alpha channel). The picture follows while you pick; Cancel takes the color back.
 - They are drawn while Show Keypoints is on, on every aircraft, over the image and under the
@@ -193,15 +202,28 @@ The right side of that window makes **polygons** of the keypoints, for example a
 - A point the model does not have is left out and its neighbours are joined. The aircraft does
   not hide a polygon. What lies behind the camera is cut off.
 
+It also makes **tic tacs**: one outline around two spheres, for example an engine from
+`MOTORSPHERE_0` and `MOTORSPHERE_BACK_0`. It has the outer arcs of both and the two lines that touch
+both, and nothing inside.
+
+- **New** and **Tic tac** start one. While a tic tac is chosen, only the spheres are listed on the
+  left, and **+** adds exactly two of them. A click on the chosen row chooses none and lists all
+  names again.
+- **Line…** and **Fill…** are those of the polygons. It is drawn like a polygon, also when its
+  spheres are not ticked.
+- A sphere in at least one tic tac is not drawn itself, but keeps its name in the tooltip. On an
+  aircraft that lacks one of the two spheres, or while one reaches behind the camera, there is no
+  tic tac and the ticked sphere is drawn as usual.
+
 They are saved at every change like the ticks.
 
-The row on top keeps the ticks and the polygons with their colors under a name:
+The row on top keeps the ticks and the polygons and tic tacs with their colors under a name:
 
 - **Save as…** asks for the name, and before it replaces a saved one.
-- Choosing a name in the list shows it at once. When the current ticks and polygons are not saved
+- Choosing a name in the list shows it at once. When the current ticks and shapes are not saved
   under any name, it asks first, because they would be lost.
 - The list shows the name of the saved keypoints equal to the current ones, and none after a change.
-- **Delete** asks and removes the name; the current ticks and polygons stay.
+- **Delete** asks and removes the name; the current ticks and shapes stay.
 
 The window does not block the application: move it aside and read the names of the points in the
 image, or go to another frame.
@@ -259,9 +281,9 @@ longer moves the image then; the middle one still does.
 
 - Only the points drawn can be changed, and only while the keypoint slider is on the frame shown
   and nothing is playing. In [Cycle](#cycle) only in a pause with the points on screen.
-- Polygons, the label and Show rectangle follow a changed point. The circle of an engine
-  (`MOTORSPHERE_0`) goes with its point (`MOTOR_0`) and keeps its size. The filter, F1 to F6 and the
-  mask still use the computed points.
+- Polygons, tic tacs, the label and Show rectangle follow a changed point. Both circles of an engine
+  (`MOTORSPHERE_0` and `MOTORSPHERE_BACK_0`) move by as much as its point (`MOTOR_0`) and keep their
+  size; they do not turn. The filter, F1 to F6 and the mask still use the computed points.
 - A point outside the image is red, whatever its visibility.
 - A changed point, moved or with its visibility set, blinks until it is reset: half a second
   in its color, half a second in violet. All of them blink together.
@@ -404,6 +426,8 @@ It shows one image alone, again and again, longer without the keypoints:
 {
   "approved": true,
   "approved_changed_at": "2026-11-24T06:35:12+01:00",
+  "marked_for_deletion": false,
+  "marked_changed_at": "2026-11-24T06:35:12+01:00",
   "prompts": [
     {"prompt": "convert_autumn.md", "frame": "frame3",
      "queued_at": "2026-11-24T06:36:40+01:00", "queue_file": "3f9a0c1d2e4b5a67.md"}
@@ -411,8 +435,35 @@ It shows one image alone, again and again, longer without the keypoints:
 }
 ```
 
-`approved_changed_at` changes with every approve and un-approve; `prompts` gets one
-entry per Add. Other keys in the file are kept.
+`approved_changed_at` changes with every approve and un-approve, `marked_changed_at` with every
+deletion mark set or removed; what was never set is not there. `prompts` gets one entry per Add. A
+prompt taken out of the queue again stays there with the time in `removed_at`. Other keys in the
+file are kept.
+
+### Auto Approve
+
+**Auto Approve** decides about every gray animation in the list, on all pages; with a
+[filter](#filter) only about those it lets through. It needs the models folder. The dialog says how
+many there are and asks for the limits, which it remembers:
+
+| Field | Default | An aircraft does not fit when |
+|---|---|---|
+| Small aircraft up to | 256 x 256 px | its rectangle is at most that wide and high, but not entirely inside the image |
+| Overflow at most | 20 % | it is larger and more than that part of the rectangle's area is outside the image |
+| Max overflow top, right, bottom, left | 1000 px | the rectangle reaches further than that beyond this side |
+
+- The rectangle is the one **Show rectangle** draws, with the points changed by hand. Every aircraft
+  that reaches into the image must fit. One that also reaches behind the camera does not.
+- An animation is judged by its first frame with `render.png`. When it fits, it is approved and gets a
+  prompt as with **S**. Otherwise it is marked for deletion, also when no aircraft is in the image.
+  Nothing is deleted.
+- An animation that cannot be judged (no `render.png`, `scene.json` or model) stays gray.
+- The animations are not shown meanwhile. **Stop** or Esc ends it after the animation it is on; what is
+  decided by then stays. The summary names the animations without an aircraft, those approved
+  without a prompt and those not judged.
+
+Go through the list afterwards and change what you do not agree with (**D**, **S**), then press
+**Delete Selected**.
 
 ### Filter
 
@@ -501,7 +552,8 @@ uv run python -m ai_mod_painter.tagging apply --out <the folder prepare printed>
   `prompt_queue/tagging/<date and time>/`. An image it cannot compare is named with the reason.
 - `apply` checks the results of the agents and writes the tags, 4 included. An image that has a grade by then
   keeps it, and so do all other tags. `applied.json` in the same folder lists what was written, with
-  the reasons. Press **Reload** in the app to see the new tags.
+  the reasons. It can run again and again: the prompt runs it after every batch, once the results of
+  the batch are checked. Press **Reload** in the app to see the new tags.
 - `prepare --check` takes the images that already have a grade, without telling it. `apply` then
   lists the differences and writes nothing. The ten examples in `assets/tag_examples` are left out.
 
@@ -512,8 +564,8 @@ uv run python -m ai_mod_painter.tagging apply --out <the folder prepare printed>
 | Space | Play / Stop |
 | ↑ / ↓ | Previous / next animation (across pages; stops at the first and the last) |
 | ← / → or `,` / `.` | Previous / next frame (wraps around) |
-| D | Trash of the selected animation (gray or green row turns red, red turns gray), then the next animation |
-| S | Approve the selected animation (never takes an approval back), pick a random prompt for the season of the frame's `weather_time` (see [Prompt queue](#prompt-queue)) and Add it for the frame shown, then the next animation; without such a prompt, without `weather_time` or without `render.png` in the frame it only approves and moves on; while the animation is still loading it does nothing |
+| D | Trash of the selected animation (gray or green row turns red and its prompt leaves the queue, red turns gray), then the next animation |
+| S | Approve the selected animation (never takes an approval back), pick a random prompt for the season of the frame's `weather_time` (see [Prompt queue](#prompt-queue)) and Add it for the frame shown, then the next animation; without such a prompt, without `weather_time` or without `render.png` in the frame it only approves and moves on; an approved animation with a prompt gets no other one (use Add); while the animation is still loading it does nothing |
 | M | Show / hide the [aircraft mask](#aircraft-mask) |
 | C | Pause [Cycle](#cycle) / let it go on |
 | R | Asks, then takes back all manual changes of the keypoints in the frame shown (see [Changing keypoints by hand](#changing-keypoints-by-hand)) |
@@ -527,7 +579,7 @@ uv run python -m ai_mod_painter.tagging apply --out <the folder prepare printed>
 | 1 – 9 | Give the image shown this [tag](#tags); again: take it away |
 | 0 | Take all its tags away |
 | Ctrl+1 | 100 % |
-| Ctrl+R | Reload (new animations, frames, files and prompts; keeps the page and the deletion marks) |
+| Ctrl+R | Reload (new animations, frames, files and prompts; keeps the page) |
 | Ctrl+O | Open folder |
 
 The arrows, D, S, M, C, R, 0 to 9, F1 to F6, Alt+S, Ctrl+A, Ctrl+Z and Ctrl+Space work wherever the focus is in the window;
@@ -561,7 +613,7 @@ The source is in `src/ai_mod_painter`:
 
 - `core/` holds the folder model, the layer state, the Default layer preset and the phases of Cycle, the
   review file and deletion, the tags, the filter and what it knows of the animations, the prompt queue, the image size check, the keypoint
-  projection, which keypoints are hidden, those changed by hand and the polygons made of them, the camera focus, the aircraft mask, the
+  projection, which keypoints are hidden, those changed by hand and the polygons and tic tacs made of them, the camera focus, the aircraft mask, the
   compositor and the image cache.
 - `ui/` holds the widgets.
 

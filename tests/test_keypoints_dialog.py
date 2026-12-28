@@ -5,9 +5,9 @@ from dataclasses import replace
 import pytest
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QColorDialog, QInputDialog, QMessageBox
+from PySide6.QtWidgets import QColorDialog, QInputDialog, QLabel, QMessageBox
 
-from ai_mod_painter.core.keypoint_polygons import KeypointPolygon
+from ai_mod_painter.core.keypoint_polygons import KeypointPolygon, TicTac
 from ai_mod_painter.core.keypoint_sets import KeypointSet
 from ai_mod_painter.ui.keypoints_dialog import KeypointsDialog
 
@@ -112,7 +112,7 @@ def test_plus_starts_a_polygon_and_adds_in_the_order_of_the_clicks(make_polygons
 
 def test_new_starts_another_polygon_which_gets_the_points(make_polygons):
     dialog = make_polygons(WING)
-    dialog.new_button.click()
+    dialog.new_polygon_action.trigger()
     dialog.add_buttons[1].click()
     first, second = dialog.polygons()
     assert first == WING and second.points == ("WING",) and second.line != WING.line
@@ -244,7 +244,7 @@ def test_the_name_goes_with_a_change_and_comes_back_with_it(make_saved):
     assert row.combo.currentIndex() == -1 and not row.delete_button.isEnabled()
     dialog.boxes[2].click()
     assert row.combo.currentText() == "wings" and row.delete_button.isEnabled()
-    dialog.new_button.click()
+    dialog.new_polygon_action.trigger()
     assert row.combo.currentIndex() == -1
     dialog.delete_button.click()
     assert row.combo.currentText() == "wings"
@@ -289,3 +289,118 @@ def test_keypoints_are_saved_replaced_and_deleted(make_saved, answers):
     row.delete_button.click()
     assert dialog.saves[-1] == {} and dialog.chosen_set() == changed
     assert all("“wings”" in text for text in answers.asked) and len(answers.asked) == 4
+
+
+# --- tic tacs, icons and aircraft -------------------------------------------------------------
+
+MIXED = ["NOSE", "FRONT", "WING", "BACK", "THIRD"]
+SPHERES = {"FRONT", "BACK", "THIRD"}
+FLEET = {"glider": ["NOSE", "WING"], "jet": ["NOSE", "FRONT", "WING", "BACK"]}
+ENGINE = TicTac(("FRONT", "BACK"), "#FF102030", "#4D405060")
+
+
+@pytest.fixture
+def make_mixed(qtbot):
+    def create(*shapes, unticked=()):
+        dialog = KeypointsDialog(MIXED, unticked, shapes, spheres=SPHERES, aircraft=FLEET)
+        qtbot.addWidget(dialog)
+        dialog.reports, dialog.ticks = [], []
+        dialog.polygons_changed.connect(dialog.reports.append)
+        dialog.unticked_changed.connect(dialog.ticks.append)
+        dialog.show()
+        return dialog
+
+    return create
+
+
+def listed(dialog):
+    return [b.text() for b, r in zip(dialog.boxes, dialog.rows, strict=True) if r.isVisible()]
+
+
+def enabled(widgets):
+    return [name for name, widget in zip(MIXED, widgets, strict=True) if widget.isEnabled()]
+
+
+def press(qtbot, dialog, row):
+    shapes = dialog.polygon_list
+    at = shapes.visualItemRect(shapes.item(row)).center()
+    qtbot.mouseClick(shapes.viewport(), Qt.MouseButton.LeftButton, pos=at)
+
+
+def test_spheres_and_points_have_their_icons(make_mixed):
+    icons = [row.findChild(QLabel) for row in make_mixed().rows]
+    kinds = [icon.toolTip() for icon in icons]
+    assert kinds == ["Point", "Sphere", "Point", "Sphere", "Sphere"]
+    images = [icon.pixmap().toImage() for icon in icons]
+    assert images[0] == images[2] != images[1] == images[3]
+
+
+def test_the_aircraft_disables_what_it_does_not_have(make_mixed):
+    dialog = make_mixed(unticked={"WING"})
+    combo = dialog.aircraft_combo
+    assert [combo.itemText(i) for i in range(combo.count())] == ["All", "glider", "jet"]
+    assert combo.currentText() == "All" and enabled(dialog.boxes) == MIXED
+    combo.setCurrentText("glider")
+    assert enabled(dialog.boxes) == enabled(dialog.add_buttons) == ["NOSE", "WING"]
+    assert listed(dialog) == MIXED and dialog.unticked() == {"WING"}
+    assert dialog.ticks == [] and dialog.reports == []
+    dialog.none_button.click()  # only what can be used
+    assert dialog.ticks == [{"NOSE", "WING"}]
+    combo.setCurrentText("All")
+    assert enabled(dialog.boxes) == MIXED
+
+
+def test_without_aircraft_there_is_only_all(make_dialog):
+    combo = make_dialog().aircraft_combo
+    assert combo.count() == 1 and not combo.isEnabled()
+
+
+def test_a_new_tic_tac_takes_exactly_two_spheres(make_mixed):
+    dialog = make_mixed()
+    dialog.new_tic_tac_action.trigger()
+    assert listed(dialog) == ["FRONT", "BACK", "THIRD"]
+    assert dialog.points_title.text() == "Spheres, exactly two"
+    dialog.add_buttons[1].click()
+    assert "BACK" in enabled(dialog.add_buttons) and "FRONT" not in enabled(dialog.add_buttons)
+    dialog.add_buttons[3].click()
+    assert dialog.polygons()[0].spheres == ("FRONT", "BACK") and len(dialog.reports) == 3
+    assert dialog.polygon_list.item(0).text() == "Tic tac 1  (2 spheres)"
+    assert not {"FRONT", "BACK", "THIRD"} & set(enabled(dialog.add_buttons))
+    assert not dialog.up_button.isEnabled() and not dialog.down_button.isEnabled()
+    dialog.remove_button.click()
+    assert dialog.polygons()[0].spheres == ("FRONT",)
+    assert "THIRD" in enabled(dialog.add_buttons)
+
+
+def test_all_and_none_leave_the_points_not_listed(make_mixed):
+    dialog = make_mixed(ENGINE)
+    dialog.none_button.click()
+    assert dialog.unticked() == SPHERES
+    dialog.all_button.click()
+    assert dialog.unticked() == set()
+
+
+def test_a_click_on_the_chosen_row_lists_all_names_again(qtbot, make_mixed):
+    dialog = make_mixed(ENGINE, KeypointPolygon(("NOSE",), "#FF000000", "#FF000000"), ENGINE)
+    texts = [dialog.polygon_list.item(i).text().split("  ")[0] for i in range(3)]
+    assert texts == ["Tic tac 1", "Polygon 1", "Tic tac 2"]
+    assert listed(dialog) == ["FRONT", "BACK", "THIRD"]
+    press(qtbot, dialog, 0)
+    assert dialog.polygon_list.currentRow() == -1 and listed(dialog) == MIXED
+    assert not dialog.delete_button.isEnabled() and not dialog.line_button.isEnabled()
+    press(qtbot, dialog, 1)
+    assert dialog.polygon_list.currentRow() == 1 and listed(dialog) == MIXED
+    assert dialog.points_title.text() == "Points, joined in this order"
+    press(qtbot, dialog, 2)
+    assert dialog.polygon_list.currentRow() == 2 and listed(dialog) == ["FRONT", "BACK", "THIRD"]
+    assert dialog.reports == []
+
+
+def test_a_set_keeps_its_tic_tacs(qtbot, answers):
+    dialog = KeypointsDialog(MIXED, (), (ENGINE,), spheres=SPHERES)
+    qtbot.addWidget(dialog)
+    saves = []
+    dialog.saved_changed.connect(saves.append)
+    answers.name = "engine"
+    dialog.saved_row.save_button.click()
+    assert saves == [{"engine": KeypointSet(frozenset(), (ENGINE,))}]

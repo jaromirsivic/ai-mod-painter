@@ -25,7 +25,7 @@ name and shape of `keypoints2d-manual.json` (the points changed by hand) only in
 `core/manual_keypoints.py`; the
 name and shape of `tags.json` (the tags of an image) only in `core/tags.py`. The folder model stays
 universal, and the app must keep working on trees without these names (generic layer
-order, no prompts and Add disabled, the filter leaves out what lacks what it asks for, Show Keypoints and Mask draw nothing and say why).
+order, no prompts and Add disabled, the filter leaves out what lacks what it asks for, Auto Approve leaves gray what it cannot judge, Show Keypoints and Mask draw nothing and say why).
 
 ## Checks
 

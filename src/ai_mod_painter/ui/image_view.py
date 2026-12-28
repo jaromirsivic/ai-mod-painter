@@ -12,8 +12,9 @@ violet. A sphere is its outline in image pixels, so it scales with the zoom, fil
 a cyan rim. A box (Show rectangle) is green when all points of its aircraft are inside the image,
 otherwise yellow. What lies beside the image shows when it is zoomed out.
 
-The polygons made of keypoints lie under all of these, in their own colors. While the mouse is
-near keypoints, a tooltip lists the names of all of them, each with the type of its aircraft.
+The polygons and tic tacs made of keypoints lie under all of these, in their own colors. While
+the mouse is near keypoints, a tooltip lists the names of all of them, each with the type of its
+aircraft.
 
 While ``set_editable`` is on, the left button moves the dots that have a ``key`` instead of the
 image: pressed on one it drags it, or all selected ones together, pressed beside them it draws a
@@ -98,7 +99,7 @@ NAME_ROWS = 20
 
 
 class Polygon(NamedTuple):
-    """A polygon of one aircraft to draw, with the colors of its lines and its area."""
+    """A polygon or tic tac of one aircraft to draw, with the colors of its lines and its area."""
 
     area: Area
     line: QColor

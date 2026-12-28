@@ -2,33 +2,37 @@ from __future__ import annotations
 
 import hashlib
 import os
+import random
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 
+from ai_mod_painter.core.layer_presets import PHOTO_LAYER
 from ai_mod_painter.core.library import scan_animation
 from ai_mod_painter.core.prompt_queue import (
     AIRPORT_PROMPT_FOLDERS,
-    PHOTO_LAYER,
     PROJECT_DIR,
     PROMPTS_DIR,
     QUEUE_DIR,
     SEASONS,
+    add_prompt,
     airport_code,
     copy_to_animation,
     destination_for,
     enqueue,
-    first_photo_frame,
     first_source_frame,
     format_utc,
     list_prompts,
+    pick_season_prompt,
     prompt_folder,
     prompt_season,
     queue_file_name,
     season_of,
     season_prompts,
+    withdraw,
 )
+from ai_mod_painter.core.review import CONFIG_NAME, prompt_marks, queued_files
 
 NOON = datetime(2020, 6, 1, 12, 0, tzinfo=UTC)
 
@@ -193,20 +197,6 @@ def test_photo_layer_is_the_destination_of_render_png():
     assert PHOTO_LAYER == destination_for(Path("render.png")).name == "render-photo.png"
 
 
-def test_first_photo_frame(make_tree):
-    root = make_tree(
-        {
-            "a/frame0/render.png": None,
-            "a/frame1/render.png": None,
-            "a/frame2/Render-Photo.PNG": None,
-            "a/frame10/render-photo.png": None,
-            "b/frame0/render.png": None,
-        }
-    )
-    assert first_photo_frame(scan_animation(root / "a")) == 2
-    assert first_photo_frame(scan_animation(root / "b")) is None
-
-
 def test_first_source_frame(make_tree):
     root = make_tree(
         {
@@ -257,3 +247,49 @@ def test_copy_to_animation_missing_folder_raises(tmp_path):
     queued.write_bytes(b"x")
     with pytest.raises(OSError):
         copy_to_animation(queued, tmp_path / "missing")
+
+
+# --- add and withdraw -----------------------------------------------------------------------
+
+
+def test_withdraw_takes_every_prompt_of_the_animation_out_of_the_queue(tmp_path):
+    animation, queue = tmp_path / "anim", tmp_path / "queue"
+    source = animation / "frame0" / "render.png"
+    source.parent.mkdir(parents=True)
+    names = []
+    for name in ("one.md", "two.md"):
+        template = tmp_path / name
+        template.write_text("{SOURCE_IMAGE}", encoding="utf-8")
+        added = add_prompt(template, source, datetime(2020, 2, 1), queue)
+        assert added.problem == ""
+        names.append(added.queue_file)
+    (queue / "other.md").write_text("of another animation", encoding="utf-8")
+    assert prompt_marks(animation) == {"frame0": "two.md"}
+    (queue / names[0]).unlink()  # processed meanwhile
+
+    withdraw(animation, queue)
+    assert [p.name for p in queue.iterdir()] == ["other.md"]
+    assert not (animation / "prompt.md").exists()
+    assert prompt_marks(animation) == {} and queued_files(animation) == []
+    log = (animation / CONFIG_NAME).read_bytes()
+    assert log.count(b"removed_at") == 2
+
+    withdraw(animation, queue)  # nothing is left to do
+    assert (animation / CONFIG_NAME).read_bytes() == log
+
+
+def test_withdraw_never_leaves_the_queue_folder(tmp_path):
+    outside = tmp_path / "outside.md"
+    outside.write_text("keep", encoding="utf-8")
+    (tmp_path / CONFIG_NAME).write_text(
+        '{"prompts": [{"queue_file": "../outside.md"}, {"queue_file": 1}, 2]}', encoding="utf-8"
+    )
+    withdraw(tmp_path, tmp_path / "queue")
+    assert outside.exists()
+
+
+def test_pick_season_prompt_says_the_season_also_without_a_template():
+    winter = Path("convert_winter.md")
+    rng = random.Random(1)
+    assert pick_season_prompt("a-EGLL-x", datetime(2020, 1, 1), [winter], rng) == (winter, "winter")
+    assert pick_season_prompt("a-FACT-x", datetime(2020, 1, 1), [winter], rng) == (None, "summer")

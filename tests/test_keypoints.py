@@ -25,6 +25,7 @@ from ai_mod_painter.core.keypoints import (
     parse_samples,
     project,
     project_polygons,
+    project_tic_tacs,
     read_scene,
     read_scene_facts,
     read_weather_time,
@@ -705,3 +706,109 @@ def test_a_polygon_follows_the_changed_points(models):
     # B lies behind the camera: only A moves, and the polygon is still cut there.
     assert cut.corners[0] == pytest.approx((100.25, 1000.0))
     assert len(cut.corners) == 4 and cut.corners[3] == cut_before.corners[3]
+
+
+# --- tic tacs -------------------------------------------------------------------------------
+
+
+def tic_tac(models, *spheres, at=(0, 0, -50), manual=None):
+    """The area of a tic tac of the first two spheres and the projection without them."""
+    models("jet", [sample(0.0, ("NOSE", 0, 0, 0, 0), *spheres)])
+    library, scene = KeypointLibrary(models.folder), scene_of(plane(at=at))
+    names = [[sphere[0] for sphere in spheres[:2]]]
+    (areas,), joined = project_tic_tacs(scene, library, SIZE, names, manual)
+    return areas, project(scene, library, SIZE, manual=manual, joined=joined)
+
+
+def circles(models):
+    """Every sphere drawn on its own."""
+    return project(scene_of(plane()), KeypointLibrary(models.folder), SIZE).spheres
+
+
+@pytest.mark.parametrize("radius", [1.0, 2.0])
+def test_a_tic_tac_goes_around_both_spheres_and_replaces_them(models, radius):
+    (area,), rest = tic_tac(models, ("F", -5, 0, 0, 1.0), ("B", 5, 1, 0, radius))
+    front, back = circles(models)
+    assert set(area.corners) < {*front, *back} and rest.spheres == []
+    assert [label.name for label in rest.labels] == ["NOSE", "F", "B"]
+    assert area.lines == [[*area.corners, area.corners[0]]]
+    # Outer arcs only: the leftmost and rightmost points are there, the facing ones are not.
+    assert min(front) in area.corners and max(back) in area.corners
+    assert max(front) not in area.corners and min(back) not in area.corners
+    # Everything lies on one side of every edge, so the long ones touch both circles.
+    edges = list(zip(area.corners, [*area.corners[1:], area.corners[0]], strict=True))
+    for (ax, ay), (bx, by) in edges:
+        sides = [(bx - ax) * (y - ay) - (by - ay) * (x - ax) for x, y in (*front, *back)]
+        assert min(sides) > -1e-6
+    assert sum(math.dist(a, b) > 50 for a, b in edges) == 2
+
+
+def test_a_sphere_inside_the_other_leaves_the_larger_one(models):
+    (area,), rest = tic_tac(models, ("F", 0, 0, 0, 1.0), ("B", 0, 0, 0, 3.0))
+    assert set(area.corners) == set(max(circles(models), key=lambda c: max(c)[0]))
+    assert rest.spheres == []
+
+
+def test_a_tic_tac_without_both_spheres_leaves_the_other_one_drawn(models):
+    models("jet", [sample(0.0, ("F", 0, 0, 0, 1.0), ("NOSE", 0, 0, 0, 0))])
+    library, scene = KeypointLibrary(models.folder), scene_of(plane())
+    for names in (["F", "MISSING"], ["F", "NOSE"], ["F"], []):
+        (areas,), joined = project_tic_tacs(scene, library, SIZE, [names])
+        assert areas == [] and joined == frozenset()
+
+
+def test_a_sphere_reaching_behind_the_camera_leaves_the_other_one_drawn(models):
+    areas, rest = tic_tac(models, ("F", 0, 0, 0, 1.0), ("B", 3, 0, 50, 1.0))
+    assert areas == [] and len(rest.spheres) == 1
+
+
+def test_only_the_aircraft_with_the_tic_tac_loses_its_spheres(models):
+    models("jet", [sample(0.0, ("F", -3, 0, 0, 1.0), ("B", 3, 0, 0, 1.0), ("C", 0, 3, 0, 1.0))])
+    models("prop", [sample(0.0, ("F", 0, 0, 0, 1.0))])
+    library = KeypointLibrary(models.folder)
+    scene = scene_of(plane(), plane("unknown"), plane("prop", at=(9, 0, -50)))
+    found, joined = project_tic_tacs(scene, library, SIZE, [["F", "B"], ["F", "C"]])
+    assert [len(areas) for areas in found] == [1, 1]  # F is in both
+    assert joined == {(0, "F"), (0, "B"), (0, "C")}
+    assert len(project(scene, library, SIZE, joined=joined).spheres) == 1
+
+
+def test_another_name_of_a_sphere_in_a_tic_tac_is_not_drawn_either(models):
+    _areas, rest = tic_tac(
+        models, ("F", 0, 0, 0, 1.0), ("B", 5, 0, 0, 1.0), ("ALIAS", 0, 0, 0, 1.0)
+    )
+    assert rest.spheres == []
+
+
+def test_both_spheres_of_an_engine_move_by_as_much_as_its_point(models):
+    engine = [("MOTOR_0", 0, 0, 0, 0), ("MOTORSPHERE_0", 0, 0, 0, 2.0)]
+    models("jet", [sample(0.0, *engine, ("MOTORSPHERE_BACK_0", 4, 1, -3, 1.5))])
+    library, scene = KeypointLibrary(models.folder), scene_of(plane())
+    manual = {("aircraft-01", "MOTOR_0"): ManualPoint(SIZE[0] / 2 + 30, SIZE[1] / 2 - 10, False)}
+    moved = [
+        [(pytest.approx(x + 30), pytest.approx(y - 10)) for x, y in outline]
+        for outline in project(scene, library, SIZE).spheres
+    ]
+    pinned = {"MOTORSPHERE_BACK_0"}
+    result = project(scene, library, SIZE, pinned=pinned, manual=manual)
+    assert result.spheres == moved and len(moved) == 2
+    back = next(dot for dot in result.dots if dot.key is None)
+    assert back.hidden is None  # the visibility of the point says nothing about the other end
+    pair = [["MOTORSPHERE_0", "MOTORSPHERE_BACK_0"]]
+    ((before,),), _joined = project_tic_tacs(scene, library, SIZE, pair)
+    ((after,),), _joined = project_tic_tacs(scene, library, SIZE, pair, manual)
+    assert (min(after.corners)[0], max(after.corners)[0]) == (
+        pytest.approx(min(before.corners)[0] + 30),
+        pytest.approx(max(before.corners)[0] + 30),
+    )
+
+
+def test_the_library_knows_the_spheres_and_the_names_of_every_model(models):
+    models("jet 10", [sample(0.0, ("A", 0, 0, 0, 0), ("S", 0, 0, 0, 1.0))])
+    models("jet 2", [sample(0.0, ("A", 0, 0, 0, 0))])
+    broken = models.folder / "broken" / "keypoints-simple.json"
+    broken.parent.mkdir()
+    broken.write_text("no json", encoding="utf-8")
+    library = KeypointLibrary(models.folder)
+    assert library.spheres() == {"S"}
+    assert list(library.names_by_model().items()) == [("jet 2", ["A"]), ("jet 10", ["A", "S"])]

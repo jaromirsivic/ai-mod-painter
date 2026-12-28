@@ -26,8 +26,9 @@ into the animation folder as ``prompt.md`` (next to ``ai-mod-config.json``); eve
 replaces it, so it holds the last prompt queued for that animation.
 
 The processed image is written next to ``render.png`` as ``render-photo.png``;
-``first_photo_frame`` finds the first frame that already has one, ``first_source_frame``
-the first frame with ``render.png`` (Alt+S stops on an animation without one).
+``first_source_frame`` finds the first frame with ``render.png`` (Alt+S stops on an animation
+without one). ``withdraw`` takes the prompts of an animation out of the queue again, when it is
+no longer approved.
 
 This module (with ``layer_presets.py``) is the only place where layer names, the airport
 codes in folder names, the hemisphere of an airport and the season and rain words in
@@ -38,13 +39,20 @@ from __future__ import annotations
 
 import hashlib
 import os
+import random
 import re
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import NamedTuple
 
-from ai_mod_painter.core.layer_presets import PHOTO_LAYER, RENDER_LAYER
+from ai_mod_painter.core.layer_presets import RENDER_LAYER
 from ai_mod_painter.core.library import Animation, natural_key
+from ai_mod_painter.core.review import (
+    append_prompt_record,
+    mark_prompts_removed,
+    queued_files,
+)
 
 PROJECT_DIR = Path(__file__).resolve().parents[3]
 PROMPTS_DIR = PROJECT_DIR / "assets" / "prompts"
@@ -146,6 +154,15 @@ def season_prompts(prompts: Sequence[Path], season: str) -> list[Path]:
     ]
 
 
+def pick_season_prompt(
+    animation_name: str, weather_time: datetime, prompts: Sequence[Path], rng: random.Random
+) -> tuple[Path | None, str]:
+    """A random template for the season at the airport of the animation, and that season."""
+    season = season_of(weather_time.month, airport_code(animation_name))
+    candidates = season_prompts(prompts, season)
+    return (rng.choice(candidates) if candidates else None), season
+
+
 def format_utc(time: datetime) -> str:
     """``YYYY-MM-DD HH:MM`` in UTC; a time without a zone is taken as UTC."""
     if time.tzinfo is not None:
@@ -178,14 +195,6 @@ def first_source_frame(animation: Animation) -> int | None:
     ``None`` when no frame has one."""
     for index, frame in enumerate(animation.frames):
         if SOURCE_LAYER in frame.files:
-            return index
-    return None
-
-
-def first_photo_frame(animation: Animation) -> int | None:
-    """Index of the first frame with ``render-photo.png``; ``None`` when no frame has one."""
-    for index, frame in enumerate(animation.frames):
-        if PHOTO_LAYER in frame.files:
             return index
     return None
 
@@ -235,6 +244,47 @@ def copy_to_animation(queued: Path, folder: Path) -> Path:
     target = Path(folder) / ANIMATION_PROMPT_NAME
     _write_atomic(target, Path(queued).read_bytes())
     return target
+
+
+class Added(NamedTuple):
+    queue_file: str
+    problem: str
+    """What could not be written after the prompt was in the queue, or nothing."""
+
+
+def add_prompt(
+    template: Path, source: Path, utc_time: datetime, queue_dir: Path = QUEUE_DIR
+) -> Added:
+    """Queue ``template`` for the image ``source``, log it and copy it into the animation folder.
+
+    Raises as ``enqueue`` does; then nothing is queued.
+    """
+    queued = enqueue(template, source, utc_time, queue_dir)
+    frame = Path(source).parent
+    what = "the log"
+    try:
+        append_prompt_record(frame.parent, Path(template).name, frame.name, queued.name)
+        what = ANIMATION_PROMPT_NAME
+        copy_to_animation(queued, frame.parent)
+    except OSError as error:
+        reason = error.strerror or error
+        return Added(queued.name, f"cannot write {what} in the animation folder: {reason}")
+    return Added(queued.name, "")
+
+
+def withdraw(folder: Path, queue_dir: Path = QUEUE_DIR) -> None:
+    """Take the prompts of the animation ``folder`` out of the queue, with its ``prompt.md``.
+
+    Those already processed are no longer in ``queue_dir`` and stay as they are. Raises
+    ``OSError`` when a file cannot be deleted or the log not written; it can be called again.
+    """
+    names = queued_files(folder)
+    if not names:
+        return
+    for name in names:
+        (Path(queue_dir) / name).unlink(missing_ok=True)
+    (Path(folder) / ANIMATION_PROMPT_NAME).unlink(missing_ok=True)
+    mark_prompts_removed(folder)
 
 
 def _write_atomic(target: Path, data: bytes) -> None:

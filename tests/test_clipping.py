@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from ai_mod_painter.core.clipping import clip_line, clip_polygon
+from ai_mod_painter.core.clipping import clip_line, clip_polygon, convex_hull
 
 SQUARE = [(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)]
 RING = [*SQUARE, SQUARE[0]]
@@ -33,3 +33,13 @@ def test_a_line_cut_away_from_its_ends_stays_joined_there():
 def test_an_open_line_can_fall_into_pieces():
     zigzag = [(2.0, 0.0), (0.0, 1.0), (2.0, 2.0)]
     assert clip_line(zigzag, right_of(1)) == [[(2, 0), (1, 0.5)], [(1, 1.5), (2, 2)]]
+
+
+def test_the_hull_has_only_the_corners():
+    inside = [(1.0, 1.0), (2.0, 0.0), (4.0, 4.0), (3.0, 2.0)]  # also on an edge and repeated
+    hull = convex_hull([*inside, *SQUARE])
+    assert sorted(hull) == sorted(SQUARE) and len(hull) == 4
+    assert all(
+        abs(a[0] - b[0]) + abs(a[1] - b[1]) == 4 for a, b in zip(hull, hull[1:], strict=False)
+    )
+    assert convex_hull([(1.0, 1.0), (1.0, 1.0)]) == [(1.0, 1.0)]
