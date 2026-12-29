@@ -205,6 +205,21 @@ def test_the_tooltip_names_the_type_of_the_aircraft(view):
     assert "NOSE (A380)<br>NOSE (B&amp;W &lt;1&gt;)<br>" in QToolTip.text()
 
 
+def test_the_tooltip_ends_with_the_state_of_the_point(view):
+    states = [(False, False), (True, False), (None, False), (False, True), (True, True)]
+    labels = [Label(800.0, 400.0, f"P{i}", "A380", *state) for i, state in enumerate(states)]
+    view.set_keypoints([], [], labels=[*labels, Label(800.0, 400.0, "P0", "A380", True)])
+    hover(view, label_pos(view, labels[0]))
+    assert view.names_at_mouse() == [
+        "P0 (A380) [visible]",
+        "P1 (A380) [occluded]",
+        "P2 (A380)",
+        "P3 (A380) [off-screen]",
+        "P4 (A380) [off-screen]",
+        "P0 (A380) [occluded]",  # of another aircraft of the same type
+    ]
+
+
 def test_the_tooltip_follows_the_zoom_and_new_keypoints(view):
     labels = [Label(800.0, 400.0, "A"), Label(810.0, 400.0, "B")]
     view.set_keypoints([], [], labels=labels)

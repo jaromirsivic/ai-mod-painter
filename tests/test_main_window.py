@@ -1903,7 +1903,7 @@ def test_polygons_and_their_points_are_drawn_with_show_keypoints(
     # The name of an unticked point, with the dialog still open.
     window.view.set_zoom(64.0)
     move_mouse(window.view, window.view.viewportTransform().map(QPointF(4.8, 2.0)).toPoint())
-    assert window.view.names_at_mouse() == ["NOSE (jet)", "WING (jet)"]
+    assert window.view.names_at_mouse() == ["NOSE (jet) [visible]", "WING (jet) [visible]"]
 
     window.master.keypoint_slider.setValue(0)
     assert window.view.polygons()[0].area.lines[0][0] == pytest.approx((4.0, 2.0))

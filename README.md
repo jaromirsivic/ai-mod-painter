@@ -172,10 +172,12 @@ size on screen at every zoom, and its color tells whether the camera sees it:
 A point changed by hand **blinks**: half a second in its color, half a second in violet (see
 [Changing keypoints by hand](#changing-keypoints-by-hand)).
 
-While the mouse is within 8 px of a point on screen, a tooltip shows its **name** and the type of
-its aircraft, for example `NOSETIP (EV-97 Eurostar)`: the `type` in `scene.json`, or `model_id`
-without one. When several points are there, it lists all of them, more than 20 in columns. A
-sphere is named at its centre.
+While the mouse is within 8 px of a point on screen, a tooltip shows its **name**, the type of
+its aircraft and its state, for example `NOSETIP (EV-97 Eurostar) [visible]`. The type is the `type`
+in `scene.json`, or `model_id` without one. The state says the same as the color: `[visible]`,
+`[occluded]` (hidden behind its own aircraft) or `[off-screen]` (outside the image, hidden or not),
+and nothing when it is not known. When several points are there, the tooltip lists all of them, more
+than 20 in columns. A sphere is named at its centre, and its state is that of the centre.
 
 The **…** button next to Show Keypoints opens a list of all keypoint names in the models folder
 with a checkbox for each; only the ticked ones are drawn. **All** and **None** set them all.
@@ -677,7 +679,7 @@ the page says so. It only reads: nothing in the dataset changes.
   to the one before and after, also on another page. The buttons with an arrow at the sides of the image
   hide both panels.
 - The wheel zooms at the mouse, dragging moves the image. The names of the keypoints near the mouse show
-  beside it.
+  beside it, each with `[visible]`, `[occluded]` or `[off-screen]` as in the app.
 - The card **Info** has the airport, the local time, the weather and the aircraft from `index.json`.
 - The card **General** has the rest:
 

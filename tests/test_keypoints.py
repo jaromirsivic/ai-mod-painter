@@ -284,6 +284,19 @@ def test_only_the_own_aircraft_hides_a_point(models):
     assert hidden(result) == [False, False]
 
 
+def test_the_labels_know_what_is_hidden_and_outside_also_of_spheres(models):
+    points = [("FRONT", 0, 1, 0), ("BACK", 0, -1, 0), ("BALL", 0, -1, 2.0), ("FAR", 900, 0, 0)]
+    models("jet", [sample(0.0, *((name, x, 0, z, r) for name, x, z, r in points))])
+    models.mesh("jet", wall(0))
+    result = project(scene_of(plane()), KeypointLibrary(models.folder), SIZE)
+    assert [(label.name, label.hidden, label.outside) for label in result.labels] == [
+        ("FRONT", False, False),
+        ("BACK", True, False),
+        ("BALL", True, False),
+        ("FAR", False, True),
+    ]
+
+
 # --- points beside the image and the rectangle --------------------------------------------
 
 

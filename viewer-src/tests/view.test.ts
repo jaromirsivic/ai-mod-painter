@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { namesNear } from "../src/components/ImageView";
 import type { Point } from "../src/geometry/matrix";
 import { fit, fitRect, MAX_ZOOM, MIN_ZOOM, panned, toScreen, zoomed } from "../src/geometry/view";
 
@@ -41,6 +42,30 @@ it("has limits", () => {
   expect(zoomed(view, -1000, [0, 0], SIZE).zoom).toBe(MIN_ZOOM);
   const far = panned({ zoom: 1, centre: [0, 0] }, [1e9, -1e9], IMAGE, SIZE);
   expect(far.centre).toEqual([-(2 * 1672 + 500), 941 * 3 + 300]);
+});
+
+// The same names are in tests/test_image_view.py of the application.
+it("names the points near the mouse with their state", () => {
+  const label = { x: 800, y: 400, aircraft: "A380", hidden: false, outside: false };
+  const labels = [
+    { ...label, name: "P0" },
+    { ...label, name: "P1", hidden: true },
+    { ...label, name: "P2", hidden: null },
+    { ...label, name: "P3", outside: true },
+    { ...label, name: "P4", hidden: true, outside: true },
+    { ...label, name: "P0" },
+    { ...label, name: "P5", aircraft: "" },
+    { ...label, name: "BESIDE", x: 900 },
+  ];
+  const view = { zoom: 1, centre: [800, 400] as Point };
+  expect(namesNear(labels, view, [500, 300], SIZE)).toEqual([
+    "P0 (A380) [visible]",
+    "P1 (A380) [occluded]",
+    "P2 (A380)",
+    "P3 (A380) [off-screen]",
+    "P4 (A380) [off-screen]",
+    "P5 [visible]",
+  ]);
 });
 
 it("moves the image with the mouse", () => {

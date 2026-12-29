@@ -34,13 +34,21 @@ interface Names {
   names: string[];
 }
 
+/** The name, the type of the aircraft and, as the color of a dot tells it, the state. */
+function labelText({ name, aircraft, hidden, outside }: Label): string {
+  const text = aircraft ? `${name} (${aircraft})` : name;
+  if (outside) return `${text} [off-screen]`;
+  if (hidden === null) return text;
+  return hidden ? `${text} [occluded]` : `${text} [visible]`;
+}
+
 export function namesNear(labels: readonly Label[], view: View, at: Point, size: Point): string[] {
   const near = labels.filter(({ x, y }) => {
     const [px, py] = toScreen(view, [x, y], size);
     return Math.hypot(px - at[0], py - at[1]) <= NAME_REACH;
   });
   // Two aircraft may be of one type.
-  return [...new Set(near.map(({ name, aircraft }) => (aircraft ? `${name} (${aircraft})` : name)))];
+  return [...new Set(near.map(labelText))];
 }
 
 export function ImageView(props: Props) {

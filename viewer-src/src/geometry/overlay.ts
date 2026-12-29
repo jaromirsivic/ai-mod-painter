@@ -37,6 +37,10 @@ export interface Label {
   y: number;
   name: string;
   aircraft: string;
+  /** By its own aircraft (of a sphere: its centre); `null` when that is not known. */
+  hidden: boolean | null;
+  /** It lies beside the image. */
+  outside: boolean;
 }
 
 export interface SphereOutline {
@@ -179,9 +183,10 @@ export function makeOverlay(
       if (point.at) {
         const [x, y] = point.at;
         const outside = !(x >= 0 && x <= width && y >= 0 && y <= height);
-        if (hasDot) dots.push({ x, y, hidden: point.hidden, outside, custom: point.custom });
+        const { name, hidden } = point;
+        if (hasDot) dots.push({ x, y, hidden, outside, custom: point.custom });
         if (hasDot || ticked) {
-          labels.push({ number, label: { x, y, name: point.name, aircraft: aircraft.type } });
+          labels.push({ number, label: { x, y, name, aircraft: aircraft.type, hidden, outside } });
         }
       }
       // Several names may stand for one sphere.

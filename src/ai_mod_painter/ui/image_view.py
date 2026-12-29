@@ -17,7 +17,8 @@ zoomed out.
 The polygons and tic tacs made of keypoints have their own colors. They and the spheres lie under
 the boxes and points and come as one list, which is drawn in its order, each with its area and its
 lines before the next one: the owner puts the farthest first. While the mouse is near keypoints, a
-tooltip lists the names of all of them, each with the type of its aircraft.
+tooltip lists the names of all of them, each with the type of its aircraft and whether it is
+visible.
 
 While ``set_editable`` is on, the left button moves the dots that have a ``key`` instead of the
 image: pressed on one it drags it, or all selected ones together, pressed beside them it draws a
@@ -124,7 +125,13 @@ def dot_color(dot: Dot) -> QColor:
 
 
 def label_text(label: Label) -> str:
-    return f"{label.name} ({label.aircraft})" if label.aircraft else label.name
+    """The name, the type of the aircraft and, as the color of a dot tells it, the state."""
+    text = f"{label.name} ({label.aircraft})" if label.aircraft else label.name
+    if label.outside:
+        return f"{text} [off-screen]"
+    if label.hidden is None:
+        return text
+    return f"{text} [occluded]" if label.hidden else f"{text} [visible]"
 
 
 def names_html(names: Sequence[str]) -> str:

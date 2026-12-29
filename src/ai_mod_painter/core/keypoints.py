@@ -199,6 +199,10 @@ class Label:
     name: str
     aircraft: str = ""
     """The type of its aircraft."""
+    hidden: bool | None = None
+    """By its aircraft (of a sphere: its centre), or ``None`` when that is not known."""
+    outside: bool = False
+    """It lies beside the image."""
 
 
 @dataclass(frozen=True)
@@ -1269,8 +1273,9 @@ def project(
                     x, y = change.x, change.y
                 outside = not (0 <= x <= image_size[0] and 0 <= y <= image_size[1])
                 has_dot = is_pinned or (ticked and not is_sphere)
+                has_label = has_dot or ticked
                 hidden = None
-                if occluder is not None and has_dot:
+                if occluder is not None and has_label:
                     hidden = _is_hidden(change, occluder, eye, point, scale)
                 elif change is not None and change.visible is not None:
                     hidden = not change.visible
@@ -1281,8 +1286,9 @@ def project(
                     dots.append(dot)
                 if has_dot:
                     result.dots.append(dot)
-                if has_dot or ticked:
-                    labels.append((number, Label(x, y, point.name, aircraft.type)))
+                if has_label:
+                    label = Label(x, y, point.name, aircraft.type, hidden, outside)
+                    labels.append((number, label))
             if not is_sphere:
                 continue
             place = (point.is_custom, *(round(v, 6) for v in world[:3]), point.r, *shift)
