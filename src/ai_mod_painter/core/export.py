@@ -5,6 +5,7 @@
     data/<animation>/   one folder for every animation
     aircraft/<model>/   the files of the models (``keypoints.MODEL_FILES``) the animations use
     index.json          what is in the folders of data, see ``export_index.py``
+    viewer.html         a page to look at it, with its files in viewer/, see ``export_viewer.py``
     export-log.txt      one entry for every export
 
 Every animation gets exactly these files; their names are known only here (what is read has its
@@ -59,6 +60,12 @@ from PySide6.QtGui import QImage
 
 from ai_mod_painter.core.custom_keypoints import CustomKeypoints
 from ai_mod_painter.core.export_index import ExportIndex, folder_entry
+from ai_mod_painter.core.export_viewer import (
+    copy_viewer,
+    folder_data,
+    write_folder,
+    write_models,
+)
 from ai_mod_painter.core.frame_mask import FrameMask, frame_mask
 from ai_mod_painter.core.image_cache import decode
 from ai_mod_painter.core.jxl import encode
@@ -301,8 +308,10 @@ def export_animation(animation: Path, options: Options, library: KeypointLibrary
     Raises ``ExportError`` when something is missing and ``OSError`` when a file cannot be written;
     an older folder stays then.
     """
-    files, exported = _content_of(animation, options, library)
-    _put_folder(Path(options.target) / DATA_DIR, animation.name, files)
+    files, exported, seen = _content_of(animation, options, library)
+    target = Path(options.target)
+    _put_folder(target / DATA_DIR, animation.name, files)
+    write_folder(target, animation.name, seen)
     return exported
 
 
@@ -363,8 +372,9 @@ def _rename(path: Path, to: Path) -> None:
 
 def _content_of(
     animation: Path, options: Options, library: KeypointLibrary
-) -> tuple[dict[str, bytes], Exported]:
-    """Everything the folder of an animation gets, by the names of the files, and what it is."""
+) -> tuple[dict[str, bytes], Exported, dict]:
+    """Everything the folder of an animation gets, by the names of the files, what it is, and what
+    the viewer needs of it."""
     try:
         frames = scan_animation(animation).frames
     except OSError as error:
@@ -413,7 +423,12 @@ def _content_of(
         SCENES_FILE: _json({"scenes": scenes}).encode(),
         FRAMES_FILE: _json({"frames": points}).encode(),
     }
-    return files, Exported(entry, missing)
+    manual = read_manual(frame.path, size).points_in(size)
+    return (
+        files,
+        Exported(entry, missing),
+        folder_data(frame_scene, library, size, manual, frame_points),
+    )
 
 
 def _pixels(path: Path) -> np.ndarray:
@@ -529,6 +544,8 @@ class Summary:
     stopped: bool = False
     problem: str = ""
     """What ended the export early, or that the log could not be written."""
+    viewer_problem: str = ""
+    """Why the page to look at the dataset could not be copied; everything else is exported."""
 
 
 @dataclass(frozen=True)
@@ -638,7 +655,10 @@ def export_animations(
 
     workers = min(default_workers() if workers is None else workers, len(animations))
     try:
-        summary.problem = _export_models(animations, models_dir, target, summary, is_cancelled)
+        summary.viewer_problem = copy_viewer(target)
+        summary.problem = _export_models(
+            animations, models_dir, target, custom, summary, is_cancelled
+        )
         if workers <= 1:
             library = KeypointLibrary(models_dir)
             library.custom = custom
@@ -675,6 +695,7 @@ def _export_models(
     animations: Sequence[Path],
     models_dir: Path,
     target: Path,
+    custom: CustomKeypoints,
     summary: Summary,
     is_cancelled: IsCancelled,
 ) -> str:
@@ -683,6 +704,7 @@ def _export_models(
     with ThreadPoolExecutor(CHECK_THREADS) as pool:
         for used in pool.map(lambda a: () if is_cancelled() else animation_models(a), animations):
             models.update(used)
+    copied: list[str] = []
     for model in sorted(models):
         if is_cancelled():
             break
@@ -695,6 +717,13 @@ def _export_models(
                 return DISK_FULL
             return f"Cannot copy the aircraft model {model}: {error.strerror or error}"
         summary.models += 1
+        copied.append(model)
+    try:
+        write_models(target, target / MODELS_DIR, copied, custom)
+    except OSError as error:
+        if error.errno == errno.ENOSPC:
+            return DISK_FULL
+        return f"Cannot write the models for the viewer: {error.strerror or error}"
     return ""
 
 
@@ -740,6 +769,7 @@ def _write_log(
         f"{PHOTO_FILE}: {options.photo}, {DEPTH_FILE}: {options.depth}, "
         f"{MASK_FILE}: {options.mask}",
         *([summary.problem] if summary.problem else []),
+        *([summary.viewer_problem] if summary.viewer_problem else []),
         f"Exported: {summary.exported}",
         f"Not exported: {len(summary.skipped)}",
         *(f"  {name}: {why}" for name, why in summary.skipped),

@@ -566,6 +566,7 @@ The target folder then holds:
 | `data/` | A folder for every animation, see below |
 | `aircraft/` | A folder for every aircraft model the exported animations use, with its `keypoints-simple.json`, `keypoints-description.json` and `mesh-simple.json`. An older one is deleted and made again, others stay |
 | `index.json` | What is in the folders of `data`, to search them quickly, see [below](#indexjson) |
+| `viewer.html`, `viewer/` | A page to look at the dataset in a browser, see [below](#viewer) |
 | `export-log.txt` | An entry for every export |
 
 Every animation gets a folder of its name in `data`:
@@ -665,6 +666,47 @@ It has one line for every folder. Here it is with more of them:
 - `operation` is `takeoff`, `approach` or `flyby` (`flight` in `scene.json`). `model_id` is the folder in
   `aircraft`.
 - `tags` are the [tags](#tags) of the image. What a scene lacks is `null`.
+
+#### Viewer
+
+`viewer.html` in the target folder shows the dataset: open it with a double click. It needs no internet
+and nothing installed, only a current **Firefox, Chrome or Brave**; Edge cannot show JPEG XL images and
+the page says so. It only reads: nothing in the dataset changes.
+
+- On the left are the folders with their tags, a hundred on a page. A click shows one, **↑** and **↓** go
+  to the one before and after, also on another page. The buttons with an arrow at the sides of the image
+  hide both panels.
+- The wheel zooms at the mouse, dragging moves the image. The names of the keypoints near the mouse show
+  beside it.
+- The card **Info** has the airport, the local time, the weather and the aircraft from `index.json`.
+- The card **General** has the rest:
+
+| Control | Key | What |
+|---|---|---|
+| `mask.jxl` | M | The eye shows and hides the layer; at the start it is hidden |
+| `render-photo.jxl`, `render.z.jxl` | | The same. The depth lies under the photo, so hide the photo to see it |
+| Show Rectangle | R | A rectangle around every aircraft, as in the app |
+| Show Keypoints | K | The keypoints with the changes by hand, in the colors of the app |
+| + | | [Custom keypoints](#custom-keypoints) on the 3D models. They show on every aircraft of the model in all folders |
+| … | | Which keypoints are drawn, polygons, tic tacs and saved sets of them, see [Keypoints](#keypoints) |
+| Auto Focus | F | Zooms to all aircraft, also of the folders you open next; again: the whole image |
+
+Your keypoints, polygons, ticks and sets are kept **in that browser** (its `localStorage`), not in the
+dataset. They can get lost when the folder moves or the data of the browser are deleted. **Forget all…**
+deletes them.
+
+Browsers do not let a page opened from a folder read JSON, so the export writes what the page needs
+as scripts too:
+
+| File in `viewer/data` | What |
+|---|---|
+| `index.js` | The same as `index.json` |
+| `folders/<animation>.js` | The keypoints in the image and in the aircraft, the camera and the rectangles |
+| `models/<model>.js` | `mesh-simple.json` of the model |
+| `models.js` | The names of the keypoints of every model |
+
+Animations exported before there was a viewer have no such file: the page shows their images, but no
+keypoints. Export them again.
 
 ### Filter
 
@@ -839,5 +881,21 @@ The source is in `src/ai_mod_painter`:
   export with its JPEG XL encoder, the compositor and the image cache.
 - `ui/` holds the widgets.
 
+The [viewer](#viewer) of an exported dataset is in `viewer-src`: TypeScript, React and Mantine. Vite
+builds it into `html`, which the export copies and which is in git, so only who changes the viewer needs
+Node.js (20.19 or later):
+
+```
+cd viewer-src
+npm install
+npm run check
+npm test
+npm run build
+```
+
+Commit `html` with every change of `viewer-src`. The computations of keypoints exist twice, in `core/`
+and in `viewer-src/src/geometry`; `tests/viewer_golden.py` makes the results both are tested with, see
+there what to do after a change.
+
 The design and the decisions behind it are in `implementation-plan.md` and
-`implementation-plan-2.md` to `implementation-plan-33.md`.
+`implementation-plan-2.md` to `implementation-plan-34.md`.

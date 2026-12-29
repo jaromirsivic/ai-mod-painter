@@ -1,0 +1,275 @@
+import { Alert, Center, Loader, Tabs, Text } from "@mantine/core";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  type DatasetIndex,
+  knowsJxl,
+  LAYERS,
+  loadIndex,
+  loadModels,
+  type ModelNames,
+} from "../data/dataset";
+import { makeOverlay } from "../geometry/overlay";
+import { customOf, numbersIn } from "../state/custom";
+import { useMeshes } from "../state/meshes";
+import { pageOf, stepFrom } from "../state/pages";
+import { NOTHING, useSaved } from "../state/saved";
+import { useShownFolder } from "../state/shown";
+import { useAsk } from "./ask";
+import { CustomWindow } from "./CustomWindow";
+import { FolderList } from "./FolderList";
+import { FIRST_SHOWN, GeneralCard, type Shown, switchedBy } from "./GeneralCard";
+import { Icon } from "./icons";
+import { ImageView } from "./ImageView";
+import { InfoCard } from "./InfoCard";
+import { KeypointsWindow } from "./KeypointsWindow";
+import classes from "./viewer.module.css";
+
+const NO_JXL =
+  "This browser cannot show JPEG XL images. Please open this page in a current Firefox, Chrome or Brave.";
+const NO_MODELS: ModelNames = { models: {}, spheres: [] };
+
+/** Reads the index first, and then shows the viewer. */
+export function App() {
+  const [index, setIndex] = useState<DatasetIndex | null>(null);
+  const [models, setModels] = useState(NO_MODELS);
+  const [problem, setProblem] = useState("");
+  const [hasJxl, setHasJxl] = useState(true);
+  useEffect(() => {
+    loadIndex().then(setIndex, (error: Error) =>
+      setProblem(`${error.message}. Export the dataset again, or copy the whole folder.`),
+    );
+    loadModels().then(setModels, () => {}); // the windows then say that there are none
+    knowsJxl().then(setHasJxl);
+  }, []);
+  if (!index) {
+    return <Center h="100vh">{problem ? <Text p="xl">{problem}</Text> : <Loader />}</Center>;
+  }
+  return <Viewer index={index} models={models} hasJxl={hasJxl} />;
+}
+
+/** Keys belong to a field being typed in, a slider or an open window. */
+function isTaken(event: KeyboardEvent): boolean {
+  if (event.ctrlKey || event.altKey || event.metaKey || event.defaultPrevented) return true;
+  if (document.querySelector("[aria-modal=true]")) return true;
+  const target = event.target as Element | null;
+  const fields = "input:not([type=checkbox]), textarea, [role=slider], [role=menu], [role=menu] *";
+  return target?.matches?.(fields) ?? false;
+}
+
+interface ViewerProps {
+  index: DatasetIndex;
+  models: ModelNames;
+  hasJxl: boolean;
+}
+
+function Viewer({ index: { folders }, models, hasJxl }: ViewerProps) {
+  const [selected, setSelected] = useState<number | null>(null);
+  const [page, setPage] = useState(0);
+  const [shown, setShown] = useState<Shown>(FIRST_SHOWN);
+  const [card, setCard] = useState<string | null>("general");
+  const [isLeft, setLeft] = useState(true);
+  const [isRight, setRight] = useState(true);
+  const [open, setOpen] = useState({ custom: false, keypoints: false });
+  const { saved, change, forget, isLost } = useSaved();
+  const meshes = useMeshes();
+  const ask = useAsk();
+
+  const files = LAYERS.filter(({ id }) => shown.layers[id]).map(({ file }) => file);
+  const folder = useShownFolder(selected === null ? null : folders[selected], files);
+
+  const select = useCallback((index: number) => {
+    setSelected(index);
+    setPage(pageOf(index));
+  }, []);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (isTaken(event)) return;
+      const by = { ArrowUp: -1, ArrowDown: 1 }[event.key] as 1 | -1 | undefined;
+      const next = by ? stepFrom(selected, page, by, folders.length) : null;
+      const switched = event.repeat ? null : switchedBy(event.key, shown);
+      if (next !== null) select(next);
+      if (switched) setShown(switched);
+      if (by || switched) event.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selected, page, folders.length, shown, select]);
+
+  const data = folder?.data ?? null;
+  const { load } = meshes;
+  useEffect(() => {
+    // They tell how the wing moves the custom keypoints and what hides them.
+    if (!shown.keypoints || !data) return;
+    for (const { model_id } of data.aircraft) {
+      if (customOf(saved.custom, model_id).points.length) load(model_id);
+    }
+  }, [data, saved.custom, shown.keypoints, load]);
+  const overlay = useMemo(
+    () =>
+      shown.keypoints && data
+        ? makeOverlay(
+            data,
+            (model) => customOf(saved.custom, model).points,
+            meshes.ready,
+            new Set(saved.unticked),
+            saved.polygons,
+          )
+        : null,
+    [shown.keypoints, data, saved, meshes.ready],
+  );
+  // The lowest layer is drawn first.
+  const images = useMemo(
+    () =>
+      [...LAYERS]
+        .reverse()
+        .filter(({ id }) => shown.layers[id])
+        .flatMap(({ file }) => folder?.images[file] ?? []),
+    [folder, shown.layers],
+  );
+  const boxes = useMemo(() => (shown.rectangle && data?.boxes) || [], [shown.rectangle, data]);
+
+  /** The names of every model with the custom ones, and which names are spheres. */
+  const [names, spheres, byModel] = useMemo(() => {
+    const byModel = Object.fromEntries(
+      Object.entries(models.models).map(([model, own]) => {
+        const added = customOf(saved.custom, model).points.map((point) => point.name);
+        return [model, [...new Set([...own, ...added])]];
+      }),
+    );
+    const added = Object.values(saved.custom).flatMap((model) => model.points);
+    const spheres = new Set(models.spheres);
+    for (const { name, r } of added) if (r > 0) spheres.add(name);
+    return [[...new Set(Object.values(byModel).flat())].sort(), spheres, byModel];
+  }, [models, saved.custom]);
+  const taken = (model: string) => {
+    const here = data?.aircraft.filter(({ model_id }) => model_id === model) ?? [];
+    const shownNames = here.flatMap(({ keypoints }) => keypoints.map(({ name }) => name));
+    return numbersIn([...(models.models[model] ?? []), ...shownNames]);
+  };
+
+  const problems = [...(hasJxl ? [] : [NO_JXL]), ...(folder?.problems ?? [])];
+  const forgetAll = async () => {
+    const question =
+      "Delete all custom keypoints, polygons, tic tacs, ticks and saved sets kept in this browser? The dataset does not change.";
+    if (await ask.confirm("Forget all", question, "Forget all")) forget();
+  };
+
+  return (
+    <div className={classes.page}>
+      {isLeft && (
+        <aside className={`${classes.panel} ${classes.left}`}>
+          <FolderList
+            folders={folders}
+            selected={selected}
+            page={page}
+            onSelect={select}
+            onPage={setPage}
+          />
+        </aside>
+      )}
+      <main className={classes.image}>
+        {folder ? (
+          <ImageView
+            images={images}
+            imageSize={folder.entry.output_size_px}
+            name={folder.entry.path}
+            focus={shown.autoFocus ? (data?.focus ?? null) : null}
+            overlay={overlay}
+            boxes={boxes}
+            blinks={!open.custom}
+          />
+        ) : (
+          <Center h="100%">
+            <Text c="dimmed">
+              {!folders.length
+                ? "The dataset has no folders."
+                : selected === null && "Choose a folder on the left."}
+            </Text>
+          </Center>
+        )}
+        {problems.length > 0 && (
+          <Alert className={classes.message} color="orange" variant="filled" p="xs" role="alert">
+            {problems.map((problem) => (
+              <div key={problem}>{problem}</div>
+            ))}
+          </Alert>
+        )}
+        <PanelToggle side="left" isOpen={isLeft} onClick={() => setLeft(!isLeft)} />
+        <PanelToggle side="right" isOpen={isRight} onClick={() => setRight(!isRight)} />
+      </main>
+      {isRight && (
+        <aside className={`${classes.panel} ${classes.right}`}>
+          <Tabs value={card} onChange={setCard} display="flex" flex={1} mih={0} style={{ flexDirection: "column" }}>
+            <Tabs.List grow>
+              <Tabs.Tab value="general">General</Tabs.Tab>
+              <Tabs.Tab value="info">Info</Tabs.Tab>
+            </Tabs.List>
+            <Tabs.Panel value="general" p="sm" style={{ overflowY: "auto" }}>
+              <GeneralCard
+                shown={shown}
+                onShown={setShown}
+                onAdd={() => setOpen({ ...open, custom: true })}
+                onSelect={() => setOpen({ ...open, keypoints: true })}
+                canForget={saved !== NOTHING}
+                onForget={forgetAll}
+                isLost={isLost}
+              />
+            </Tabs.Panel>
+            <Tabs.Panel value="info" p="sm" style={{ overflowY: "auto" }}>
+              <InfoCard folder={selected === null ? null : folders[selected]} />
+            </Tabs.Panel>
+          </Tabs>
+        </aside>
+      )}
+      {open.keypoints && (
+        <KeypointsWindow
+          names={names}
+          spheres={spheres}
+          models={byModel}
+          value={{ unticked: saved.unticked, polygons: saved.polygons }}
+          onChange={change}
+          sets={saved.sets}
+          onSets={(sets) => change({ sets })}
+          onClose={() => setOpen({ ...open, keypoints: false })}
+        />
+      )}
+      {open.custom && (
+        <CustomWindow
+          models={Object.keys(models.models).sort()}
+          first={selected === null ? null : (folders[selected].aircraft[0]?.model_id ?? null)}
+          meshes={meshes}
+          custom={saved.custom}
+          taken={taken}
+          onChange={(custom) => change({ custom })}
+          onClose={() => setOpen({ ...open, custom: false })}
+        />
+      )}
+    </div>
+  );
+}
+
+interface ToggleProps {
+  side: "left" | "right";
+  isOpen: boolean;
+  onClick: () => void;
+}
+
+/** In the middle of the inner edge of a panel, also when the panel is hidden. */
+function PanelToggle({ side, isOpen, onClick }: ToggleProps) {
+  const label = `${isOpen ? "Hide" : "Show"} the ${side} panel`;
+  return (
+    <button
+      type="button"
+      className={classes.toggle}
+      data-side={side}
+      aria-label={label}
+      title={label}
+      onClick={(event) => {
+        event.currentTarget.blur();
+        onClick();
+      }}
+    >
+      <Icon name={isOpen === (side === "left") ? "left" : "right"} size={14} />
+    </button>
+  );
+}

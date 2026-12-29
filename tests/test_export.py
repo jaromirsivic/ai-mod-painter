@@ -13,7 +13,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QImage
 from PySide6.QtWidgets import QMessageBox
 
-from ai_mod_painter.core import export
+from ai_mod_painter.core import export, export_viewer
 from ai_mod_painter.core.aircraft_mask import PALETTE
 from ai_mod_painter.core.animation_filter import AnimationFilter
 from ai_mod_painter.core.custom_keypoints import CustomKeypoints
@@ -117,6 +117,17 @@ def models(tmp_path):
     folder = write_jet(tmp_path / "models")
     write_surface(folder)
     return folder
+
+
+@pytest.fixture(autouse=True)
+def built_viewer(tmp_path_factory, monkeypatch):
+    """The page as it is built, but small."""
+    source = tmp_path_factory.mktemp("html")
+    (source / "viewer" / "js").mkdir(parents=True)
+    (source / "viewer.html").write_text("<html>", encoding="utf-8")
+    (source / "viewer" / "js" / "viewer.js").write_text("1", encoding="utf-8")
+    monkeypatch.setattr(export_viewer, "VIEWER_SOURCE", source)
+    return source
 
 
 @pytest.fixture
@@ -505,7 +516,7 @@ def test_only_the_models_used_are_copied(root, models, options):
     }
     assert all((models / "jet" / name).read_bytes() == data for name, data in copied.items())
     assert {p.name for p in Path(options.target).iterdir()} == {
-        *(DATA_DIR, MODELS_DIR, INDEX_FILE, LOG_FILE)
+        *(DATA_DIR, MODELS_DIR, INDEX_FILE, LOG_FILE, "viewer", "viewer.html")
     }
 
 

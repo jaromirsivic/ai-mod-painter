@@ -12,3 +12,6 @@ build/
 
 # Filled prompts waiting for the image generator
 prompt_queue/
+
+# The packages the viewer is built with
+viewer-src/node_modules/

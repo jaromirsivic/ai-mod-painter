@@ -1,0 +1,181 @@
+// @vitest-environment jsdom
+/** The page as a whole, without images: they need a real browser. */
+
+import { MantineProvider } from "@mantine/core";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { App } from "../src/components/App";
+import { AskProvider } from "../src/components/ask";
+import * as dataset from "../src/data/dataset";
+import type { FolderEntry } from "../src/data/dataset";
+
+vi.mock("../src/data/dataset", async (original) => ({
+  ...(await original<typeof dataset>()),
+  loadIndex: vi.fn(),
+  loadModels: vi.fn(),
+  loadFolder: vi.fn(),
+  loadImage: vi.fn(),
+  knowsJxl: vi.fn(),
+}));
+const mocked = vi.mocked(dataset);
+
+const folder = (i: number): FolderEntry => ({
+  path: `./data/f${i}`,
+  original_folder_name: `f${i}`,
+  tags: i === 0 ? [2, 5] : [],
+  output_size_px: [100, 50],
+  airport: `AP${i}`,
+  weather: null,
+  controls: null,
+  aircraft: [],
+});
+
+let root: Root;
+const all = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)];
+const rows = () => all("[aria-label=Folders] [role=option]");
+const chosen = () => rows().find((row) => row.ariaSelected === "true")?.title;
+const button = (name: string) =>
+  all("button").find((one) => one.ariaLabel === name || one.textContent?.startsWith(name))!;
+const isOn = (name: string) => button(name).getAttribute("aria-pressed");
+const press = (key: string, target: Element = document.body, more = {}) =>
+  act(async () => {
+    const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...more });
+    target.dispatchEvent(event);
+  });
+const click = (element: Element) => act(async () => (element as HTMLElement).click());
+
+async function open() {
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () =>
+    root.render(
+      <MantineProvider env="test">
+        <AskProvider>
+          <App />
+        </AskProvider>
+      </MantineProvider>,
+    ),
+  );
+}
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  window.matchMedia = () =>
+    ({ matches: false, addEventListener() {}, removeEventListener() {} }) as never;
+  Element.prototype.scrollIntoView = () => {};
+  HTMLCanvasElement.prototype.getContext = () => null;
+  const folders = Array.from({ length: 250 }, (_, i) => folder(i));
+  mocked.loadIndex.mockResolvedValue({ version: "1.0.0", folders });
+  mocked.loadModels.mockResolvedValue({ models: { jet: ["A", "B"] }, spheres: ["B"] });
+  mocked.loadFolder.mockRejectedValue(new Error("Cannot read it"));
+  mocked.loadImage.mockResolvedValue(document.createElement("img"));
+  mocked.knowsJxl.mockResolvedValue(true);
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  document.body.replaceChildren();
+  localStorage.clear();
+  vi.clearAllMocks();
+});
+
+it("lists a hundred folders with their tags and goes through them", async () => {
+  await open();
+  expect(rows()).toHaveLength(100);
+  expect(rows()[0].textContent).toBe("f025");
+  await click(rows()[99]);
+  expect(chosen()).toBe("f99");
+  await press("ArrowDown");
+  expect(chosen()).toBe("f100");
+  expect(rows()[0].title).toBe("f100");
+  await press("ArrowUp");
+  expect(chosen()).toBe("f99");
+  await click(button("Next page"));
+  expect(chosen()).toBeUndefined();
+  expect(rows()[0].title).toBe("f100");
+});
+
+it("reads only the layers that are shown", async () => {
+  await open();
+  await click(rows()[1]);
+  const files = () => mocked.loadImage.mock.calls.map(([, file]) => file).sort();
+  expect(files()).toEqual(["render-photo.jxl", "render.z.jxl"]);
+  await press("m");
+  expect(files()).toEqual(["mask.jxl", "render-photo.jxl", "render.z.jxl"]);
+  await press("m");
+  await press("m");
+  expect(files()).toHaveLength(3);
+  expect(mocked.loadFolder).toHaveBeenCalledTimes(4); // it failed and is tried again
+  expect(document.querySelector("[role=alert]")?.textContent).toBe("Cannot read it");
+});
+
+it("keys switch the buttons, but not while typing or with Ctrl", async () => {
+  await open();
+  const names = { r: "Show Rectangle", k: "Show Keypoints", f: "Auto Focus" };
+  for (const [key, name] of Object.entries(names)) {
+    expect(isOn(name)).toBe("false");
+    await press(key);
+    expect(isOn(name)).toBe("true");
+  }
+  await press("r", document.querySelector("[aria-label=Page]")!);
+  await press("r", document.body, { ctrlKey: true });
+  await press("r", document.body, { repeat: true });
+  expect(isOn("Show Rectangle")).toBe("true");
+  await press("R");
+  expect(isOn("Show Rectangle")).toBe("false");
+});
+
+it("panels hide, and the chosen card stays", async () => {
+  await open();
+  await click(rows()[1]);
+  await click(all("[role=tab]")[1]);
+  expect(document.body.textContent).toContain("AP1");
+  await press("ArrowDown");
+  expect(document.body.textContent).toContain("AP2");
+  await click(button("Hide the left panel"));
+  await click(button("Hide the right panel"));
+  expect(rows()).toEqual([]);
+  expect(all("[role=tab]")).toEqual([]);
+  await click(button("Show the left panel"));
+  await click(button("Show the right panel"));
+  expect(chosen()).toBe("f2");
+  expect(document.body.textContent).toContain("AP2");
+});
+
+it("what is chosen in the window … is kept until it is forgotten", async () => {
+  await open();
+  expect((button("Forget all") as HTMLButtonElement).disabled).toBe(true);
+  await click(button("Select keypoints"));
+  await click(all("[role=dialog] input[type=checkbox]")[0]);
+  await click(button("Add A"));
+  await click(button("Add B"));
+  const saved = () => JSON.parse(localStorage.getItem("ai-mod-painter-viewer")!);
+  expect(saved().unticked).toEqual(["A"]);
+  expect(saved().polygons[0].points).toEqual(["A", "B"]);
+  await click(button("Move the point up"));
+  expect(saved().polygons[0].points).toEqual(["B", "A"]);
+  await click(button("Remove"));
+  expect(saved().polygons[0].points).toEqual(["A"]);
+  await click(button("Forget all"));
+  expect(saved()).not.toBeNull();
+  await click(all("[aria-modal=true] button[type=submit]")[0]);
+  expect(saved()).toBeNull();
+});
+
+it("says what is wrong", async () => {
+  mocked.knowsJxl.mockResolvedValue(false);
+  await open();
+  expect(document.querySelector("[role=alert]")?.textContent).toContain("Firefox, Chrome or Brave");
+  await act(async () => root.unmount());
+  mocked.loadIndex.mockRejectedValue(new Error("Cannot read viewer/data/index.js"));
+  await open();
+  expect(document.body.textContent).toContain("Cannot read viewer/data/index.js. Export");
+});

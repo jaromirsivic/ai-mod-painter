@@ -24,7 +24,9 @@ models' `keypoints-simple.json`, `keypoints-description.json` and `mesh-simple.j
 name and shape of `keypoints2d-manual.json` (the points changed by hand) only in
 `core/manual_keypoints.py`; the
 name and shape of `tags.json` (the tags of an image) only in `core/tags.py`; the names and shapes of
-the files Export writes only in `core/export.py` and, of its `index.json`, in `core/export_index.py`. The folder model stays
+the files Export writes only in `core/export.py`, of its `index.json` in `core/export_index.py` and of
+those for the web viewer in `core/export_viewer.py`; the viewer reads them only in
+`viewer-src/src/data/dataset.ts`. The folder model stays
 universal, and the app must keep working on trees without these names (generic layer
 order, no prompts and Add disabled, the filter leaves out what lacks what it asks for, Auto Approve leaves gray what it cannot judge, Export leaves out what lacks a file and logs it, Show Keypoints and Mask draw nothing and say why).
 
@@ -35,3 +37,14 @@ uv run ruff check
 uv run ruff format --check
 uv run pytest
 ```
+
+After a change in `viewer-src` also, there (the last one writes `html`, which is in git):
+
+```
+npm run check
+npm test
+npm run build
+```
+
+A change of the keypoint computations in `core` or in `viewer-src/src/geometry` belongs to both, see
+`tests/viewer_golden.py`.

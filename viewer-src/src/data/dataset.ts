@@ -1,0 +1,144 @@
+/**
+ * The exported dataset beside the page: the names of its files, what is in them, how to read them.
+ *
+ * Only this module knows the names. `src/ai_mod_painter/core/export_viewer.py` writes the scripts;
+ * the images and `index.json` are described in the README of the repository.
+ */
+
+import type { Matrix, Vec3 } from "../geometry/matrix";
+import type { MeshData } from "../geometry/mesh";
+import type { Rectangle } from "../geometry/view";
+
+/** From the top to the bottom. */
+export const LAYERS = [
+  { id: "mask", file: "mask.jxl", shown: false },
+  { id: "photo", file: "render-photo.jxl", shown: true },
+  { id: "depth", file: "render.z.jxl", shown: true },
+] as const;
+
+export type LayerId = (typeof LAYERS)[number]["id"];
+
+/** An aircraft in `index.json`. */
+export interface IndexAircraft {
+  id: string;
+  model_id: string;
+  type: string;
+  operation: string | null;
+  livery: { id: string; name: string } | null;
+  distance: number;
+}
+
+/** One of the `folders` in `index.json`, with what the viewer uses of it. */
+export interface FolderEntry {
+  path: string;
+  original_folder_name: string;
+  tags: number[];
+  output_size_px: [number, number];
+  airport: string | null;
+  weather: Record<string, unknown> | null;
+  controls: Record<string, unknown> | null;
+  aircraft: IndexAircraft[];
+}
+
+export interface DatasetIndex {
+  version: string;
+  folders: FolderEntry[];
+}
+
+/** The keypoints every model has, and which of the names are spheres. */
+export interface ModelNames {
+  models: Record<string, string[]>;
+  spheres: string[];
+}
+
+export interface FolderKeypoint {
+  name: string;
+  /** Metres in the coordinates of the aircraft. */
+  place: Vec3;
+  /** Of a sphere. */
+  r?: number;
+  /** The user of the application added it before the export. */
+  custom?: true;
+  /** Pixels; not there for a point behind the camera, and neither is `visible`. */
+  x?: number;
+  y?: number;
+  visible?: boolean;
+}
+
+export interface FolderAircraft {
+  id: string;
+  model_id: string;
+  type: string;
+  matrix: Matrix;
+  bend: number;
+  keypoints: FolderKeypoint[];
+}
+
+export interface FolderData {
+  image_size: [number, number];
+  camera: Matrix;
+  projection: Matrix;
+  focus: Rectangle | null;
+  boxes: { rectangle: Rectangle; complete: boolean }[];
+  aircraft: FolderAircraft[];
+}
+
+declare global {
+  interface Window {
+    aiModViewer?: Record<string, unknown>;
+  }
+}
+
+const encoded = (path: string) => path.split("/").map(encodeURIComponent).join("/");
+
+/** Runs one of the scripts and takes what it left; a page opened from a folder may not fetch. */
+function load<T>(name: string): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    const failed = () => reject(new Error(`Cannot read viewer/data/${name}.js`));
+    script.src = `viewer/data/${encoded(name)}.js`;
+    script.onload = () => {
+      script.remove();
+      const data = window.aiModViewer?.[name];
+      delete window.aiModViewer?.[name];
+      if (data === undefined) failed();
+      else resolve(data as T);
+    };
+    script.onerror = () => {
+      script.remove();
+      failed();
+    };
+    document.head.append(script);
+  });
+}
+
+export const loadIndex = () => load<DatasetIndex>("index");
+export const loadModels = () => load<ModelNames>("models");
+export const loadMesh = (model: string) => load<MeshData>(`models/${model}`);
+export const loadFolder = (entry: FolderEntry) =>
+  load<FolderData>(`folders/${entry.original_folder_name}`);
+
+/** The image of a layer, ready to be drawn. */
+export async function loadImage(entry: FolderEntry, file: string): Promise<HTMLImageElement> {
+  const image = new Image();
+  image.src = `${encoded(entry.path)}/${file}`;
+  try {
+    await image.decode();
+  } catch {
+    throw new Error(`Cannot show ${entry.path}/${file}`);
+  }
+  return image;
+}
+
+/** One black pixel. */
+const TINY_JXL = "data:image/jxl;base64,/woAEBAJCAABABgASxiLFYIB";
+
+/** Whether this browser shows JPEG XL at all. */
+export async function knowsJxl(): Promise<boolean> {
+  const image = new Image();
+  image.src = TINY_JXL;
+  return image.decode().then(
+    () => true,
+    () => false,
+  );
+}

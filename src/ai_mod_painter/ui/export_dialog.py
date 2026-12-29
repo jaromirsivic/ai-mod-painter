@@ -112,7 +112,7 @@ def describe_models(check: ModelCheck, animations: Sequence[Path]) -> tuple[str,
 
 
 def describe(summary: Summary) -> str:
-    lines = [summary.problem] if summary.problem else []
+    lines = [text for text in (summary.problem, summary.viewer_problem) if text]
     lines += [f"Exported: {summary.exported}", f"Not exported: {len(summary.skipped)}"]
     if summary.skipped:
         lines += ["", *(f"{name}: {why}" for name, why in summary.skipped)]

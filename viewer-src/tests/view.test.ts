@@ -1,0 +1,48 @@
+import { expect, it } from "vitest";
+import type { Point } from "../src/geometry/matrix";
+import { fit, fitRect, MAX_ZOOM, MIN_ZOOM, panned, toScreen, zoomed } from "../src/geometry/view";
+
+const IMAGE: Point = [1672, 941];
+const SIZE: Point = [1000, 600];
+
+it("fits the whole image", () => {
+  const view = fit(IMAGE, SIZE);
+  expect(view.zoom).toBeCloseTo(996 / 1672);
+  expect(view.centre).toEqual([836, 470.5]);
+});
+
+// The same numbers are in tests/test_viewer_golden.py of the application.
+it.each([
+  [[499, 525, 1249, 941], 800 / 750, [874, 733]],
+  [[-9000, 100, 900, 300], 800 / 4244, [-1222, 200]],
+] as const)("zooms to a rectangle like F6", (rectangle, zoom, centre) => {
+  const view = fitRect(rectangle, IMAGE, SIZE);
+  expect(view.zoom).toBeCloseTo(zoom, 6);
+  expect(view.centre).toEqual(centre);
+});
+
+it("keeps what is under the mouse when it zooms", () => {
+  const view = fit(IMAGE, SIZE);
+  const at: Point = [123, 456];
+  const position: Point = [
+    view.centre[0] + (at[0] - 500) / view.zoom,
+    view.centre[1] + (at[1] - 300) / view.zoom,
+  ];
+  const closer = zoomed(view, 4, at, SIZE);
+  expect(closer.zoom).toBeCloseTo(2 * view.zoom);
+  const now = toScreen(closer, position, SIZE);
+  expect(now[0]).toBeCloseTo(at[0]);
+  expect(now[1]).toBeCloseTo(at[1]);
+});
+
+it("has limits", () => {
+  const view = fit(IMAGE, SIZE);
+  expect(zoomed(view, 1000, [0, 0], SIZE).zoom).toBe(MAX_ZOOM);
+  expect(zoomed(view, -1000, [0, 0], SIZE).zoom).toBe(MIN_ZOOM);
+  const far = panned({ zoom: 1, centre: [0, 0] }, [1e9, -1e9], IMAGE, SIZE);
+  expect(far.centre).toEqual([-(2 * 1672 + 500), 941 * 3 + 300]);
+});
+
+it("moves the image with the mouse", () => {
+  expect(panned({ zoom: 2, centre: [100, 100] }, [10, -20], IMAGE, SIZE).centre).toEqual([95, 110]);
+});

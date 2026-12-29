@@ -12,24 +12,23 @@ found again even when the folders themselves are named otherwise one day.
 
 ``ExportIndex`` reads the file, replaces or adds entries and writes it whole, one folder per line.
 Everything else in the file stays as it is. A file that is no such index is never overwritten.
+The viewer gets the same as a script (``export_viewer.py``).
 """
 
 from __future__ import annotations
 
 import json
-import os
-import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from ai_mod_painter.core.export_viewer import write_index
+from ai_mod_painter.core.files import write_atomically
 from ai_mod_painter.core.keypoints import WorldFacts
 
 INDEX_FILE = "index.json"
 VERSION = "1.0.0"
 """Of a new file. One with another first number has another shape."""
 NAME_KEY = "original_folder_name"
-REPLACE_TRIES = 10
-"""Another program may be reading the file, and it cannot be replaced then."""
 
 Rectangle = tuple[int, int, int, int]
 """Left, top, right, bottom in pixels; the last two are just outside."""
@@ -122,16 +121,12 @@ class ExportIndex:
         self.is_changed = True
 
     def write(self) -> None:
-        """Write the file when something changed, atomically. Raises ``OSError``."""
+        """Write the file and its copy for the viewer when something changed. Raises ``OSError``."""
         if not self.is_changed:
             return
-        temp = self.path.with_name(f".{INDEX_FILE}.tmp")
-        try:
-            temp.write_text(_dump(self._data), encoding="utf-8", newline="\n")
-            _replace(temp, self.path)
-        except OSError:
-            temp.unlink(missing_ok=True)
-            raise
+        text = _dump(self._data)
+        write_atomically(self.path, text.encode("utf-8"))
+        write_index(self.path.parent, text)
         self.is_changed = False
 
 
@@ -163,17 +158,6 @@ def _read(path: Path) -> dict:
             f"{INDEX_FILE} in this folder has the version {version or 'missing'}, not {VERSION}"
         )
     return data
-
-
-def _replace(temp: Path, path: Path) -> None:
-    for attempt in range(REPLACE_TRIES):
-        try:
-            os.replace(temp, path)
-            return
-        except PermissionError:
-            if attempt == REPLACE_TRIES - 1:
-                raise
-            time.sleep(0.05 * (attempt + 1))
 
 
 def _dump(data: dict) -> str:

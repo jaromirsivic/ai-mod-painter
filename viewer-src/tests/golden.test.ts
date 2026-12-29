@@ -1,0 +1,124 @@
+/** The same results as the application; `tests/viewer_golden.py` in the repository makes them. */
+
+import { describe, expect, it } from "vitest";
+import type { FolderData } from "../src/data/dataset";
+import type { Matrix, Point, Vec3 } from "../src/geometry/matrix";
+import { add } from "../src/geometry/matrix";
+import { Mesh, type MeshData } from "../src/geometry/mesh";
+import { Orbit } from "../src/geometry/orbit";
+import { makeOverlay, type Overlay } from "../src/geometry/overlay";
+import type { CustomKeypoint } from "../src/state/custom";
+import { readShapes } from "../src/state/shapes";
+import json from "./golden.json";
+
+interface Golden {
+  mesh: MeshData;
+  custom: CustomKeypoint[];
+  unticked: string[];
+  shapes: unknown[];
+  overlays: { name: string; folder: FolderData; overlay: Overlay }[];
+  surface: {
+    bends: Point;
+    box: [Vec3, Vec3];
+    lines: { origin: Vec3; direction: Vec3; bend: number; hit: Vec3 | null }[];
+    places: { place: Vec3; bend: number; closest: Vec3; shift: Vec3 }[];
+  };
+  orbit: {
+    action: "turn" | "zoom" | "move";
+    values: number[];
+    matrix: Matrix;
+    eye: Vec3;
+    direction: Vec3;
+    pixel: Point | null;
+    outline: Point[] | null;
+  }[];
+}
+const golden = json as unknown as Golden;
+const mesh = new Mesh(golden.mesh);
+
+/** Numbers may differ by `tolerance`, everything else is the same. */
+function expectClose(found: unknown, wanted: unknown, tolerance: number, where = "") {
+  if (typeof wanted === "number") {
+    expect(typeof found, where).toBe("number");
+    expect(Math.abs((found as number) - wanted), where).toBeLessThanOrEqual(tolerance);
+  } else if (typeof wanted === "object" && wanted !== null) {
+    expect(Object.keys(found as object).sort(), where).toEqual(Object.keys(wanted).sort());
+    for (const [key, value] of Object.entries(wanted)) {
+      const inside = (found as Record<string, unknown>)[key];
+      expectClose(inside, value, tolerance, `${where}.${key}`);
+    }
+  } else {
+    expect(found, where).toBe(wanted);
+  }
+}
+
+describe("what is drawn over the image", () => {
+  it.each(golden.overlays)("$name", ({ folder, overlay }) => {
+    const found = makeOverlay(
+      folder,
+      () => golden.custom,
+      new Map([["plane", mesh]]),
+      new Set(golden.unticked),
+      readShapes(golden.shapes),
+    );
+    expectClose(found, overlay, 0.01);
+  });
+
+  it("covers what it should", () => {
+    const all = golden.overlays.map(({ overlay }) => overlay);
+    const dots = all.flatMap((overlay) => overlay.dots);
+    expect(new Set(dots.map((dot) => dot.hidden))).toEqual(new Set([true, false]));
+    expect(dots.some((dot) => dot.outside)).toBe(true);
+    expect(dots.some((dot) => dot.custom && dot.hidden)).toBe(true);
+    const shapes = all.flatMap((overlay) => overlay.shapes);
+    expect(shapes.some((shape) => shape.kind === "sphere" && shape.custom)).toBe(true);
+    expect(shapes.some((shape) => shape.kind === "sphere" && !shape.custom)).toBe(true);
+    expect(all.at(-1)).toEqual({ dots: [], labels: [], shapes: [] });
+  });
+});
+
+describe("the surface of a model", () => {
+  it("knows its bends and its box", () => {
+    expect(mesh.bends()).toEqual(golden.surface.bends);
+    const { low, high } = mesh.surface(1.6);
+    expectClose([low, high], golden.surface.box, 1e-9);
+  });
+
+  it("is hit by lines at the same places", () => {
+    const { lines } = golden.surface;
+    expect(lines.filter((line) => line.hit).length).toBeGreaterThan(10);
+    expect(lines.filter((line) => !line.hit).length).toBeGreaterThan(10);
+    for (const { origin, direction, bend, hit } of lines) {
+      const surface = mesh.surface(bend);
+      const anchor = surface.hit(origin, direction);
+      expectClose(anchor && surface.at(anchor), hit, 1e-6);
+    }
+  });
+
+  it("has the same nearest places, which bend the same", () => {
+    for (const { place, bend, closest, shift } of golden.surface.places) {
+      const anchor = mesh.surface().closest(place);
+      expectClose(mesh.surface().at(anchor), closest, 1e-6);
+      expectClose(add(mesh.shiftAt(anchor, bend), [0, 0, 0]), shift, 1e-6);
+    }
+  });
+});
+
+it("the camera around a model moves the same", () => {
+  const size: Point = [640, 480];
+  const orbit = new Orbit([0, -7, -1.5], [12, 7, 1.5]);
+  for (const { action, values, ...wanted } of golden.orbit) {
+    if (action === "turn") orbit.turn(values[0], values[1]);
+    else if (action === "zoom") orbit.zoom(values[0]);
+    else orbit.move(values[0], values[1], size);
+    const [eye, direction] = orbit.ray([200, 77], size);
+    const found = {
+      matrix: orbit.matrix(size),
+      eye,
+      direction,
+      pixel: orbit.onScreen([1, 2, 3], size),
+      outline: orbit.outline([5, 1, 0.5], 1.25, size),
+    };
+    expectClose(found, wanted, 1e-6, action);
+  }
+});
