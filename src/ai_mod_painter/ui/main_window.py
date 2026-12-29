@@ -11,6 +11,7 @@ made there; Show Keypoints draws them too, with their points as dots, ticked or 
 there is drawn instead of its two spheres. All of it can be saved there under names
 (``core/keypoint_sets.py``).
 
+Export → Export… writes a dataset of the animations listed (``export_dialog.py``).
 The + before the … opens a 3D model to which the user adds points (``custom_keypoints_dialog.py``).
 They are drawn like the others until the application ends or another models folder is chosen.
 
@@ -54,12 +55,13 @@ is shown once its first result is there, and playback waits for the full one. Ke
 are drawn over it and stay sharp.
 
 The aircraft mask (Mask in the layers panel, or M) is painted over the composed and refocused
-image, so it stays sharp too (``core/aircraft_mask.py``). It exists only in memory. With Mask 2
+image, so it stays sharp too (``core/frame_mask.py``). It exists only in memory. With Mask 2
 it blinks: a timer shows the image by turns with it and without it.
 """
 
 from __future__ import annotations
 
+import copy
 import json
 import random
 import sys
@@ -108,7 +110,6 @@ from PySide6.QtWidgets import (
 )
 
 from ai_mod_painter import APP_NAME
-from ai_mod_painter.core.aircraft_mask import PALETTE, MaskPart, draw_mask
 from ai_mod_painter.core.animation_filter import (
     AnimationFilter,
     dump_filter,
@@ -127,7 +128,17 @@ from ai_mod_painter.core.auto_approve import (
 from ai_mod_painter.core.compositor import canvas_layer, compose, needed_paths, straight_color
 from ai_mod_painter.core.custom_keypoints import without_custom
 from ai_mod_painter.core.depth import distance_cm, distances_m, format_distance
+from ai_mod_painter.core.export import (
+    ModelCheck,
+    Options,
+    check_models,
+    dump_options,
+    export_animations,
+    load_options,
+)
+from ai_mod_painter.core.export import Summary as ExportSummary
 from ai_mod_painter.core.focus import refocus
+from ai_mod_painter.core.frame_mask import frame_mask, mask_paths
 from ai_mod_painter.core.image_cache import ImageCache
 from ai_mod_painter.core.keypoint_polygons import (
     Shape,
@@ -145,7 +156,6 @@ from ai_mod_painter.core.keypoints import (
     KeypointLibrary,
     Sphere,
     aircraft_boxes,
-    aircraft_distances,
     project,
     project_polygons,
     project_tic_tacs,
@@ -159,9 +169,7 @@ from ai_mod_painter.core.layer_presets import (
     DEPTH_LAYER,
     PHOTO_LAYER,
     RENDER_LAYER,
-    AircraftFile,
     CyclePhase,
-    aircraft_files,
     cycle_layers,
     cycle_phase,
     default_preset,
@@ -200,6 +208,7 @@ from ai_mod_painter.core.tags import animation_tags
 from ai_mod_painter.ui.animation_panel import AnimationPanel
 from ai_mod_painter.ui.auto_approve_dialog import AutoApproveDialog
 from ai_mod_painter.ui.custom_keypoints_dialog import CustomKeypointsDialog
+from ai_mod_painter.ui.export_dialog import ExportDialog
 from ai_mod_painter.ui.facts_loader import FactsLoader
 from ai_mod_painter.ui.filter_dialog import FilterDialog
 from ai_mod_painter.ui.image_view import ImageView, Polygon, format_zoom
@@ -443,6 +452,7 @@ class MainWindow(QMainWindow):
         self._saved_keypoints: dict[str, KeypointSet] = {}
         self._keypoints_dialog: KeypointsDialog | None = None
         self._custom_dialog: CustomKeypointsDialog | None = None
+        self._export_dialog: ExportDialog | None = None
         self._filter = AnimationFilter()
         self._saved_filters: dict[str, AnimationFilter] = {}
         self._filter_dialog: FilterDialog | None = None
@@ -594,6 +604,11 @@ class MainWindow(QMainWindow):
         exit_action.setShortcut(QKeySequence.StandardKey.Quit)
         exit_action.triggered.connect(self.close)
         file_menu.addAction(exit_action)
+
+        export_menu = self.menuBar().addMenu("&Export")
+        self.export_action = QAction("&Export…", self)
+        self.export_action.triggered.connect(self.export)
+        export_menu.addAction(self.export_action)
 
         view_menu = self.menuBar().addMenu("&View")
         self.show_animations_action = QAction("Show &animations panel", self)
@@ -1061,6 +1076,51 @@ class MainWindow(QMainWindow):
             self._auto_approve_dialog.deleteLater()
             self._auto_approve_dialog = None
 
+    # --- export ------------------------------------------------------------------------
+
+    def export(self) -> None:
+        """Export → Export…: the dialog that writes the animations listed into another folder."""
+        root = self.animations.root
+        if root is None:
+            self._show_error("Export: open a folder with animations first")
+            return
+        models = self.animations.models_folder
+        if models is None or self._keypoint_library is None:
+            self._ask_for_models_folder("Export")
+            return
+        self.cancel_batch()
+        self.stop()
+        custom = copy.deepcopy(self._keypoint_library.custom)
+
+        def check(animations, report, is_cancelled) -> ModelCheck:
+            return check_models(animations, models, report, is_cancelled)
+
+        def export_all(animations, options, title, report, is_cancelled) -> ExportSummary:
+            return export_animations(
+                animations, options, models, custom, report, is_cancelled, f"{title} in {root}"
+            )
+
+        options = load_options(self._settings.value("export", "", type=str))
+        dialog = ExportDialog(options, (root, models), check, export_all, self)
+        dialog.confirmed.connect(self._save_export_options)
+        dialog.finished.connect(self._on_export_closed)
+        self._export_dialog = dialog
+        self._show_exportable()
+        dialog.open()
+
+    def _save_export_options(self, options: Options) -> None:
+        self._settings.setValue("export", dump_options(options))
+
+    def _show_exportable(self) -> None:
+        """Tell the dialog which animations are listed, once the filter knows."""
+        if self._export_dialog is not None and not self._filter_waits:
+            self._export_dialog.set_animations(self.animations.animations)
+
+    def _on_export_closed(self) -> None:
+        if self._export_dialog is not None:
+            self._export_dialog.deleteLater()
+            self._export_dialog = None
+
     # --- filter ------------------------------------------------------------------------
 
     def choose_filter(self) -> None:
@@ -1108,6 +1168,7 @@ class MainWindow(QMainWindow):
         else:
             self._set_note("filter", "")
         self._show_undecided()
+        self._show_exportable()
 
     def _load_facts(self, sizes: bool) -> bool:
         """Read what is not known yet; ``False`` when that is nothing."""
@@ -1834,12 +1895,7 @@ class MainWindow(QMainWindow):
 
     def _mask_paths(self, frame: Frame) -> list[Path]:
         """The images the mask of a frame is made of; none while Mask is off."""
-        if not self.layers.mask_button.isChecked():
-            return []
-        files = aircraft_files(frame)
-        paths = [file.image for file in files]
-        depths = [file.depth for file in files] + [frame.files.get(DEPTH_LAYER)]
-        return paths + [depth for depth in depths if files and depth is not None]
+        return mask_paths(frame) if self.layers.mask_button.isChecked() else []
 
     def _update_mask(self, frame: Frame) -> None:
         """Make the mask of the current frame (its images are decoded), or take it away."""
@@ -1847,68 +1903,18 @@ class MainWindow(QMainWindow):
             self._mask = None
             self._set_note("mask", "")
             return
-        files, notes = self._mask_order(frame)
-        colors: dict[str, int] = {}
-        for file in files:  # nearest first; images of one aircraft share its color
-            colors.setdefault(file.id, len(colors))
-        if len(colors) > len(PALETTE):
-            notes.append(f"more than {len(PALETTE)} aircraft, colors repeat")
-
-        depth_path = frame.files.get(DEPTH_LAYER)
-        scene_depth = self.cache.get(depth_path) if depth_path is not None else None
-        if files and scene_depth is None:
-            notes.append(f"no usable {DEPTH_LAYER}, aircraft shown whole")
-        shown: list[AircraftFile] = []
-        parts: list[MaskPart] = []
-        for file in files:
-            image = self.cache.get(file.image)
-            if image is None:
-                notes.append(f"cannot read {file.image.name}")
-                continue
-            depth = self.cache.get(file.depth) if file.depth is not None else None
-            if depth is None and scene_depth is not None:
-                notes.append(f"no usable distances of {file.id}, shown whole")
-            shown.append(file)
-            parts.append(MaskPart(image, depth, colors[file.id]))
-
+        mask = frame_mask(frame, self._keypoint_library, self.cache.get)
         size = next(iter(self._composed.values())).size()
         made_of = (
             size.toTuple(),
-            scene_depth.cacheKey() if scene_depth is not None else None,
-            tuple(
-                (p.image.cacheKey(), p.depth.cacheKey() if p.depth is not None else None, p.color)
-                for p in parts
-            ),
-            tuple(notes),
+            tuple((part.image.cacheKey(), part.color) for part in mask.parts),
+            tuple(mask.notes),
         )
         if self._last_mask is None or self._last_mask.made_of != made_of:
-            image, gone = draw_mask(parts, scene_depth, size)
-            hidden = [file.id for file, all_of_it in zip(shown, gone, strict=True) if all_of_it]
-            if hidden:
-                notes.append(f"{', '.join(hidden)} hidden behind something in {DEPTH_LAYER}")
-            note = "Mask: " + "; ".join(notes) if notes else ""
-            self._last_mask = _Mask(made_of, image, note)
+            note = "Mask: " + "; ".join(mask.notes) if mask.notes else ""
+            self._last_mask = _Mask(made_of, mask.draw(size), note)
         self._mask = self._last_mask.image
         self._set_note("mask", self._last_mask.note)
-
-    def _mask_order(self, frame: Frame) -> tuple[list[AircraftFile], list[str]]:
-        """The aircraft images of a frame, nearest first, and what is wrong with the order.
-
-        Aircraft missing in the scene are the farthest; without a scene the order is by number.
-        """
-        files = aircraft_files(frame)
-        if not files:
-            return [], [f"no images of single aircraft in {frame.name}"]
-        try:
-            scene = read_scene(frame.path)
-        except KeypointError as error:
-            return files, [f"{error}, colors by aircraft number"]
-        if scene is None:
-            return files, [f"no {SCENE_FILE} in {frame.name}, colors by aircraft number"]
-        distances = aircraft_distances(scene, self._keypoint_library)
-        unknown = dict.fromkeys(file.id for file in files if file.id not in distances)
-        files.sort(key=lambda file: distances.get(file.id, float("inf")))  # keeps ties by number
-        return files, [f"{', '.join(unknown)} not in {SCENE_FILE}"] if unknown else []
 
     def _show_image(self, image: QImage | None) -> None:
         """Put an image of the current frame on screen, with the mask over it."""
@@ -2547,6 +2553,8 @@ class MainWindow(QMainWindow):
             self._keypoints_dialog.close()
         if self._auto_approve_dialog is not None:
             self._auto_approve_dialog.shutdown()
+        if self._export_dialog is not None:
+            self._export_dialog.shutdown()
         self.animations.shutdown()
         self._facts.shutdown()
         self._settings.setValue("geometry", self.saveGeometry())

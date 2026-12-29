@@ -22,7 +22,7 @@ Ctrl+Space shows or hides ``render_aircraft.png`` (:data:`AIRCRAFT_LAYER`).
 
 The aircraft mask (``aircraft_mask.py``) is made of the PNG images with ``aircraft-<number>``
 in their name (:func:`aircraft_files`), as ``aircraft_aircraft-15_sun.png``. That part is the
-aircraft's ``id`` in the scene, and ``aircraft_aircraft-15_sun.z.png`` holds its distances.
+aircraft's ``id`` in the scene. ``aircraft_aircraft-15_sun.z.png``, its distances, is not used.
 
 The status line reads the distance from the camera under the cursor from
 ``render.z.png`` (:data:`DEPTH_LAYER`, decoded by ``depth.py``), shown or hidden.
@@ -78,7 +78,6 @@ class AircraftFile:
     id: str
     """``aircraft-15``, in lower case."""
     image: Path
-    depth: Path | None
 
 
 def aircraft_files(frame: Frame) -> list[AircraftFile]:
@@ -88,8 +87,7 @@ def aircraft_files(frame: Frame) -> list[AircraftFile]:
         match = _AIRCRAFT_ID.search(key)
         if match is None or not key.endswith(".png") or key.endswith(HIDDEN_SUFFIX):
             continue
-        depth = frame.files.get(key.removesuffix(".png") + HIDDEN_SUFFIX)
-        found.append(AircraftFile(match.group(), path, depth))
+        found.append(AircraftFile(match.group(), path))
     found.sort(key=lambda file: (natural_key(file.id), natural_key(file.image.name)))
     return found
 

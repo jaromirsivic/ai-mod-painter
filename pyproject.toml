@@ -6,6 +6,7 @@ readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.12,<3.14"
 dependencies = [
+    "imagecodecs>=2026.1",
     "numpy>=2.1",
     "opencv-python-headless>=4.10",
     "pyside6-essentials>=6.8,<7",

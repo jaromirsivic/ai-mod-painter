@@ -18,6 +18,9 @@ from ai_mod_painter.core.keypoints import (
     SceneAircraft,
     aircraft_boxes,
     aircraft_distances,
+    animation_models,
+    euler_xyz,
+    image_points,
     invert,
     multiply,
     nearest_sample,
@@ -29,6 +32,7 @@ from ai_mod_painter.core.keypoints import (
     read_scene,
     read_scene_facts,
     read_weather_time,
+    scene_facts,
     scene_frames,
 )
 from ai_mod_painter.core.manual_keypoints import ManualPoint
@@ -1004,3 +1008,198 @@ def test_a_custom_sphere_at_the_place_of_another_is_one_of_its_own(wing):
     wing.custom.add("jet", 0, 0, 0, 1, False)
     result = project(scene_of(plane(at=(0, 0, -20))), wing, SIZE)
     assert [sphere.is_custom for sphere in result.spheres] == [False, True]
+
+
+# --- the keypoints as data (export) ------------------------------------------------------
+
+
+def by_name(aircraft):
+    return {point.name: point for point in aircraft.points}
+
+
+def test_the_points_as_data_are_where_they_are_drawn(models):
+    points = [("A", 1, 2, 0, 0), ("B", 90, 0, 3, 0), ("S", 0, 0, 0, 2.0), ("T", 5, 0, 0, 1.0)]
+    models("jet", [sample(0.0, *points)])
+    models.mesh("jet", wall(1.0))
+    library = KeypointLibrary(models.folder)
+    library.custom.add("jet", 0, 1, 2, 0, on_plane=False)
+    scene = scene_of(plane(), replace(plane(at=(3, 0, -80)), id="aircraft-02"))
+    names = {"A", "B", "S", "T", "Custom 01"}
+
+    drawn = project(scene, library, SIZE, pinned=names).dots
+    first, second = image_points(scene, library, SIZE)
+    assert (first.id, first.model_id, second.id) == ("aircraft-01", "jet", "aircraft-02")
+    data = [*first.points, *second.points]
+    assert [p.name for p in first.points] == ["A", "B", "S", "T", "Custom 01"]
+    assert [(p.x, p.y, not p.visible) for p in data] == [(d.x, d.y, d.hidden) for d in drawn]
+    assert by_name(first)["B"].x > SIZE[0]  # beside the image, and still there
+    assert by_name(first)["A"].distance == pytest.approx(math.sqrt(1 + 4 + 2500))
+    assert by_name(second)["S"].distance == pytest.approx(math.hypot(3, 80))
+
+
+def test_the_centre_of_a_sphere_says_whether_it_is_visible(models):
+    models("jet", [sample(0.0, ("IN", 0, 0, 0, 0.5), ("OUT", 5, 0, 0, 0.5))])
+    models.mesh("jet", wall(1.0))
+    (aircraft,) = image_points(scene_of(plane()), KeypointLibrary(models.folder), SIZE)
+    assert {p.name: p.visible for p in aircraft.points} == {"IN": False, "OUT": True}
+
+
+def test_the_radius_is_that_of_the_outline_in_the_middle_and_never_stretched(models):
+    models("jet", [sample(0.0, ("MID", 0, 0, 0, 0.5), ("EDGE", 60, 0, 0, 0.5), ("P", 0, 0, 0, 0))])
+    models.mesh("jet", wall(1.0))
+    library = KeypointLibrary(models.folder)
+    scene = scene_of(plane())
+    points = by_name(image_points(scene, library, SIZE)[0])
+    middle, edge = (outline for outline in outlines(project(scene, library, SIZE)))
+    xs = [x for x, _y in middle]
+    assert points["MID"].radius == pytest.approx((max(xs) - min(xs)) / 2, rel=1e-3)
+    xs = [x for x, _y in edge]
+    assert (max(xs) - min(xs)) / 2 > points["EDGE"].radius * 1.3
+    assert points["EDGE"].radius == pytest.approx(points["MID"].radius)
+    assert points["P"].radius is None
+
+
+def test_a_larger_aircraft_has_larger_spheres_and_the_same_distances(models):
+    models("jet", [sample(0.0, ("S", 0, 0, 0, 0.5))])
+    models.mesh("jet", wall(1.0))
+    library = KeypointLibrary(models.folder)
+    large = replace(plane(), matrix=((2, 0, 0, 0), (0, 2, 0, 0), (0, 0, 2, -50), (0, 0, 0, 1)))
+    (one,), (two,) = (image_points(scene_of(a), library, SIZE)[0].points for a in (plane(), large))
+    assert two.radius == pytest.approx(2 * one.radius) and two.distance == one.distance == 50
+
+
+def test_a_change_by_hand_moves_the_point_but_not_its_distance(models):
+    models("jet", [sample(0.0, ("A", 0, 0, 0, 0), ("B", 0, 0, 0, 0))])
+    models.mesh("jet", wall(1.0))
+    manual = {
+        ("aircraft-01", "A"): ManualPoint(12.5, 900.0, True),
+        ("aircraft-01", "B"): ManualPoint(20.0, 30.0, None),
+    }
+    library = KeypointLibrary(models.folder)
+    points = by_name(image_points(scene_of(plane()), library, SIZE, manual)[0])
+    a, b = points["A"], points["B"]
+    assert (a.x, a.y, a.visible, a.distance) == (12.5, 900.0, True, 50)
+    assert (b.x, b.y, b.visible) == (20.0, 30.0, False)  # only moved: the surface decides
+
+
+def test_points_behind_the_camera_are_left_out_of_the_data(models):
+    models("jet", [sample(0.0, ("AHEAD", 0, 0, 0, 0), ("BEHIND", 0, 0, 80, 0))])
+    models.mesh("jet", wall(1.0))
+    (aircraft,) = image_points(scene_of(plane()), KeypointLibrary(models.folder), SIZE)
+    assert [p.name for p in aircraft.points] == ["AHEAD"]
+
+
+def test_the_data_need_a_surface(models):
+    models("jet", [sample(0.0, ("A", 0, 0, 0, 0))])
+    with pytest.raises(KeypointError, match="no mesh-simple.json for jet"):
+        image_points(scene_of(plane()), KeypointLibrary(models.folder), SIZE)
+
+
+def test_what_a_model_lacks(models):
+    models("good", [sample(0.0, ("A", 0, 0, 0, 0))])
+    models.mesh("good", wall(1.0))
+    models("bare", [sample(0.0, ("A", 0, 0, 0, 0))])
+    models("broken", [sample(0.0, ("A", 0, 0, 0, 0))])
+    models.mesh("broken", {"triangles": 5})
+    models.mesh("shell", wall(1.0))
+    for model in ("good", "bare", "broken", "shell"):
+        (models.folder / model / "keypoints-description.json").write_text("{}", encoding="utf-8")
+    (models.folder / "photos").mkdir()
+    library = KeypointLibrary(models.folder)
+    assert library.model_ids() == ["bare", "broken", "good"]
+    assert library.problem("good") == ""
+    assert library.problem("bare") == "no mesh-simple.json for bare"
+    assert library.problem("broken") == "broken: mesh-simple.json has an unexpected shape"
+    assert library.problem("shell") == "no keypoints-simple.json for shell"
+    assert library.problem("gone") == "no folder for gone"
+    description = models.folder / "good" / "keypoints-description.json"
+    description.write_text("{", encoding="utf-8")
+    assert library.problem("good") == "good: keypoints-description.json is not valid JSON"
+    description.unlink()
+    assert library.problem("good") == "no keypoints-description.json for good"
+
+
+def test_the_angles_give_the_matrix_back():
+    def around(axis, angle):
+        i, j = ((1, 2), (2, 0), (0, 1))[axis]
+        m = [[float(r == c) for c in range(4)] for r in range(4)]
+        m[i][i] = m[j][j] = math.cos(angle)
+        m[i][j], m[j][i] = -math.sin(angle), math.sin(angle)
+        return tuple(map(tuple, m))
+
+    def matrix(x, y, z):
+        return multiply(around(2, z), multiply(around(1, y), around(0, x)))
+
+    for angles in ((0.3, -1.2, 3.0), (-2.5, 0.1, -0.7), (0.4, math.pi / 2, 0.2), (0, 0, 0)):
+        got = matrix(*euler_xyz(matrix(*angles)))
+        for row, expected in zip(got, matrix(*angles), strict=True):
+            assert row == pytest.approx(expected, abs=2e-5)
+    assert euler_xyz(matrix(0.3, -1.2, 3.0)) == (0.3, -1.2, 3.0)
+
+
+def test_the_facts_of_a_scene_are_from_the_centre_of_the_airport(tmp_path):
+    turned = [[0, -1, 0, 100.12345], [1, 0, 0, -20], [0, 0, 1, 700], [0, 0, 0, 1]]
+    data = {
+        "airport": "LKPR",
+        "camera": {"location": [0, 0, 0], "position": turned, "projection_matrix": PROJECTION},
+        "weather": {"visibility_km": 82.64610, "sampled_local_time": "2020-08-12T17:08+02:00"},
+        "controls": {"Sun_elevation_deg": 30.30812, "Cloud_type": 2, "Camera_X_m": 5},
+        "aircraft": [
+            {"id": "a-1", "model_id": "jet", "position": IDENTITY, "operation": "flight"},
+            {
+                "id": "a-2",
+                "model_id": "jet",
+                "type": "Jet 2",
+                "position": turned,
+                "operation": "takeoff",
+                "livery": {"id": "x", "name": "X Air", "rig_index": 3},
+            },
+        ],
+        "ue_lkpr": {"generation": {"target_slot": 1}},
+    }
+    (tmp_path / "scene.json").write_text(json.dumps(data), encoding="utf-8")
+    facts = scene_facts(data, read_scene(tmp_path), None)
+    assert facts.airport == "LKPR"
+    assert facts.camera_location == (100.123, -20.0, 700.0)
+    assert facts.camera_rotation == (0.0, 0.0, 1.5708)
+    assert facts.weather == {
+        "visibility_km": 82.646,
+        "sampled_local_time": "2020-08-12T17:08+02:00",
+    }
+    assert facts.controls == {
+        "Sun_azimuth_deg": None,
+        "Sun_elevation_deg": 30.308,
+        "Cloud_type": 2,
+        "Cloud_coverage_pct": None,
+        "Cloud_base_m": None,
+    }
+    first, second = facts.aircraft
+    assert (first.type, first.operation, first.livery, first.is_main) == (
+        "jet",
+        "flyby",
+        None,
+        False,
+    )
+    assert (second.type, second.operation, second.is_main) == ("Jet 2", "takeoff", True)
+    assert second.livery == {"id": "x", "name": "X Air"}
+    assert (first.distance, second.distance) == (707.407, 0.0)
+    assert (second.location, second.rotation) == (facts.camera_location, facts.camera_rotation)
+
+
+def test_the_models_of_an_animation_come_from_its_first_usable_scene(make_tree):
+    def scene(*models):
+        aircraft = [{"model_id": m, "position": IDENTITY} for m in models]
+        camera = {"position": IDENTITY, "projection_matrix": PROJECTION}
+        return json.dumps({"camera": camera, "aircraft": aircraft})
+
+    root = make_tree(
+        {
+            "a/frame1/x.txt": "",
+            "a/frame2/scene.json": "{",
+            "a/frame3/scene.json": scene("jet", "glider", "jet"),
+            "a/frame10/scene.json": scene("other"),
+            "b/frame1/x.txt": "",
+        }
+    )
+    assert animation_models(root / "a") == {"jet", "glider"}
+    assert animation_models(root / "b") == animation_models(root / "gone") == frozenset()

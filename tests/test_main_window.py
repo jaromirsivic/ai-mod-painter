@@ -13,6 +13,7 @@ from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QSettings, Qt
 from PySide6.QtGui import QAction, QColor, QKeyEvent, QMouseEvent
 from PySide6.QtWidgets import QApplication, QInputDialog, QLineEdit, QMenu, QMessageBox
 
+from ai_mod_painter.core import frame_mask
 from ai_mod_painter.core.aircraft_mask import PALETTE
 from ai_mod_painter.core.focus import INFINITY_STEP
 from ai_mod_painter.core.keypoint_polygons import KeypointPolygon, TicTac
@@ -2753,21 +2754,12 @@ def test_the_mask_measures_to_the_middle_of_the_model(qtbot, window, make_tree, 
     assert pixel(window, 4, 5) == mask_color(1)
 
 
-def test_mask_leaves_out_what_is_behind_something_and_says_when_all_is(qtbot, window, make_tree):
-    half = area(range(0, 6), at_m(100), at_m(400))
-    wall = {"size": (40, 10), "color": at_m(100)}
-    extra = {"anim/frame0/render.z.png": half, "anim/frame1/render.z.png": wall}
-    open_first(qtbot, window, mask_tree(make_tree, frames=2, extra=extra))
+def test_an_aircraft_in_haze_is_whole_in_the_mask(qtbot, window, make_tree):
+    """The renderer writes clouds and haze into the depth image as if they were solid."""
+    haze = {"anim/frame0/render.z.png": {"size": (40, 10), "color": at_m(2)}}
+    open_first(qtbot, window, mask_tree(make_tree, extra=haze))
     press_mask(qtbot, window)
-    assert pixel(window, 4, 5) == BLUE and pixel(window, 7, 5) == mask_color(1)
-    assert window.message_label.text() == ""
-    window.set_frame(1)
-    shown(qtbot, window)
-    assert pixel(window, 7, 5) == BLUE and pixel(window, 15, 5) == mask_color(0)
-    assert (
-        window.message_label.text() == "Mask: aircraft-01 hidden behind something in render.z.png"
-    )
-    press_mask(qtbot, window)
+    assert pixel(window, 4, 5) == mask_color(1) and pixel(window, 15, 5) == mask_color(0)
     assert window.message_label.text() == ""
 
 
@@ -2777,8 +2769,6 @@ def test_mask_leaves_out_what_is_behind_something_and_says_when_all_is(qtbot, wi
         (("scene.json",), {}, 0, 1, "no scene.json in frame0, colors by aircraft number"),
         ((), {"scene.json": "{"}, 0, 1, "scene.json is not valid JSON, colors by"),
         ((), {"scene.json": mask_scene(two=50)}, 1, 0, "aircraft-01 not in scene.json"),
-        (("render.z.png",), {}, 1, 0, "no usable render.z.png, aircraft shown whole"),
-        ((f"{ONE}.z.png",), {}, 1, 0, "no usable distances of aircraft-01, shown whole"),
         ((f"{ONE}.png", f"{TWO}.png"), {}, None, None, "no images of single aircraft in frame0"),
     ],
 )
@@ -2815,8 +2805,8 @@ def test_the_mask_stays_sharp_over_the_focused_image(qtbot, window, make_tree):
 
 def test_the_mask_is_not_made_again_when_a_layer_changes(qtbot, window, make_tree, monkeypatch):
     made = []
-    real = main_window.draw_mask
-    monkeypatch.setattr(main_window, "draw_mask", lambda *a: made.append(1) or real(*a))
+    real = frame_mask.draw_mask
+    monkeypatch.setattr(frame_mask, "draw_mask", lambda *a: made.append(1) or real(*a))
     open_first(qtbot, window, mask_tree(make_tree))
     press_mask(qtbot, window)
     window.layers.set_visible("base.png", False)

@@ -429,13 +429,11 @@ alpha is kept. The mask exists only in memory and nothing is written to the disk
   aircraft, which is the middle of the box around its keypoints in the models folder. Without
   that model `aircraft[].position` is used, which lies at the nose. The aircraft are drawn
   farthest first, so a nearer one covers those behind it.
-- **Hidden parts:** a pixel is left out when `render.z.png` is more than 1 m nearer there than
-  the aircraft's own `.z.png`. **Clouds and fog count as well**, because the renderer writes
-  them into `render.z.png` like a solid surface: an aircraft behind them is missing from the
-  mask even when you can see it in the render.
-- The status line says when a whole aircraft is hidden, and when something is missing: without
-  `scene.json` the colors go by the aircraft number, and without the distances the aircraft
-  are drawn whole.
+- **Hidden parts:** only aircraft hide each other. An aircraft behind a hill, a building or a cloud is
+  whole in the mask. `render.z.png` cannot tell: the renderer writes clouds and even thin haze into it
+  like a solid surface, so aircraft in plain sight would be missing.
+- The status line says when something is missing: without `scene.json` the colors go by the aircraft
+  number.
 
 The arrow on the button picks how the mask is shown, and turns it on:
 
@@ -524,6 +522,149 @@ file are kept.
 
 Go through the list afterwards (**Ctrl+↑** and **Ctrl+↓** go from one marked animation to the other)
 and change what you do not agree with (**D**, **S**), then press **Delete Selected**.
+
+### Export
+
+**Export → Export…** writes a dataset of the listed animations into another folder; with a
+[filter](#filter) only of those it lets through, on all pages. It needs the models folder. Nothing in
+the folder with the renders changes.
+
+| Field | Default | What |
+|---|---|---|
+| Folder | the last one | Where to export. It must not be, hold or lie in the folder with the renders or the models |
+| render-photo.png | Lossy, 90 % | How the photo is compressed; 90 % is visually lossless |
+| render.z.png | Lossless | How the depth image is compressed |
+| Mask | Lossless | How the aircraft mask is compressed |
+| Animations From, To | all | Which of the listed animations, in the order of the list; both are included |
+
+Leave the depth image and the mask lossless: a distance is one number in three color channels, so at
+90 % nearly every pixel is wrong, typically by kilometres. A lossless mask is also the smaller one.
+
+- **The aircraft models are checked first**, as soon as the dialog opens: every model needs a usable
+  `keypoints-simple.json`, `keypoints-description.json` and `mesh-simple.json`. A problem shows in the
+  dialog with the number of animations it concerns, and **Export** is off while the chosen range uses such a model. **Check
+  again** looks once more after you added the file.
+- **An animation that lacks something is not exported**: the photo, the depth image, the images of the
+  aircraft or `scene.json`. The summary and `export-log.txt` in the target folder say which and why;
+  every export adds an entry to that file.
+- **All images have the size the scene says**, `output_size_px`. In a smaller photo or depth image the
+  last column and then the last row are repeated until it has it. The log says how many photos that
+  were, and names those that lacked more than 8 columns or rows. An animation with a larger image is not
+  exported.
+- A folder of the same name in `data` is **deleted and made again**; the dialog says how many there
+  are. The new one takes its place only when it is complete. Other folders there stay.
+- An `index.json` that is not one of an export, or has another version, is never overwritten: **Export**
+  is off and the dialog says why.
+- **Stop** or Esc finishes the animations being exported and starts no more. A full disk does the same.
+- The folder and the compression are remembered. Up to 8 processes work at once. As a rough guide,
+  1000 animations with 40 frames of 1672 x 941 take 10 minutes and 1.6 GB.
+
+The target folder then holds:
+
+| Name | What |
+|---|---|
+| `data/` | A folder for every animation, see below |
+| `aircraft/` | A folder for every aircraft model the exported animations use, with its `keypoints-simple.json`, `keypoints-description.json` and `mesh-simple.json`. An older one is deleted and made again, others stay |
+| `index.json` | What is in the folders of `data`, to search them quickly, see [below](#indexjson) |
+| `export-log.txt` | An entry for every export |
+
+Every animation gets a folder of its name in `data`:
+
+| File | What |
+|---|---|
+| `render-photo.jxl` | `render-photo.png` of the first frame that has one, as JPEG XL (without its metadata) |
+| `render.z.jxl` | `render.z.png` of that frame. In clouds and haze it has their distance, not that of the aircraft behind them |
+| `mask.jxl` | The mask as **M** shows it, with its alpha (see [Aircraft mask](#aircraft-mask)) |
+| `scene.json` | The one of that frame, unchanged |
+| `keypoints2d.json` | The keypoints of that frame in the image, see below |
+| `scene-animation.json` | `{"scenes": […]}`: the `scene.json` of every frame that has one, also of those without images, in the order of the frames |
+| `keypoints2d-animation.json` | `{"frames": […]}`: a `keypoints2d.json` for each of them |
+
+```json
+{
+  "image_size": [1672, 941],
+  "aircraft": [
+    {
+      "id": "aircraft-18",
+      "model_id": "a320",
+      "keypoints": [
+        {"name": "WINGRIGHT_3", "x": 897.312, "y": 490.725, "visible": true, "distance": 41.873},
+        {"name": "MOTORSPHERE_1", "x": 588.104, "y": 487.95, "visible": false, "distance": 38.206, "radius": 29.871}
+      ]
+    }
+  ]
+}
+```
+
+- All keypoints of the models are there, also [your own](#custom-keypoints) and those not ticked in the
+  Keypoints dialog. [Changes by hand](#changing-keypoints-by-hand) count.
+- `x` and `y` are pixels from the top left corner of an image of `image_size`, the size of all the
+  images. A point beside the image keeps its place there; one behind the camera is left out.
+- `visible` is `false` when a part of its own aircraft hides the point. Other aircraft, terrain and
+  clouds do not count, nor does the edge of the image. Of a sphere its centre counts, which mostly lies
+  inside the aircraft.
+- `distance` is the straight line from the camera in metres, as in `render.z.png`; of a sphere to its
+  centre, and of a point moved by hand from where the model has it.
+- `radius` in pixels is only there for a sphere. It is that of a circle, without the stretching of a
+  sphere towards the edges of the image.
+
+#### index.json
+
+It has one line for every folder. Here it is with more of them:
+
+```json
+{
+  "version": "1.0.0",
+  "folders": [
+    {
+      "path": "./data/2026-12-26-14-38-10-LKPR-takeoff",
+      "original_folder_name": "2026-12-26-14-38-10-LKPR-takeoff",
+      "tags": [1],
+      "output_size_px": [1672, 941],
+      "focus_rectangle": [492, 100, 890, 266],
+      "airport": "LKPR",
+      "camera": {
+        "location": [-4904.021, 3051.057, 774.343],
+        "rotation": [1.05972, 0.05745, -2.35807]
+      },
+      "weather": {"visibility_km": 82.646, "sampled_local_time": "2020-08-12T17:08+02:00"},
+      "controls": {
+        "Sun_azimuth_deg": 256.058,
+        "Sun_elevation_deg": 30.308,
+        "Cloud_type": 0,
+        "Cloud_coverage_pct": 0,
+        "Cloud_base_m": 697
+      },
+      "aircraft": [
+        {
+          "id": "aircraft-04",
+          "model_id": "dhc 6 otter",
+          "type": "DHC-6 Twin Otter",
+          "operation": "takeoff",
+          "livery": {"id": "avianca", "name": "AVIANCA"},
+          "distance": 63.15,
+          "rectangle": [492, 100, 890, 266],
+          "location": [-4862.324, 3018.12, 755.469],
+          "rotation": [0.0, 0.0512, -0.52391]
+        }
+      ]
+    }
+  ]
+}
+```
+
+- Exporting an animation again replaces its entry, found by `original_folder_name`; all others stay. The
+  entry of a folder you delete by hand stays too.
+- `location` is in metres from the centre of the airport: east, north and above the sea. `rotation` is
+  in radians, around X, then Y, then Z. For the camera both come from its matrix `position` in
+  `scene.json`, whose own `location` and `rotation` are relative to the camera's parent.
+- `aircraft` lists those **seen in the image**, the main one first, then by their distance.
+  `rectangle` is around the visible pixels of one, `focus_rectangle` around those of all: left, top,
+  right, bottom, the last two just outside. Without any it is `null`.
+- `distance` is from the camera to the middle of the aircraft in metres.
+- `operation` is `takeoff`, `approach` or `flyby` (`flight` in `scene.json`). `model_id` is the folder in
+  `aircraft`.
+- `tags` are the [tags](#tags) of the image. What a scene lacks is `null`.
 
 ### Filter
 
@@ -695,8 +836,8 @@ The source is in `src/ai_mod_painter`:
 - `core/` holds the folder model, the layer state, the Default layer preset and the phases of Cycle, the
   review file and deletion, the tags, the filter with its tag expressions and what it knows of the animations, the prompt queue, the image size check, the keypoint
   projection, which keypoints are hidden, those changed by hand and the polygons and tic tacs made of them, the camera focus, the aircraft mask, the
-  compositor and the image cache.
+  export with its JPEG XL encoder, the compositor and the image cache.
 - `ui/` holds the widgets.
 
 The design and the decisions behind it are in `implementation-plan.md` and
-`implementation-plan-2.md` to `implementation-plan-20.md`.
+`implementation-plan-2.md` to `implementation-plan-33.md`.

@@ -1,6 +1,6 @@
 """Keypoints of the aircraft in a frame, projected into the image (Show Keypoints).
 
-This module and the two named in ``CLAUDE.md`` are the only places that know render file
+This module and those named in ``CLAUDE.md`` are the only places that know render file
 names. A frame folder may hold ``scene.json`` (written by the renderer):
 
 - ``camera.position``: the camera's 4x4 world matrix (rows) and
@@ -12,6 +12,12 @@ names. A frame folder may hold ``scene.json`` (written by the renderer):
 - ``random.weather_time``: the UTC time of the weather and sun (``2020-02-01T14:37Z``), or
   an empty string when the sun was not drawn at random. ``read_weather_time`` reads it for
   the season of the prompt (see ``prompt_queue.py``).
+
+``image_points`` gives the same points as data for the export (``export.py``), and
+``KeypointLibrary.problem`` says what a model lacks for that. ``scene_facts`` gives what its index
+says of a scene: where the camera and the aircraft are from the centre of the airport, the weather,
+the sun and the clouds. The camera's own ``location`` and ``rotation`` in the file are relative to
+its parent, so they come from its ``position``.
 
 ``scene_frames`` lists every frame folder of an animation that has ``scene.json``, also
 the ones without images (which are no frames of ``library.scan_animation``): the second
@@ -27,7 +33,8 @@ surface of the aircraft in the same coordinates: ``triangles`` (vertex numbers),
 at bend 0, ``moving`` (the numbers of the vertices the bend moves) and ``samples`` with
 ``{"bend_deg", "vertices"}`` of only those, between which the positions are interpolated. A
 point is hidden when that surface crosses the line from the camera more than
-``HIDDEN_TOLERANCE`` before it (``occlusion.py``). Only the point's own aircraft counts, with
+``HIDDEN_TOLERANCE`` before it (``occlusion.py``). ``keypoints-description.json`` beside them is
+only copied by the export. Only the point's own aircraft counts, with
 its flaps, gear and rudders as saved in the model. Without the file the points are drawn as
 unknown.
 
@@ -79,6 +86,16 @@ from ai_mod_painter.core.surface import Anchor, Surface
 SCENE_FILE = "scene.json"
 KEYPOINTS_FILE = "keypoints-simple.json"
 MESH_FILE = "mesh-simple.json"
+DESCRIPTION_FILE = "keypoints-description.json"
+MODEL_FILES = (KEYPOINTS_FILE, DESCRIPTION_FILE, MESH_FILE)
+"""What an export copies of every model."""
+WEATHER_FACTS = ("visibility_km", "sampled_local_time")
+CONTROL_FACTS = (
+    *("Sun_azimuth_deg", "Sun_elevation_deg"),
+    *("Cloud_type", "Cloud_coverage_pct", "Cloud_base_m"),
+)
+OPERATIONS = {"flight": "flyby"}
+"""Operations of the scene that are called otherwise in the names of the animations."""
 BEND_CONTROLS = ("Bend_both_deg", "Wing flex")
 BEND_STEP = 0.25
 SPHERE_SEGMENTS = 96
@@ -220,6 +237,28 @@ class Projection:
     notes: list[str] = field(default_factory=list)
 
 
+@dataclass(frozen=True)
+class ImagePoint:
+    """A keypoint in the image as data: ``x``, ``y`` and ``radius`` in pixels."""
+
+    name: str
+    x: float
+    y: float
+    visible: bool
+    """Its aircraft does not hide it (of a sphere: its centre). It may lie beside the image."""
+    distance: float
+    """Metres from the camera, in a straight line as in the depth images."""
+    radius: float | None
+    """Of a sphere, as if it were in the middle of the image; ``None`` for a point."""
+
+
+@dataclass(frozen=True)
+class AircraftPoints:
+    id: str
+    model_id: str
+    points: list[ImagePoint]
+
+
 # --- 4x4 matrices (row-major tuples) -------------------------------------------------------
 
 
@@ -357,6 +396,26 @@ def read_scene(frame_folder: Path) -> Scene | None:
     return scene
 
 
+def animation_models(animation_folder: Path) -> frozenset[str]:
+    """The models of the aircraft in the first usable scene of an animation.
+
+    Its other frames show the same aircraft. None without a usable scene.
+    """
+    try:
+        with os.scandir(animation_folder) as entries:
+            folders = [entry.name for entry in entries if _is_dir(entry)]
+    except OSError:
+        return frozenset()
+    for name in sorted(folders, key=natural_key):
+        try:
+            scene = read_scene(Path(animation_folder) / name)
+        except KeypointError:
+            continue
+        if scene is not None:
+            return frozenset(aircraft.model_id for aircraft in scene.aircraft)
+    return frozenset()
+
+
 @dataclass(frozen=True)
 class SceneFacts:
     aircraft: tuple[str, ...]
@@ -365,6 +424,90 @@ class SceneFacts:
     """The type of the main aircraft, the one the camera was placed for."""
     time: datetime | None
     """The local time of the scene."""
+
+
+@dataclass(frozen=True)
+class AircraftFacts:
+    id: str
+    model_id: str
+    type: str
+    operation: str | None
+    """Such as ``takeoff``, ``approach`` or ``flyby``."""
+    livery: dict[str, str | None] | None
+    """Its ``id`` and ``name``."""
+    distance: float
+    """Metres from the camera to its centre."""
+    location: tuple[float, ...]
+    rotation: tuple[float, ...]
+    is_main: bool
+
+
+@dataclass(frozen=True)
+class WorldFacts:
+    """What the index of an export says of a scene.
+
+    Places are in metres from the centre of the airport, east, north and above the sea; rotations
+    are Euler angles XYZ in radians. ``None`` stands for what the scene lacks.
+    """
+
+    airport: str | None
+    camera_location: tuple[float, ...]
+    camera_rotation: tuple[float, ...]
+    weather: dict[str, object]
+    controls: dict[str, object]
+    aircraft: list[AircraftFacts]
+
+
+def scene_facts(data: dict, scene: Scene, library: KeypointLibrary | None) -> WorldFacts:
+    """``data`` is the content of the ``scene.json`` that ``scene`` was read from."""
+    aircraft = []
+    for number, (entry, one) in enumerate(zip(data["aircraft"], scene.aircraft, strict=True)):
+        operation, livery = entry.get("operation"), entry.get("livery")
+        aircraft.append(
+            AircraftFacts(
+                id=one.id,
+                model_id=one.model_id,
+                type=one.type,
+                operation=OPERATIONS.get(str(operation), str(operation)) if operation else None,
+                livery={key: livery.get(key) for key in ("id", "name")}
+                if isinstance(livery, dict)
+                else None,
+                distance=round(_distance(scene, one, library), 3),
+                location=_place(one.matrix),
+                rotation=euler_xyz(one.matrix),
+                is_main=number == scene.main,
+            )
+        )
+    airport = data.get("airport")
+    return WorldFacts(
+        airport=str(airport) if airport else None,
+        camera_location=_place(scene.camera),
+        camera_rotation=euler_xyz(scene.camera),
+        weather=_some(data.get("weather"), WEATHER_FACTS),
+        controls=_some(data.get("controls"), CONTROL_FACTS),
+        aircraft=aircraft,
+    )
+
+
+def _some(values: object, keys: Sequence[str]) -> dict[str, object]:
+    values = values if isinstance(values, dict) else {}
+    found = {key: values.get(key) for key in keys}
+    return {key: round(v, 3) if isinstance(v, float) else v for key, v in found.items()}
+
+
+def _place(matrix: Matrix) -> tuple[float, ...]:
+    return tuple(round(row[3], 3) + 0.0 for row in matrix[:3])  # + 0.0 makes -0.0 a plain zero
+
+
+def euler_xyz(matrix: Matrix) -> tuple[float, ...]:
+    """The rotation of a matrix in radians: around X first, then Y, then Z (Blender's XYZ)."""
+    m = matrix
+    flat = math.hypot(m[0][0], m[1][0])
+    if flat > 1e-6:
+        x, z = math.atan2(m[2][1], m[2][2]), math.atan2(m[1][0], m[0][0])
+    else:  # straight up or down, X and Z turn around the same axis
+        x, z = math.atan2(-m[1][2], m[1][1]), 0.0
+    return tuple(round(angle, 5) + 0.0 for angle in (x, math.atan2(-m[2][0], flat), z))
 
 
 def scene_mtime(frame_folder: Path) -> int | None:
@@ -705,6 +848,37 @@ class KeypointLibrary:
             anchor = self._anchors[key] = self.surface(model_id).closest(place)
         return mesh.shift_at(anchor, round(bend / BEND_STEP) * BEND_STEP)
 
+    def model_ids(self) -> list[str]:
+        """The folders with a ``keypoints-simple.json``, usable or not, sorted naturally."""
+        try:
+            with os.scandir(self.models_dir) as entries:
+                models = [e.name for e in entries if _is_dir(e)]
+        except OSError:
+            return []
+        found = [m for m in models if (self.models_dir / m / KEYPOINTS_FILE).is_file()]
+        return sorted(found, key=natural_key)
+
+    def problem(self, model_id: str) -> str:
+        """Which of the ``MODEL_FILES`` a model lacks or has broken; empty when none."""
+        if not (self.models_dir / model_id).is_dir():
+            return f"no folder for {model_id}"
+        problems = []
+        for read in (self.samples, self._description, self._mesh):
+            try:
+                read(model_id)
+            except KeypointError as error:
+                problems.append(str(error))
+        return "; ".join(problems)
+
+    def _description(self, model_id: str) -> object:
+        path = self.models_dir / model_id / DESCRIPTION_FILE
+        if not path.is_file():
+            raise KeypointError(f"no {DESCRIPTION_FILE} for {model_id}")
+        try:
+            return _read_json(path)
+        except KeypointError as error:
+            raise KeypointError(f"{model_id}: {error}") from None
+
     def models_with_surface(self) -> list[str]:
         """The models with usable keypoints and a ``mesh-simple.json``, sorted naturally."""
         return [
@@ -917,6 +1091,22 @@ class _Camera:
         return ((x / self.sx - 1) * -w, (1 - y / self.sy) * -w, z, w)
 
 
+def _is_hidden(
+    change: ManualPoint | None,
+    occluder: Occluder,
+    eye: Sequence[float],
+    point: Keypoint,
+    scale: float,
+) -> bool:
+    """Whether its aircraft hides a point; what the user said goes first.
+
+    ``eye`` is the camera in the aircraft's own coordinates.
+    """
+    if change is not None and change.visible is not None:
+        return not change.visible
+    return occluder.hides(eye, (point.x, point.y, point.z), HIDDEN_TOLERANCE / scale)
+
+
 class _Changes:
     """The points changed by hand, for the aircraft of a scene that an ``id`` tells apart."""
 
@@ -1080,11 +1270,10 @@ def project(
                 outside = not (0 <= x <= image_size[0] and 0 <= y <= image_size[1])
                 has_dot = is_pinned or (ticked and not is_sphere)
                 hidden = None
-                if change is not None and change.visible is not None:
+                if occluder is not None and has_dot:
+                    hidden = _is_hidden(change, occluder, eye, point, scale)
+                elif change is not None and change.visible is not None:
                     hidden = not change.visible
-                elif occluder is not None and has_dot:
-                    local = (point.x, point.y, point.z)
-                    hidden = occluder.hides(eye, local, HIDDEN_TOLERANCE / scale)
                 key = changes.key(aircraft, point)
                 changed = change is not None
                 dot = Dot(x, y, hidden, outside, key, number, changed, point.is_custom)
@@ -1112,6 +1301,56 @@ def project(
             boxes.append((_distance(scene, aircraft, library), box))
     result.labels = [label for _number, label in sorted(labels, key=lambda item: item[0])]
     result.boxes = [box for _distance, box in sorted(boxes, key=lambda item: item[0])]
+    return result
+
+
+def image_points(
+    scene: Scene,
+    library: KeypointLibrary,
+    image_size: tuple[float, float],
+    manual: Mapping[Key, ManualPoint] | None = None,
+) -> list[AircraftPoints]:
+    """All keypoints of every aircraft as data, in pixels of an image of ``image_size``.
+
+    They lie where ``project`` draws them, with the changes by hand (``manual``), but nothing is
+    left out except points behind the camera. A change by hand has no depth, so the distance is
+    that of the point's own place. The radius of a sphere is what it would have in the middle of
+    the image at the same depth: towards the edges a camera stretches it into an ellipse.
+
+    Raises ``KeypointError`` for a model without usable keypoints or surface.
+    """
+    camera = _Camera(scene, image_size)
+    changes = _Changes(scene, manual or {})
+    (fx, *_), (_, fy, *_), *_ = scene.projection
+    focal = math.sqrt(abs(fx * camera.sx * fy * camera.sy))
+    """In pixels."""
+    result = []
+    for aircraft in scene.aircraft:
+        sample = library.points(aircraft.model_id, aircraft.bend)
+        occluder = library.occluder(aircraft.model_id, aircraft.bend)
+        eye = transform(invert(aircraft.matrix), camera.eye)
+        scale = _uniform_scale(aircraft.matrix)
+        by_name = {point.name: point for point in sample}
+        points = []
+        for point in sample:
+            world = transform(aircraft.matrix, (point.x, point.y, point.z))
+            position = camera.project(world)
+            if position is None:
+                continue
+            change = changes.get(aircraft, point, by_name, camera)
+            x, y = position if change is None else (change.x, change.y)
+            depth = -camera.clip(world)[3]
+            points.append(
+                ImagePoint(
+                    name=point.name,
+                    x=x,
+                    y=y,
+                    visible=not _is_hidden(change, occluder, eye, point, scale),
+                    distance=math.dist(camera.eye, world[:3]),
+                    radius=point.r * scale * focal / depth if point.r > 0 else None,
+                )
+            )
+        result.append(AircraftPoints(aircraft.id, aircraft.model_id, points))
     return result
 
 

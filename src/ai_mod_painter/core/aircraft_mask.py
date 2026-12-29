@@ -1,14 +1,12 @@
 """The aircraft mask: every aircraft of a frame filled with one color of its own.
 
-Knows no file names and no distances of whole aircraft: ``draw_mask`` gets the aircraft
-nearest first, each with its number in ``PALETTE``, and draws them farthest first, so that a
-nearer one covers those behind it. The alpha of the aircraft images is kept.
+Knows no file names and no distances: ``draw_mask`` gets the aircraft nearest first, each with its
+number in ``PALETTE``, and draws them farthest first, so that a nearer one covers those behind it.
+The alpha of the aircraft images is kept. ``visible_rectangles`` says where each of them is seen.
 
-A pixel of an aircraft is left out when the depth image of the whole frame is more than
-``HIDDEN_TOLERANCE_M`` nearer there than the aircraft's own depth image (both decoded by
-``depth.py``): something stands before it. Clouds and fog count too, because the renderer
-writes them into the depth image like a solid surface. Half transparent pixels at the outline
-have no depth of their own and follow the nearest pixel that has one.
+Only aircraft hide each other. The depth image of the whole frame is not asked what else stands
+before them, because the renderer writes clouds and thin haze into it like a solid surface: whole
+aircraft in plain sight would be missing.
 """
 
 from __future__ import annotations
@@ -16,16 +14,11 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-import cv2
 import numpy as np
-from PySide6.QtCore import QRect, QSize, Qt
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QColor, QImage, QPainter
 
 from ai_mod_painter.core.compositor import WORK_FORMAT, tint
-from ai_mod_painter.core.depth import distances_m
-
-HIDDEN_TOLERANCE_M = 1.0
-"""A surface less than this before the aircraft does not hide it."""
 
 PALETTE = (
     *("#FF0000", "#3C0FFF", "#00FF00", "#1ED2FF", "#696900"),
@@ -35,85 +28,63 @@ PALETTE = (
     *("#1E78B4", "#B4D25A", "#FF785A", "#A50069", "#96F0E1"),
 )
 """25 colors as far apart as possible in CIELAB, the first ones the farthest."""
+OPAQUE = 128
+"""The alpha from which a pixel counts as one of the aircraft for its rectangle."""
 
 
 @dataclass(frozen=True)
 class MaskPart:
-    """One aircraft image; without ``depth`` it is drawn whole."""
+    """One aircraft image."""
 
     image: QImage
-    depth: QImage | None
     color: int
     """The number in ``PALETTE``; beyond its end the colors start again."""
 
 
-def draw_mask(
-    parts: Sequence[MaskPart], scene_depth: QImage | None, size: QSize
-) -> tuple[QImage, list[bool]]:
-    """The mask of ``size``, and for each part whether all of it is hidden.
-
-    ``parts`` are nearest first. ``scene_depth`` is the depth image of the whole frame; without
-    it nothing is hidden. Images of another size are stretched to ``size``.
-    """
+def draw_mask(parts: Sequence[MaskPart], size: QSize) -> QImage:
+    """The mask of ``size``. ``parts`` are nearest first; those of another size are stretched."""
     mask = QImage(size, WORK_FORMAT)
     mask.fill(Qt.GlobalColor.transparent)
-    gone = [False] * len(parts)
     painter = QPainter(mask)
-    for i in reversed(range(len(parts))):
-        part = parts[i]
-        image = _stretched(part.image, size, Qt.TransformationMode.SmoothTransformation)
-        area = _opaque_area(image)
-        if area.isEmpty():
-            continue
-        cut = image.copy(area)
-        if part.depth is not None and scene_depth is not None:
-            own, scene = (_distances(d, size, area) for d in (part.depth, scene_depth))
-            gone[i] = _hide(cut, own, scene)
-        painter.drawImage(area.topLeft(), tint(cut, QColor(PALETTE[part.color % len(PALETTE)])))
+    for part in reversed(parts):
+        color = QColor(PALETTE[part.color % len(PALETTE)])
+        painter.drawImage(0, 0, tint(_of_size(part.image, size), color))
     painter.end()
-    return mask, gone
+    return mask
 
 
-def _stretched(image: QImage, size: QSize, mode: Qt.TransformationMode) -> QImage:
-    if image.size() != size:
-        image = image.scaled(size, Qt.AspectRatioMode.IgnoreAspectRatio, mode)
-    return image.convertToFormat(WORK_FORMAT)
+def visible_rectangles(
+    parts: Sequence[MaskPart], size: QSize
+) -> dict[int, tuple[int, int, int, int]]:
+    """Left, top, right and bottom of what the mask shows of each aircraft, by its ``color``.
+
+    In pixels, the last two just outside. An aircraft that is not seen has none.
+    """
+    covered = np.zeros((size.height(), size.width()), bool)
+    seen: dict[int, np.ndarray] = {}
+    for part in parts:
+        opaque = _alpha(_of_size(part.image, size)) >= OPAQUE
+        visible = opaque & ~covered
+        seen[part.color] = seen[part.color] | visible if part.color in seen else visible
+        covered |= opaque
+    found = {}
+    for color, pixels in seen.items():
+        rows, columns = (np.flatnonzero(pixels.any(axis)) for axis in (1, 0))
+        if rows.size:
+            ends = (columns[0], rows[0], columns[-1] + 1, rows[-1] + 1)
+            found[color] = tuple(int(end) for end in ends)
+    return found
 
 
-def _distances(depth: QImage, size: QSize, area: QRect) -> np.ndarray:
-    """The distances in ``area``; neighbouring values are never mixed."""
-    fast = Qt.TransformationMode.FastTransformation
-    return distances_m(_stretched(depth, size, fast).copy(area))
-
-
-def _pixels(image: QImage) -> np.ndarray:
-    """The pixels (``0xAARRGGBB``) of an image in ``WORK_FORMAT``; writing changes the image."""
-    rows = np.frombuffer(image.bits(), np.uint32).reshape(image.height(), -1)
-    return rows[:, : image.width()]
-
-
-def _opaque_area(image: QImage) -> QRect:
-    """The smallest rectangle around the pixels that are not fully transparent."""
-    rows = np.frombuffer(image.constBits(), np.uint32).reshape(image.height(), -1)
-    alpha = (rows[:, : image.width()] >> 24).astype(np.uint8)
-    return QRect(*cv2.boundingRect(alpha))
-
-
-def _hide(image: QImage, own: np.ndarray, scene: np.ndarray) -> bool:
-    """Clear the pixels of ``image`` with something before them; ``True`` when none is left."""
-    known = np.isfinite(own)
-    if not known.any():
-        return False
-    hidden = np.zeros(own.shape, bool)
-    hidden[known] = scene[known] < own[known] - HIDDEN_TOLERANCE_M
-    if not hidden.any():
-        return False
-    # Every pixel gets the label of the nearest known one (known pixels are the zeros).
-    _, labels = cv2.distanceTransformWithLabels(
-        (~known).astype(np.uint8), cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL
+def _of_size(image: QImage, size: QSize) -> QImage:
+    if image.size() == size:
+        return image
+    return image.scaled(
+        size, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation
     )
-    hidden_label = np.zeros(labels.max() + 1, bool)
-    hidden_label[labels[known]] = hidden[known]
-    pixels = _pixels(image)
-    pixels[hidden_label[labels]] = 0
-    return not pixels.any()
+
+
+def _alpha(image: QImage) -> np.ndarray:
+    image = image.convertToFormat(QImage.Format.Format_Alpha8)
+    rows = np.frombuffer(image.constBits(), np.uint8).reshape(image.height(), -1)
+    return rows[:, : image.width()].copy()

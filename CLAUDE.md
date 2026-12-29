@@ -20,12 +20,13 @@ airport code in an animation folder's name (`EGLL`, `FACT`, `GCRR`, `LKPR`, `LOW
 `core/prompt_queue.py`.
 Rules that depend on the render's `scene.json` (including `random.weather_time` and what the
 filter asks of it) and the
-models' `keypoints-simple.json` and `mesh-simple.json` live only in `core/keypoints.py`; the
+models' `keypoints-simple.json`, `keypoints-description.json` and `mesh-simple.json` live only in `core/keypoints.py`; the
 name and shape of `keypoints2d-manual.json` (the points changed by hand) only in
 `core/manual_keypoints.py`; the
-name and shape of `tags.json` (the tags of an image) only in `core/tags.py`. The folder model stays
+name and shape of `tags.json` (the tags of an image) only in `core/tags.py`; the names and shapes of
+the files Export writes only in `core/export.py` and, of its `index.json`, in `core/export_index.py`. The folder model stays
 universal, and the app must keep working on trees without these names (generic layer
-order, no prompts and Add disabled, the filter leaves out what lacks what it asks for, Auto Approve leaves gray what it cannot judge, Show Keypoints and Mask draw nothing and say why).
+order, no prompts and Add disabled, the filter leaves out what lacks what it asks for, Auto Approve leaves gray what it cannot judge, Export leaves out what lacks a file and logs it, Show Keypoints and Mask draw nothing and say why).
 
 ## Checks
 

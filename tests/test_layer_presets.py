@@ -164,10 +164,10 @@ def test_aircraft_files_are_the_images_of_single_aircraft_by_number():
         "aircraft-x.png",
     )
     files = aircraft_files(frame)
-    assert [(f.id, f.image.name, f.depth.name if f.depth else None) for f in files] == [
-        ("aircraft-02", "Aircraft_AIRCRAFT-02_Sun.PNG", None),
-        ("aircraft-9", "aircraft_aircraft-9_sun.png", None),
-        ("aircraft-15", "aircraft_aircraft-15_sun.png", "aircraft_aircraft-15_sun.z.png"),
+    assert [(f.id, f.image.name) for f in files] == [
+        ("aircraft-02", "Aircraft_AIRCRAFT-02_Sun.PNG"),
+        ("aircraft-9", "aircraft_aircraft-9_sun.png"),
+        ("aircraft-15", "aircraft_aircraft-15_sun.png"),
     ]
 
 
