@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import pytest
-from PySide6.QtCore import QDate, QTime
+from PySide6.QtCore import QDate, Qt, QTime
 from PySide6.QtWidgets import QInputDialog, QMessageBox
 
 from ai_mod_painter.core.animation_filter import AnimationFacts, AnimationFilter
+from ai_mod_painter.core.tag_expression import TagExpression
 from ai_mod_painter.ui.filter_dialog import NO_SIZES, FilterDialog
+from ai_mod_painter.ui.tag_examples import TagExamples
 
 FACTS = [
     AnimationFacts(
@@ -22,7 +24,7 @@ FULL = AnimationFilter(
     counts=frozenset({1, 3}),
     min_width=50,
     min_height=10,
-    tags=frozenset({0, 2, 9}),
+    tags=TagExpression("[2,none] and not 9"),
     days=((11, 1), (2, 28)),
     hours=((8, 0), (10, 30)),
 )
@@ -50,7 +52,6 @@ def test_the_values_are_those_of_the_animations(make_dialog):
     assert texts(dialog.flights) == ["approach", "flyby", "takeoff"]
     assert texts(dialog.main) == texts(dialog.aircraft) == ["A", "B", "C"]
     assert texts(dialog.counts) == ["1", "2", "3 or more"]
-    assert texts(dialog.tags) == [*"123456789", "None"]
     assert dialog.chosen_filter() == AnimationFilter()
     assert dialog.count_label.text() == "Matches 3 of 3"
 
@@ -99,6 +100,76 @@ def test_the_date_and_the_time_count_only_when_switched_on(make_dialog):
     assert dialog.chosen_filter().hours == ((0, 0), (10, 0))
     dialog.days.box.click()
     assert dialog.chosen_filter().days is None and not dialog.days.last.isEnabled()
+
+
+def choose_mode(dialog, mode):
+    """As the user does: the program alone sends no ``activated``."""
+    dialog.tags.combo.setCurrentIndex(mode)
+    dialog.tags.combo.activated.emit(mode)
+
+
+def test_the_tags_are_all_or_an_expression(qtbot, make_dialog):
+    dialog = make_dialog()
+    tags = dialog.tags
+    dialog.show()
+    assert tags.combo.currentText() == "All" and not tags.edit.isVisible()
+    choose_mode(dialog, tags.CUSTOM)
+    assert tags.edit.isVisible() and dialog.focusWidget() is tags.edit
+    assert dialog.chosen_filter() == AnimationFilter()  # nothing written: as All
+    qtbot.keyClicks(tags.edit, " not 1")
+    assert dialog.chosen_filter() == AnimationFilter(tags=TagExpression("not 1"))
+    assert dialog.count_label.text() == "Matches 2 of 3"
+    choose_mode(dialog, tags.ALL)
+    assert dialog.chosen_filter() == AnimationFilter() and not tags.edit.isVisible()
+    assert dialog.count_label.text() == "Matches 3 of 3"
+    choose_mode(dialog, tags.CUSTOM)
+    assert tags.edit.text() == " not 1"  # still there
+    dialog.clear_button.click()
+    assert tags.combo.currentText() == "All" and tags.edit.text() == ""
+
+
+def test_a_wrong_expression_is_neither_applied_nor_saved(qtbot, make_dialog):
+    saved = {"sized": AnimationFilter(min_width=5)}
+    dialog = make_dialog(saved["sized"], saved)
+    dialog.show()  # Enter presses only a button that is seen
+    row = dialog.saved_row
+    assert row.combo.currentText() == "sized" and row.save_button.isEnabled()
+    choose_mode(dialog, dialog.tags.CUSTOM)
+    dialog.tags.edit.setText("1 and")
+    assert dialog.count_label.text() == "Tags: a tag is missing (at the end)"
+    assert not dialog.apply_button.isEnabled() and not row.save_button.isEnabled()
+    assert row.combo.currentIndex() == -1 and not row.delete_button.isEnabled()
+    dialog.set_progress(1, 3)
+    assert "missing" in dialog.count_label.text()
+    with qtbot.assertNotEmitted(dialog.applied):
+        qtbot.keyClick(dialog.tags.edit, Qt.Key.Key_Return)
+
+    dialog.tags.edit.setText("1")
+    assert dialog.count_label.text() == "Reading the animations… 1 / 3"
+    dialog.set_facts(FACTS)
+    assert dialog.count_label.text() == "Matches 0 of 3" and row.save_button.isEnabled()
+    with qtbot.waitSignal(dialog.applied) as applied:
+        qtbot.keyClick(dialog.tags.edit, Qt.Key.Key_Return)
+    assert applied.args == [AnimationFilter(min_width=5, tags=TagExpression("1"))]
+
+
+def test_a_saved_filter_mends_a_wrong_expression(make_dialog):
+    dialog = make_dialog(None, {"full": FULL})
+    choose_mode(dialog, dialog.tags.CUSTOM)
+    dialog.tags.edit.setText("(")
+    dialog.saved_row.combo.activated.emit(0)
+    assert dialog.chosen_filter() == FULL and dialog.apply_button.isEnabled()
+    assert dialog.saved_row.combo.currentText() == "full"
+
+
+def test_info_opens_the_examples_beside_the_dialog(make_dialog):
+    dialog = make_dialog()
+    dialog.show()
+    dialog.tags.info_button.click()
+    examples = dialog.tags.findChild(TagExamples)
+    assert examples.isVisible() and not examples.isModal()
+    dialog.tags.info_button.click()
+    assert len(dialog.tags.findChildren(TagExamples)) == 1
 
 
 def test_apply_gives_the_filter_and_cancel_nothing(qtbot, make_dialog):

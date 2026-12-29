@@ -13,6 +13,7 @@ from ai_mod_painter.core.animation_filter import (
     load_filter,
     load_saved,
 )
+from ai_mod_painter.core.tag_expression import TagExpression
 
 A380, B747, CESSNA = "Airbus A380-861", "Boeing 747-400", "Cessna 182"
 FACTS = AnimationFacts(
@@ -33,7 +34,7 @@ FULL = AnimationFilter(
     counts=frozenset({2}),
     min_width=300,
     min_height=80,
-    tags=frozenset({2, 0, 9}),
+    tags=TagExpression("[2,none,9] and not 1"),
     days=((2, 1), (3, 31)),
     hours=((8, 0), (10, 0)),
 )
@@ -69,10 +70,9 @@ def test_the_empty_filter_lets_everything_through():
         ({"min_width": 301}, False),
         ({"min_height": 80}, True),
         ({"min_width": 1, "min_height": 81}, False),
-        ({"tags": {1, 2}}, True),  # one of them is enough
-        ({"tags": {5}}, True),
-        ({"tags": {2, 5}}, True),
-        ({"tags": {1, 9, 0}}, False),
+        ({"tags": TagExpression("[1,2] and 5")}, True),
+        ({"tags": TagExpression("2 and not 5")}, False),
+        ({"tags": TagExpression("none")}, False),
         ({"days": ((2, 10), (2, 10))}, True),
         ({"days": ((2, 11), (12, 31))}, False),
         ({"days": ((11, 1), (2, 28))}, True),  # over the new year
@@ -82,7 +82,7 @@ def test_the_empty_filter_lets_everything_through():
         ({"hours": ((8, 0), (9, 29))}, False),
         ({"hours": ((22, 0), (9, 30))}, True),  # over midnight
         ({"hours": ((22, 0), (6, 0))}, False),
-        ({"airports": {"EGLL"}, "tags": {1}}, False),  # all fields must fit
+        ({"airports": {"EGLL"}, "tags": TagExpression("1")}, False),  # all fields must fit
     ],
 )
 def test_every_field(used, fits):
@@ -96,7 +96,7 @@ def test_three_or_more_aircraft_and_no_tags():
     assert not many.matches(FACTS)
     assert many.matches(replace(FACTS, aircraft=(A380,) * 3))
     assert many.matches(replace(FACTS, aircraft=(A380,) * 5))
-    untagged = make(tags={0})
+    untagged = make(tags=TagExpression("none"))
     assert not untagged.matches(FACTS) and untagged.matches(replace(FACTS, tags=frozenset()))
 
 
@@ -109,7 +109,8 @@ def test_an_animation_without_what_is_asked_for_does_not_fit():
 
 def test_what_a_filter_needs_to_know():
     assert not make(airports={"EGLL"}, flights={"flyby"}).needs_files()
-    assert make(tags={1}).needs_files() and not make(tags={1}).needs_sizes()
+    tagged = make(tags=TagExpression("1"))
+    assert tagged.needs_files() and not tagged.needs_sizes()
     assert make(min_height=5).needs_files() and make(min_height=5).needs_sizes()
 
 
@@ -131,8 +132,9 @@ def test_filters_are_saved_and_loaded():
         '{"airports": "EGLL"}',
         '{"airports": [1]}',
         '{"counts": [7]}',
-        '{"tags": [true]}',
-        '{"tags": [10]}',
+        '{"tags": [1]}',
+        '{"tags": ""}',
+        '{"tags": "10"}',
         '{"min_width": -1}',
         '{"days": [[2, 30], [3, 1]]}',
         '{"hours": [[24, 0], [3, 1]]}',

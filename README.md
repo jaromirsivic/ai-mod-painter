@@ -528,7 +528,7 @@ and change what you do not agree with (**D**, **S**), then press **Delete Select
 ### Filter
 
 **Filter**, next to Show rectangle, asks which animations the list on the left shows. Its funnel is
-full while a filter is on and empty otherwise. Every row of the dialog starts with **All**.
+full while a filter is on and empty otherwise. Every row of boxes starts with **All**.
 
 | Field | What it compares |
 |---|---|
@@ -537,7 +537,7 @@ full while a filter is on and empty otherwise. Every row of the dialog starts wi
 | Aircraft in image | The types in `scene.json`. **All** the ticked ones must be there, others may be |
 | Aircraft count | How many aircraft `scene.json` has |
 | Main aircraft min. | Width and height in pixels of its rectangle (as Show rectangle draws it) within the image; 0 is any. It needs the models folder |
-| Tags | The [tags](#tags) 1 to 9; one of the ticked ones is enough. **None** finds the images without any |
+| Tags | The [tags](#tags) 1 to 9: **All**, or **Custom** with an [expression](#tag-expressions) such as `[1,2] and not 4` |
 | Date, Time | The local date and time **in the scene**, not those of the render. Both ends count. A range may go over the new year or midnight |
 
 - In a row one of the ticked values is enough (except for Aircraft in image), and all rows must
@@ -557,6 +557,23 @@ Everything but the airport and the type has to be read from the files first. Tha
 background, and the list or the dialog shows how far it is. For 17,000 animations the first time
 takes about 40 seconds, and the first filter by size about 20 more. The result is kept in the user's
 cache folder, so later starts take a few seconds: they only read the scenes that changed.
+
+#### Tag expressions
+
+With **Custom** in the row Tags, a field takes a logical expression:
+
+| Written | Finds the images |
+|---|---|
+| `3` | with the tag 3, alone or with others |
+| `[1,2]` | with at least one of these tags |
+| `none` | without any tag |
+| `1 and 4`, `1 or 4`, `not 4` | with both, with one of them, without the tag (also those without any) |
+| `(1 or 2) and 3 and not [4,7]` | with 3, and 1 or 2 with it, but neither 4 nor 7 |
+
+`not` comes first, then `and`, then `or`; round brackets change that. Upper and lower case are the
+same. An empty field finds everything. While the expression is wrong, the dialog says where in
+place of the number of animations, and neither Apply nor Save as… works. **Info** opens a window
+with many more examples, which can stay open beside the dialog.
 
 ### Tags
 
@@ -592,8 +609,9 @@ fits `render.png`, and with it the keypoints:
 | **3** | It cannot be used: most of the aircraft is outside the image, or a part of it is made up. |
 
 An image with several aircraft gets the worst of their grades. When the agent hesitated between two
-grades, the image gets the better one and the tag **4** beside it: tick 4 in the [filter](#filter) to go
-through them, and press **4** to take it away once you have decided. `prompt_queue/tag_prompt.md` is a
+grades, the image gets the better one and the tag **4** beside it: write 4 in the [filter](#filter) to go
+through them, and press **4** to take it away once you have decided. An obviously unreal photo, such as
+a giant aircraft parked among houses, gets the tag **5** beside its normal grade. `prompt_queue/tag_prompt.md` is a
 prompt for an agent (Claude Code) that gives these tags: tell it to follow that file. It asks for one
 of the saved filters and grades the images of it that have none of the three tags. The folder
 `prompt_queue` is not in the repository, so neither is the prompt.
@@ -610,12 +628,12 @@ uv run python -m ai_mod_painter.tagging apply --out <the folder prepare printed>
   `render_aircraft.png`, and the whole photo. It measures how far the whole aircraft moved and how many
   of its points lie in the image, and writes batches of 24 images into
   `prompt_queue/tagging/<date and time>/`. An image it cannot compare is named with the reason.
-- `apply` checks the results of the agents and writes the tags, 4 included. An image that has a grade by then
+- `apply` checks the results of the agents and writes the tags, 4 and 5 included. An image that has a grade by then
   keeps it, and so do all other tags. `applied.json` in the same folder lists what was written, with
   the reasons. It can run again and again: the prompt runs it after every batch, once the results of
   the batch are checked. Press **Reload** in the app to see the new tags.
 - `prepare --check` takes the images that already have a grade, without telling it. `apply` then
-  lists the differences and writes nothing. The ten examples in `assets/tag_examples` are left out.
+  lists the differences and writes nothing. The examples in `assets/tag_examples` are left out.
 
 ### Shortcuts
 
@@ -675,7 +693,7 @@ uv run ruff format --check
 The source is in `src/ai_mod_painter`:
 
 - `core/` holds the folder model, the layer state, the Default layer preset and the phases of Cycle, the
-  review file and deletion, the tags, the filter and what it knows of the animations, the prompt queue, the image size check, the keypoint
+  review file and deletion, the tags, the filter with its tag expressions and what it knows of the animations, the prompt queue, the image size check, the keypoint
   projection, which keypoints are hidden, those changed by hand and the polygons and tic tacs made of them, the camera focus, the aircraft mask, the
   compositor and the image cache.
 - `ui/` holds the widgets.

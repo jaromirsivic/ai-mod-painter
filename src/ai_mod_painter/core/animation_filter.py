@@ -2,8 +2,9 @@
 
 A filter compares what is known about an animation (``AnimationFacts``, gathered by
 ``animation_index.py``). An empty field does not limit anything. Of several values in a field
-one is enough, except for the aircraft in the image: all of them must be there. All fields
-must fit. An animation without something a used field asks for does not fit.
+one is enough, except for the aircraft in the image: all of them must be there. The tags are
+compared with an expression (``tag_expression.py``). All fields must fit. An animation without
+something a used field asks for does not fit.
 """
 
 from __future__ import annotations
@@ -13,10 +14,8 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, fields, replace
 from datetime import datetime
 
-from ai_mod_painter.core.tags import TAGS
+from ai_mod_painter.core.tag_expression import TagExpression
 
-NO_TAGS = 0
-"""The value among ``AnimationFilter.tags`` for an animation without a tag."""
 MANY_AIRCRAFT = 3
 """The value among ``AnimationFilter.counts`` for this many aircraft or more."""
 
@@ -59,7 +58,7 @@ class AnimationFilter:
     counts: frozenset[int] = frozenset()
     min_width: int = 0
     min_height: int = 0
-    tags: frozenset[int] = frozenset()
+    tags: TagExpression | None = None
     days: tuple[Day, Day] | None = None
     """From and to, both included; from November to February goes over the new year."""
     hours: tuple[Clock, Clock] | None = None
@@ -83,7 +82,7 @@ class AnimationFilter:
             and (not self.aircraft or self.aircraft <= set(facts.aircraft or ()))
             and (not self.counts or self._count_fits(facts))
             and (not self.needs_sizes() or self._size_fits(facts))
-            and (not self.tags or not self.tags.isdisjoint(facts.tags or {NO_TAGS}))
+            and (self.tags is None or self.tags.matches(facts.tags))
             and (self.days is None or self._day_fits(facts))
             and (self.hours is None or self._hour_fits(facts))
         )
@@ -120,8 +119,13 @@ def _to_plain(chosen: AnimationFilter) -> dict:
     plain = {}
     for item in fields(AnimationFilter):
         value = getattr(chosen, item.name)
-        if value != item.default:
-            plain[item.name] = sorted(value) if isinstance(value, frozenset) else value
+        if value == item.default:
+            continue
+        if isinstance(value, frozenset):
+            value = sorted(value)
+        elif isinstance(value, TagExpression):
+            value = value.text
+        plain[item.name] = value
     return plain
 
 
@@ -146,6 +150,12 @@ def _pixels(value: object) -> int:
     return value
 
 
+def _expression(value: object) -> TagExpression:
+    if not isinstance(value, str):
+        raise ValueError
+    return TagExpression(value)
+
+
 def _limits(check: Callable[[int, int], object]) -> Callable[[object], tuple]:
     def read(value: object) -> tuple:
         (a, b), (c, d) = value  # type: ignore[misc]
@@ -164,7 +174,7 @@ _READERS: dict[str, Callable] = {
     "counts": _numbers(range(1, MANY_AIRCRAFT + 1)),
     "min_width": _pixels,
     "min_height": _pixels,
-    "tags": _numbers(range(NO_TAGS, max(TAGS) + 1)),
+    "tags": _expression,
     "days": _limits(lambda month, day: datetime(2020, month, day)),  # with 29 February
     "hours": _limits(lambda hour, minute: datetime(2020, 1, 1, hour, minute)),
 }

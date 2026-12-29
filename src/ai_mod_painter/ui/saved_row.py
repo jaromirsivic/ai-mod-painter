@@ -3,7 +3,8 @@
 The dialog gives a function for what it shows now and calls ``show_current`` after every change;
 the combo box then names the saved item equal to it, or none. Choosing a name only reports it
 (``chosen``): the dialog shows the item and calls ``show_current``, also when it refuses. Saving
-and deleting hold at once (``saved_changed``). The items are compared, never looked into.
+and deleting hold at once (``saved_changed``). The items are compared, never looked into. While
+the dialog shows something that is no item (``None``), nothing can be saved.
 """
 
 from __future__ import annotations
@@ -33,7 +34,7 @@ class SavedRow(QWidget):
         label: str,
         placeholder: str,
         saved: Mapping[str, object],
-        current: Callable[[], object],
+        current: Callable[[], object | None],
     ) -> None:
         """``title`` is that of the dialog; ``what`` names an item in the questions."""
         super().__init__()
@@ -72,6 +73,7 @@ class SavedRow(QWidget):
             self.combo.findText(name, Qt.MatchFlag.MatchExactly) if name is not None else -1
         )
         self.combo.setEnabled(bool(self._saved))
+        self.save_button.setEnabled(item is not None)
         self.delete_button.setEnabled(name is not None)
 
     def _on_chosen(self, index: int) -> None:

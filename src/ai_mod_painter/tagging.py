@@ -4,8 +4,8 @@
 (``core/comparison.py``) in each image of a filter without a grade, and shares the images out
 to batches. The agents look at the pictures and write a result file next to each batch.
 ``apply`` checks the results and tags the images; one with several aircraft gets the worst of
-their grades, and one the agent was not sure of the tag 4 as well. How to grade is said in the
-prompt that uses these commands, not here.
+their grades, one the agent was not sure of the tag 4 as well, and an obviously unreal one the
+tag 5. How to grade is said in the prompt that uses these commands, not here.
 
 Nothing but ``apply`` changes the render output, and that only adds tags to images that have no
 grade. After ``prepare --check``, which takes the images that have one, it compares the results
@@ -127,7 +127,7 @@ def list_filters(source: Source) -> list[dict]:
 
 
 def _examples() -> set[str]:
-    """The animations shown to the agents as examples: ``<grade>_<animation>.jpg``."""
+    """The animations shown to the agents as examples: ``<kind>_<animation>.jpg``."""
     return {path.stem.partition("_")[2] for path in EXAMPLES_DIR.glob("*.jpg")}
 
 
@@ -258,8 +258,9 @@ def _problem(entry: object, images: dict[str, dict]) -> str | None:
     given = [grade for grade in grades if grade is not None]
     if not given or not all(type(grade) is int and grade in GRADES for grade in given):
         return f"{entry['id']}: a grade must be 1, 2 or 3, and null only beside another one"
-    if type(entry.get("sure")) is not bool:
-        return f"{entry['id']}: sure must be true or false"
+    for key in ("sure", "unreal"):
+        if type(entry.get(key)) is not bool:
+            return f"{entry['id']}: {key} must be true or false"
     return None
 
 
@@ -286,7 +287,9 @@ def apply(out: Path) -> dict:
     for image_id, entry in results.items():
         grade = _worst(entry)
         try:
-            added = add_grade(Path(images[image_id]["folder"]), grade, sure=entry["sure"])
+            added = add_grade(
+                Path(images[image_id]["folder"]), grade, sure=entry["sure"], unreal=entry["unreal"]
+            )
         except (OSError, TagsError) as error:
             problems.append(f"{image_id}: {error}")
             continue
@@ -301,6 +304,7 @@ def apply(out: Path) -> dict:
         "written": len(written),
         "grades": dict(sorted(Counter(entry["grade"] for entry in written).items())),
         "unsure": sum(not entry["sure"] for entry in written),
+        "unreal": sum(entry["unreal"] for entry in written),
         "already_graded": kept,
         **report,
         "log": str(log),

@@ -6,7 +6,8 @@ for each of them::
     [{"name": "grade", "value": 1}, {"name": "grade", "value": 3}]
 
 The tags 1 to 3 are also the grades of an image, which ``tagging.py`` gives to those without one.
-The tag 4 beside a grade says that the agent was not sure of it.
+The tag 4 beside a grade says that the agent was not sure of it, the tag 5 that the photo is
+obviously unreal, whatever its grade.
 
 Entries the app does not know are kept. The file goes away with its last entry. A file that is
 not such a list is never overwritten.
@@ -27,6 +28,8 @@ GRADES = range(1, 4)
 """The tags that say how well the photo fits the render; see the README."""
 UNSURE = 4
 """The tag beside a grade the agent was not sure of."""
+UNREAL = 5
+"""The tag beside the grade of an obviously unreal photo."""
 
 Tags = frozenset[int]
 
@@ -91,10 +94,11 @@ def toggle_tag(folder: Path, tag: int) -> Tags:
     return tags
 
 
-def add_grade(folder: Path, grade: int, *, sure: bool = True) -> bool:
+def add_grade(folder: Path, grade: int, *, sure: bool = True, unreal: bool = False) -> bool:
     """Give the image a grade, unless it has one; ``False`` when it has and nothing changed.
 
-    One that is not sure comes with the tag ``UNSURE``. Its other tags stay.
+    One that is not sure comes with the tag ``UNSURE``, that of an unreal photo with ``UNREAL``.
+    Its other tags stay.
     Written and raises like ``toggle_tag``.
     """
     if grade not in GRADES:
@@ -103,7 +107,8 @@ def add_grade(folder: Path, grade: int, *, sure: bool = True) -> bool:
     tags = _tags_of(entries)
     if not tags.isdisjoint(GRADES):
         return False
-    _write_tags(folder, entries, tags | {grade} | (set() if sure else {UNSURE}))
+    extra = (set() if sure else {UNSURE}) | ({UNREAL} if unreal else set())
+    _write_tags(folder, entries, tags | {grade} | extra)
     return True
 
 

@@ -1,8 +1,11 @@
 """The dialog of the Filter button: which animations the list on the left shows.
 
-Every row begins with All, which is ticked while nothing in the row is. The list changes only
-with Apply (``applied``). Below the fields stands how many animations fit, counted again at
-every change. The values to choose from are those of the animations of the open folder.
+Every row of boxes begins with All, which is ticked while nothing in the row is. The tags have
+All, or Custom with an expression (``core/tag_expression.py``); Info shows examples of it
+(``tag_examples.py``). The list changes only with Apply (``applied``). Below the fields stands
+how many animations fit, counted again at every change, or what is wrong with the expression;
+then the filter can be neither applied nor saved. The values to choose from are those of the
+animations of the open folder.
 
 A filter can be saved under a name (``saved_row.py``); choosing it fills the fields. Saving and
 deleting hold at once (``saved_changed``), also when the dialog is cancelled.
@@ -15,11 +18,13 @@ from collections.abc import Iterable, Mapping, Sequence
 from PySide6.QtCore import QDate, Qt, QTime, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
+    QComboBox,
     QDateEdit,
     QDialog,
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QPushButton,
     QScrollArea,
     QSpinBox,
@@ -30,12 +35,12 @@ from PySide6.QtWidgets import (
 
 from ai_mod_painter.core.animation_filter import (
     MANY_AIRCRAFT,
-    NO_TAGS,
     AnimationFacts,
     AnimationFilter,
 )
-from ai_mod_painter.core.tags import TAGS
+from ai_mod_painter.core.tag_expression import TagExpression, TagExpressionError
 from ai_mod_painter.ui.saved_row import SavedRow
+from ai_mod_painter.ui.tag_examples import TagExamples
 
 YEAR = 2020
 """Of the date fields, which show none: a year with 29 February."""
@@ -43,6 +48,7 @@ MAX_PIXELS = 20_000
 TYPES_HEIGHT = 130
 TYPE_COLUMNS = 3
 NO_SIZES = "The size needs the folder with aircraft models (left panel)."
+ERROR_STYLE = "color: #d9534f;"
 
 
 class Choices(QWidget):
@@ -160,6 +166,69 @@ class Range(QWidget):
         self.changed.emit()
 
 
+class TagsField(QWidget):
+    """All, or Custom with a field for an expression; Info opens the examples."""
+
+    changed = Signal()
+    ALL, CUSTOM = range(2)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.combo = QComboBox()
+        self.combo.addItems(["All", "Custom"])
+        self.edit = QLineEdit()
+        self.edit.setPlaceholderText("for example (1 or 2) and not 4")
+        self.edit.setClearButtonEnabled(True)
+        kept = self.edit.sizePolicy()
+        kept.setRetainSizeWhenHidden(True)  # Info stays in its place
+        self.edit.setSizePolicy(kept)
+        self.edit.hide()
+        self.info_button = QPushButton("Info")
+        self.info_button.setToolTip("How to write an expression, with examples")
+        self.info_button.setAutoDefault(False)
+        self.info_button.clicked.connect(self._show_examples)
+        self._examples: TagExamples | None = None
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.combo)
+        layout.addWidget(self.edit, 1)
+        layout.addWidget(self.info_button)
+        self.combo.currentIndexChanged.connect(self._on_mode_changed)
+        self.combo.activated.connect(lambda: self.edit.setFocus())  # nothing while it is hidden
+        self.edit.textChanged.connect(self.changed)
+
+    def set_expression(self, expression: TagExpression | None) -> None:
+        self.edit.setText(expression.text if expression is not None else "")
+        self.combo.setCurrentIndex(self.ALL if expression is None else self.CUSTOM)
+
+    def expression(self) -> TagExpression | None:
+        """``None`` for All and for an empty field. Raises ``TagExpressionError``."""
+        text = self.edit.text().strip()
+        if self.combo.currentIndex() == self.ALL or not text:
+            return None
+        return TagExpression(text)
+
+    def error(self) -> str:
+        """What is wrong with the expression; empty when nothing is."""
+        try:
+            self.expression()
+        except TagExpressionError as error:
+            return str(error)
+        return ""
+
+    def _on_mode_changed(self, mode: int) -> None:
+        self.edit.setVisible(mode == self.CUSTOM)
+        self.changed.emit()
+
+    def _show_examples(self) -> None:
+        """Beside the dialog, which can be used meanwhile."""
+        if self._examples is None:
+            self._examples = TagExamples(self)
+        self._examples.show()
+        self._examples.raise_()
+        self._examples.activateWindow()
+
+
 class FilterDialog(QDialog):
     applied = Signal(object)  # AnimationFilter
     saved_changed = Signal(object)  # dict[str, AnimationFilter]
@@ -178,6 +247,7 @@ class FilterDialog(QDialog):
         self._facts: list[AnimationFacts] = []
         self._can_measure = can_measure
         self._loading = False
+        self._progress = ""
         self._filling = True  # until the fields are there and filled
 
         self.airports = Choices()
@@ -189,9 +259,7 @@ class FilterDialog(QDialog):
         many = f"{MANY_AIRCRAFT} or more"
         self.counts.offer([*((n, str(n)) for n in range(1, MANY_AIRCRAFT)), (MANY_AIRCRAFT, many)])
         self.width_box, self.height_box = self._make_pixels(), self._make_pixels()
-        self.tags = Choices()
-        self.tags.setToolTip("One of the ticked ones is enough")
-        self.tags.offer([*((tag, str(tag)) for tag in TAGS), (NO_TAGS, "None")])
+        self.tags = TagsField()
         self.days = Range(self._make_date, (1, 1), (12, 31))
         self.hours = Range(self._make_time, (0, 0), (23, 59))
         self.days.setToolTip("The date in the scene, not that of the render")
@@ -233,7 +301,7 @@ class FilterDialog(QDialog):
             "Saved filters",
             "Choose a saved filter",
             saved,
-            self.chosen_filter,
+            lambda: None if self.tags.error() else self.chosen_filter(),
         )
         self.saved_row.chosen.connect(self.show_filter)
         self.saved_row.saved_changed.connect(self.saved_changed)
@@ -290,6 +358,7 @@ class FilterDialog(QDialog):
     # --- the filter --------------------------------------------------------------------
 
     def chosen_filter(self) -> AnimationFilter:
+        """Raises ``TagExpressionError`` while the tags have an error."""
         return AnimationFilter(
             airports=self.airports.chosen(),
             flights=self.flights.chosen(),
@@ -298,7 +367,7 @@ class FilterDialog(QDialog):
             counts=self.counts.chosen(),
             min_width=self.width_box.value(),
             min_height=self.height_box.value(),
-            tags=self.tags.chosen(),
+            tags=self.tags.expression(),
             days=self.days.values(),
             hours=self.hours.values(),
         )
@@ -312,7 +381,7 @@ class FilterDialog(QDialog):
         self.counts.choose(chosen.counts)
         self.width_box.setValue(chosen.min_width)
         self.height_box.setValue(chosen.min_height)
-        self.tags.choose(chosen.tags)
+        self.tags.set_expression(chosen.tags)
         self.days.set_values(chosen.days)
         self.hours.set_values(chosen.hours)
         self._filling = False
@@ -321,9 +390,10 @@ class FilterDialog(QDialog):
     def _on_changed(self) -> None:
         if self._filling:
             return
-        chosen = self.chosen_filter()
         self.saved_row.show_current()
-        if chosen.needs_sizes() and self._can_measure:
+        error = self.tags.error()
+        self.apply_button.setEnabled(not error)
+        if not error and self.chosen_filter().needs_sizes() and self._can_measure:
             self.sizes_needed.emit()
         self._show_count()
 
@@ -348,10 +418,19 @@ class FilterDialog(QDialog):
 
     def set_progress(self, done: int, total: int) -> None:
         self._loading = True
-        self.count_label.setText(f"Reading the animations… {done} / {total}")
+        self._progress = f"Reading the animations… {done} / {total}"
+        self._show_count()
 
     def _show_count(self) -> None:
-        if not self._loading:
+        """How many fit; before that how far the reading is, and first of all an error."""
+        error = self.tags.error()
+        self.count_label.setStyleSheet(ERROR_STYLE if error else "")
+        if error:
+            text = f"Tags: {error}"
+        elif self._loading:
+            text = self._progress
+        else:
             chosen = self.chosen_filter()
             count = sum(chosen.matches(facts) for facts in self._facts)
-            self.count_label.setText(f"Matches {count} of {len(self._facts)}")
+            text = f"Matches {count} of {len(self._facts)}"
+        self.count_label.setText(text)

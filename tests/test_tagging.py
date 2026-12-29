@@ -53,8 +53,14 @@ def write_results(out, *entries, name="batch-01"):
     path.write_text(json.dumps(entries), encoding="utf-8")
 
 
-def result(name, *grades, sure=True):
-    return {"id": f"{name}/frame20", "grades": list(grades), "sure": sure, "reason": "důvod"}
+def result(name, *grades, sure=True, unreal=False):
+    return {
+        "id": f"{name}/frame20",
+        "grades": list(grades),
+        "sure": sure,
+        "unreal": unreal,
+        "reason": "důvod",
+    }
 
 
 def test_the_filters_say_how_many_images_have_no_grade(source):
@@ -136,6 +142,14 @@ def test_an_unsure_grade_also_gets_the_tag_4(source, root, out):
     assert read_tags(frame(root, ONE)) == {1} and read_tags(frame(root, TWO)) == {2, 4, 7}
 
 
+def test_an_unreal_photo_also_gets_the_tag_5(source, root, out):
+    prepare(source, "jets", out)
+    write_results(out, result(ONE, 1, unreal=True), result(TWO, 1, 3, sure=False, unreal=True))
+    report = apply(out)
+    assert report["unreal"] == 2 and report["unsure"] == 1
+    assert read_tags(frame(root, ONE)) == {1, 5} and read_tags(frame(root, TWO)) == {3, 4, 5, 7}
+
+
 def test_apply_again_changes_nothing_and_keeps_the_log(source, root, out):
     prepare(source, "jets", out)
     write_results(out, result(ONE, 1))
@@ -166,6 +180,7 @@ def test_a_grade_the_user_gave_meanwhile_stays(source, root, out):
         result(ONE, True),
         result(ONE, 1, sure=None),
         result(ONE, 1, sure="false"),
+        result(ONE, 1, unreal=None),
         result(ONE, "1"),
         result(ONE),
         result(ONE, 1, 1),

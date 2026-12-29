@@ -1,4 +1,4 @@
-# Examples for the grades 1 to 3
+# Examples for the grades 1 to 3, and of unreal photos
 
 Comparison pictures of images the user graded by hand, with the user's reasons. The first
 character of a file name is the grade. `prompt_queue/tag_prompt.md` shows them to the agents that
@@ -16,3 +16,24 @@ grade images, and `python -m ai_mod_painter.tagging prepare --check` leaves thes
 | `3_2026-12-16-12-52-57-OMDB-flyby` | 854 px | 18 % | Nearly all points lie outside the image. The outline fits, but this cannot be judged. |
 | `3_2026-12-16-22-29-35-OMDB-takeoff` | 1672 px | 54 % | The outline fits, but a great many points lie far outside the image. |
 | `3_2026-12-18-00-33-55-LOWI-takeoff` | 80 px | 100 % | Made-up parts: the wing, the tailplane and the fin are longer than in the render. |
+
+## Obviously unreal photos
+
+In the render all three aircraft fly above the houses; the photo parked them on the ground. They get
+`"unreal": true`, and so the tag 5. `unreal` is not a grade: these images are graded by the other
+questions like every other one.
+
+| Picture | Why |
+|---|---|
+| `unreal_2026-12-28-16-32-43-LOWI-approach` | A giant: the parked business jet is far larger than the houses beside it. |
+| `unreal_2026-12-28-16-30-15-LOWI-takeoff` | A giant: the parked Twin Otter is as large as the blocks of flats, and the houses are small beside it. |
+| `unreal_2026-12-28-16-26-32-LOWI-approach` | It stands squeezed in between two buildings, with a wing over a roof. No aircraft could get there. |
+
+These are believable: `"unreal": false`. `ok` is not a grade either.
+
+| Picture | Why |
+|---|---|
+| `ok_2026-12-28-16-28-05-LOWI-takeoff` | On the runway, in a believable size. |
+| `ok_2026-12-28-16-28-32-LOWI-takeoff` | Just above the runway, with its shadow below it. |
+| `ok_2026-12-28-16-22-22-LOWI-takeoff` | Just above the snow beside the runway. |
+| `ok_2026-12-28-16-28-17-LOWI-approach` | It looks larger than the houses, but it flies: its shadow lies well apart from it, and it is closer to the camera. |

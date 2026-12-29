@@ -120,6 +120,11 @@ def test_an_unsure_grade_comes_with_the_tag_4(tmp_path):
     assert saved(tmp_path) == entries(1, 4, 5)
 
 
+def test_the_grade_of_an_unreal_photo_comes_with_the_tag_5(tmp_path):
+    assert add_grade(tmp_path, 1, unreal=True)
+    assert saved(tmp_path) == entries(1, 5)
+
+
 @pytest.mark.parametrize("grade", [0, 4])
 def test_only_1_to_3_are_grades(tmp_path, grade):
     with pytest.raises(ValueError):
