@@ -59,7 +59,7 @@ command.
 | Bar above the image | **◧ / ◨** show or hide the side panels. **▶ / ■** plays the frames in a loop at 10 fps until Stop. The slider (up to 400 px wide) and its label show the current frame; a short colored line above a frame means a prompt was queued for it. The keypoint slider under it picks the frame whose keypoints are drawn (see Keypoints). The checkbox with two sliders simulates a focused camera (see [Camera focus](#camera-focus)). **F1** to **F5** zoom to an aircraft, **F6** to all of them (see [Zoom to an aircraft](#zoom-to-an-aircraft)). On the right, the prompt combo and **Add** put a prompt into the queue (see below). |
 | Image | Mouse wheel zooms (1/64×–64×) around the cursor, also in the gray area around the image. Drag with the left or middle button to pan, also beside the image (with Show Keypoints on only the middle one, see [Changing keypoints by hand](#changing-keypoints-by-hand)); F brings all of it back to the middle. |
 | Right panel | Layers, with the top row drawn on top. The combo next to the title shows **Default**, **Custom** or **Cycle** (see below). Drag a row to reorder. The **eye** shows or hides a layer, and **R** draws its opaque pixels red with their alpha kept, which works as a mask. Rows dim when the layer is missing from the current frame. **Mask (M)** at the right end of the title row fills every aircraft with a color of its own; its arrow picks **Mask 2**, which blinks (see [Aircraft mask](#aircraft-mask)). When the images of the animation are not all the same size (every image of every frame is compared), the whole panel turns dark red and its bottom line lists the sizes. |
-| Status line | The canvas size (from the bottom-most layer), the zoom, and the pixel under the cursor (`x,y #RRGGBBAA`), followed by its distance from the camera when the frame has `render.z.png` (see below). |
+| Status line | The zoom, the pixel under the cursor (`x,y #RRGGBBAA`) with its distance from the camera when the frame has `render.z.png` (see below), and the horizontal and vertical field of view of the camera when it has `scene.json`: `zoom 59 %  836,470  #6E8FB4FF  distance 2177.29 m from camera  FOV 72.359° x 44.744°`. Then the size of the rectangles drawn (see [Keypoints](#keypoints)) and messages. The [viewer](#viewer) of an export has the same line. |
 
 Defaults and rules:
 
@@ -247,7 +247,7 @@ without Show Keypoints: the smallest upright rectangle around all points of each
 **green** when all of them are inside the image, whether the aircraft hides them or not, and
 **yellow** when at least one is outside the image or behind the camera.
 
-The status line shows its width and height next to the zoom, for example `rectangle 127 x 38 px`:
+The status line shows its width and height after the field of view, for example `rectangle 127 x 38 px`:
 whole pixels of the image shown, at every zoom, with the part beside the image. With several
 aircraft it names the type of each, those in the image first and of them the nearest one first,
 and only counts those after the third (`+2`). In a narrow window the text is cut with `…`; its
@@ -559,7 +559,8 @@ Leave the depth image and the mask lossless: a distance is one number in three c
   is off and the dialog says why.
 - **Stop** or Esc finishes the animations being exported and starts no more. A full disk does the same.
 - The folder and the compression are remembered. Up to 8 processes work at once. As a rough guide,
-  1000 animations with 40 frames of 1672 x 941 take 10 minutes and 1.6 GB.
+  1000 animations with 40 frames of 1672 x 941 take 10 minutes and 3 GB, almost half of it for the
+  status bar of the [viewer](#viewer).
 
 The target folder then holds:
 
@@ -684,6 +685,9 @@ the page says so. It only reads: nothing in the dataset changes.
   hide both panels.
 - The wheel zooms at the mouse, dragging moves the image. The names of the keypoints near the mouse show
   beside it, each with `[visible]`, `[occluded]` or `[off-screen]` as in the app.
+- The bar under the image is the status line of the app: the zoom, the pixel under the mouse with its
+  color and distance from the camera, the field of view and the size of the rectangles. The color is that
+  of the exported image, so in a lossy photo it can differ a little from the app.
 - The card **Info** has the airport, the local time, the weather and the aircraft from `index.json`.
 - The card **General** has the rest:
 
@@ -708,11 +712,13 @@ as scripts too:
 |---|---|
 | `index.js` | The same as `index.json` |
 | `folders/<animation>.js` | The keypoints in the image and in the aircraft, the camera and the rectangles |
+| `pixels/<animation>/<image>.js` | The three `.jxl` images once more, in base64. A page opened from a folder may show an image file, but not read its pixels, which the status bar needs |
 | `models/<model>.js` | `mesh-simple.json` of the model |
 | `models.js` | The names of the keypoints of every model |
 
 Animations exported before there was a viewer have no such file: the page shows their images, but no
-keypoints. Export them again.
+keypoints. Those exported before it had a status bar lack the color, the distance or the field of view
+there. Export them again.
 
 ### Filter
 

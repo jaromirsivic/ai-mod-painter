@@ -16,6 +16,7 @@ vi.mock("../src/data/dataset", async (original) => ({
   loadModels: vi.fn(),
   loadFolder: vi.fn(),
   loadImage: vi.fn(),
+  loadPixels: vi.fn(),
   knowsJxl: vi.fn(),
 }));
 const mocked = vi.mocked(dataset);
@@ -26,6 +27,7 @@ const folder = (i: number): FolderEntry => ({
   tags: i === 0 ? [2, 5] : [],
   output_size_px: [100, 50],
   airport: `AP${i}`,
+  camera: { fov_deg: [70 + i, 40.5] },
   weather: null,
   controls: null,
   aircraft: [],
@@ -77,6 +79,7 @@ beforeEach(() => {
   mocked.loadModels.mockResolvedValue({ models: { jet: ["A", "B"] }, spheres: ["B"] });
   mocked.loadFolder.mockRejectedValue(new Error("Cannot read it"));
   mocked.loadImage.mockResolvedValue(document.createElement("img"));
+  mocked.loadPixels.mockRejectedValue(new Error("Cannot read it"));
   mocked.knowsJxl.mockResolvedValue(true);
 });
 
@@ -115,6 +118,20 @@ it("reads only the layers that are shown", async () => {
   expect(files()).toHaveLength(3);
   expect(mocked.loadFolder).toHaveBeenCalledTimes(4); // it failed and is tried again
   expect(document.querySelector("[role=alert]")?.textContent).toBe("Cannot read it");
+});
+
+it("the status bar goes with the folder and reads its pixels, the depth also when hidden", async () => {
+  await open();
+  const status = () => document.querySelector("[aria-label=Status]")!.textContent;
+  expect(status()).toBe("");
+  await click(button("Hide render.z.jxl"));
+  await click(rows()[1]);
+  expect(status()).toMatch(/^zoom [\d.]+ %FOV 71° x 40.5°$/);
+  const files = () => mocked.loadPixels.mock.calls.map(([{ path }, file]) => `${path} ${file}`);
+  await vi.waitFor(() => expect(files()).toHaveLength(2));
+  expect(files()).toEqual(["./data/f1 render-photo.jxl", "./data/f1 render.z.jxl"]);
+  await press("ArrowDown");
+  expect(status()).toContain("FOV 72° x 40.5°");
 });
 
 it("keys switch the buttons, but not while typing or with Ctrl", async () => {

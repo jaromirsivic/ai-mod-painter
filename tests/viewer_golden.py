@@ -30,6 +30,7 @@ from ai_mod_painter.core.keypoint_polygons import (
     polygon_names,
 )
 from ai_mod_painter.core.keypoints import (
+    Box,
     KeypointLibrary,
     parse_mesh,
     project,
@@ -39,6 +40,13 @@ from ai_mod_painter.core.keypoints import (
 )
 from ai_mod_painter.core.manual_keypoints import Manual, ManualPoint, read_manual, write_manual
 from ai_mod_painter.core.orbit import Orbit
+from ai_mod_painter.core.status import (
+    format_boxes,
+    format_fov,
+    format_pixel,
+    format_pixel_distance,
+    format_zoom,
+)
 
 GOLDEN = Path(__file__).parents[1] / "viewer-src" / "tests" / "golden.json"
 SIZE = (1672, 941)
@@ -304,6 +312,35 @@ def _orbit() -> list[dict]:
     return steps
 
 
+def _status() -> dict:
+    """The texts of the status line, each after what it is made of."""
+    zooms = [2 ** (i / 4) for i in range(-24, 25)] + [1 / 8, 1 / 16, 0.0999, 0.09996, 0.594]
+    pixels = [(0, 0, (0, 0, 0, 0)), (836, 470, (110, 143, 180, 255)), (1671, 9, (1, 2, 3, 128))]
+    distances = [0, 5, 99, 100, 217729, 16777214, 16777215, None]
+    fovs = [(72.359, 44.744), (112.957, 80.7), (90.0, 60.0)]
+    boxes = [
+        Box(-50, 0, -10.5, 9.5, False, "Beside"),
+        Box(-10, 0, 300.4, 95, False, "Boeing 747-400"),
+        *(Box(0, 0, 20 + i, 10, True, f"Jet {i}") for i in range(3)),
+    ]
+    return {
+        "zoom": [[zoom, format_zoom(zoom)] for zoom in zooms],
+        "pixel": [[*pixel, format_pixel(*pixel)] for pixel in pixels],
+        "distance": [[cm, format_pixel_distance(cm)] for cm in distances],
+        "fov": [[fov, format_fov(fov)] for fov in fovs],
+        "boxes": [
+            [
+                [
+                    {"rectangle": [b.left, b.top, b.right, b.bottom], "aircraft": b.aircraft}
+                    for b in boxes[:count]
+                ],
+                format_boxes(boxes[:count], (400, 200)),
+            ]
+            for count in range(len(boxes) + 1)
+        ],
+    }
+
+
 def make() -> dict:
     with tempfile.TemporaryDirectory() as folder:
         overlays = _overlays(Path(folder))
@@ -319,6 +356,7 @@ def make() -> dict:
         "overlays": overlays,
         "surface": _surface(),
         "orbit": _orbit(),
+        "status": _status(),
     }
 
 

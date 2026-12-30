@@ -9,15 +9,19 @@
         models.js                the names of the keypoints of every model
         models/<model>.js        its mesh-simple.json
         folders/<animation>.js   the scene of the photo with the keypoints, see ``folder_data``
+        pixels/<animation>/<image>.js   the same as the .jxl in data, in base64
 
 The page is made from ``viewer-src`` (``npm run build``) into ``html``, and an export copies all of
 that folder. A browser does not let a page opened from a folder read JSON files, but it may run
 scripts. So everything here is JSON put into a variable by a line of JavaScript; the page has the
-names of these files in ``viewer-src/src/data/dataset.ts``.
+names of these files in ``viewer-src/src/data/dataset.ts``. The page can show the images in
+``data``, but the browser does not tell it their pixels, which its status bar needs: hence
+``pixels``.
 """
 
 from __future__ import annotations
 
+import base64
 import json
 from collections.abc import Iterable, Mapping
 from pathlib import Path
@@ -68,6 +72,12 @@ def write_index(target: Path, text: str) -> None:
 
 def write_folder(target: Path, name: str, data: Mapping) -> None:
     _write(target, f"folders/{name}", _json(data))
+
+
+def write_pixels(target: Path, name: str, images: Mapping[str, bytes]) -> None:
+    """``images`` are the contents of the image files of a folder, by their names."""
+    for file, content in images.items():
+        _write(target, f"pixels/{name}/{file}", _json(base64.b64encode(content).decode("ascii")))
 
 
 def write_models(
@@ -155,6 +165,7 @@ def folder_data(
                     round(value, DECIMALS) for value in (box.left, box.top, box.right, box.bottom)
                 ],
                 "complete": box.complete,
+                "aircraft": box.aircraft,
             }
             for box in boxes
         ],

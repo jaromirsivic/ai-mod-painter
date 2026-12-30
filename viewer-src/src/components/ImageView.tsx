@@ -1,12 +1,22 @@
-/** The image with everything drawn over it. The wheel zooms at the mouse, dragging moves it. */
+/** The image with everything drawn over it, and the status bar. The wheel zooms, dragging moves. */
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { FolderData } from "../data/dataset";
+import type { FolderData, FolderEntry } from "../data/dataset";
 import type { Point } from "../geometry/matrix";
 import type { Label, Overlay } from "../geometry/overlay";
-import { fit, fitRect, panned, type Rectangle, toScreen, type View, zoomed } from "../geometry/view";
+import {
+  fit,
+  fitRect,
+  panned,
+  pixelAt,
+  type Rectangle,
+  toScreen,
+  type View,
+  zoomed,
+} from "../geometry/view";
 import { BACKGROUND, BLINK_MS } from "./colors";
 import { drawMarks } from "./drawOverlay";
+import { StatusBar } from "./StatusBar";
 import classes from "./viewer.module.css";
 
 /** How far from the mouse the names of keypoints are looked for, in pixels on screen. */
@@ -16,12 +26,10 @@ const NAME_ROWS = 20;
 const NOTCH = [100, 3, 1];
 
 interface Props {
-  /** From the bottom to the top. */
-  images: readonly HTMLImageElement[];
-  /** Pixels of the image. */
-  imageSize: Point;
   /** Another one shows the image whole again, or its `focus`. */
-  name: string;
+  entry: FolderEntry;
+  /** From the bottom to the top, by the names of their files. */
+  images: readonly (readonly [file: string, image: HTMLImageElement])[];
   focus: Rectangle | null;
   overlay: Overlay | null;
   boxes: FolderData["boxes"];
@@ -52,7 +60,8 @@ export function namesNear(labels: readonly Label[], view: View, at: Point, size:
 }
 
 export function ImageView(props: Props) {
-  const { images, imageSize, name, focus, overlay, boxes, blinks } = props;
+  const { entry, images, focus, overlay, boxes, blinks } = props;
+  const { path: name, output_size_px: imageSize } = entry;
   const canvas = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState<Point | null>(null);
   const [view, setView] = useState<View>({ zoom: 1, centre: [0, 0] });
@@ -109,7 +118,7 @@ export function ImageView(props: Props) {
     ctx.imageSmoothingEnabled = view.zoom * ratio < 1;
     ctx.imageSmoothingQuality = "high";
     const corner = toScreen(view, [0, 0], size);
-    for (const image of images) {
+    for (const [, image] of images) {
       ctx.drawImage(image, ...corner, width * view.zoom, height * view.zoom);
     }
     drawMarks(ctx, { overlay, boxes, isBlue: isBlue && hasCustom }, view, size);
@@ -145,31 +154,41 @@ export function ImageView(props: Props) {
 
   return (
     <>
-      <canvas
-        ref={canvas}
-        className={classes.canvas}
-        data-dragged={dragged !== null || undefined}
-        onPointerDown={(event) => {
-          if (event.button > 1) return;
-          event.preventDefault(); // the middle button would scroll
-          (document.activeElement as HTMLElement | null)?.blur();
-          event.currentTarget.setPointerCapture(event.pointerId);
-          setDragged(place(event));
-        }}
-        onPointerMove={(event) => {
-          const at = place(event);
-          setMouse(at);
-          if (!dragged || !size) return;
-          setDragged(at);
-          setFitted(false);
-          const by: Point = [at[0] - dragged[0], at[1] - dragged[1]];
-          setView((now) => panned(now, by, imageSize, size));
-        }}
-        onPointerUp={() => setDragged(null)}
-        onPointerCancel={() => setDragged(null)}
-        onPointerLeave={() => setMouse(null)}
+      <div className={classes.picture}>
+        <canvas
+          ref={canvas}
+          className={classes.canvas}
+          data-dragged={dragged !== null || undefined}
+          onPointerDown={(event) => {
+            if (event.button > 1) return;
+            event.preventDefault(); // the middle button would scroll
+            (document.activeElement as HTMLElement | null)?.blur();
+            event.currentTarget.setPointerCapture(event.pointerId);
+            setDragged(place(event));
+          }}
+          onPointerMove={(event) => {
+            const at = place(event);
+            setMouse(at);
+            if (!dragged || !size) return;
+            setDragged(at);
+            setFitted(false);
+            const by: Point = [at[0] - dragged[0], at[1] - dragged[1]];
+            setView((now) => panned(now, by, imageSize, size));
+          }}
+          onPointerUp={() => setDragged(null)}
+          onPointerCancel={() => setDragged(null)}
+          onPointerLeave={() => setMouse(null)}
+        />
+        {names && names.names.length > 0 && <NamesTip {...names} size={size!} />}
+      </div>
+      <StatusBar
+        key={name}
+        entry={entry}
+        files={images.map(([file]) => file)}
+        boxes={boxes}
+        zoom={view.zoom}
+        at={mouse && size && pixelAt(view, mouse, imageSize, size)}
       />
-      {names && names.names.length > 0 && <NamesTip {...names} size={size!} />}
     </>
   );
 }

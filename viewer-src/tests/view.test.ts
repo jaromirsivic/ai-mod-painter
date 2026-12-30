@@ -1,7 +1,16 @@
 import { expect, it } from "vitest";
 import { namesNear } from "../src/components/ImageView";
 import type { Point } from "../src/geometry/matrix";
-import { fit, fitRect, MAX_ZOOM, MIN_ZOOM, panned, toScreen, zoomed } from "../src/geometry/view";
+import {
+  fit,
+  fitRect,
+  MAX_ZOOM,
+  MIN_ZOOM,
+  panned,
+  pixelAt,
+  toScreen,
+  zoomed,
+} from "../src/geometry/view";
 
 const IMAGE: Point = [1672, 941];
 const SIZE: Point = [1000, 600];
@@ -34,6 +43,15 @@ it("keeps what is under the mouse when it zooms", () => {
   const now = toScreen(closer, position, SIZE);
   expect(now[0]).toBeCloseTo(at[0]);
   expect(now[1]).toBeCloseTo(at[1]);
+});
+
+it("knows the pixel under the mouse", () => {
+  const view = { zoom: 4, centre: [10, 5] as Point };
+  expect(pixelAt(view, [500, 300], IMAGE, SIZE)).toEqual([10, 5]);
+  expect(pixelAt(view, [503.9, 296], IMAGE, SIZE)).toEqual([10, 4]);
+  expect(pixelAt(view, [460, 280], IMAGE, SIZE)).toEqual([0, 0]);
+  expect(pixelAt(view, [459, 300], IMAGE, SIZE)).toBeNull();
+  expect(pixelAt({ zoom: 1, centre: IMAGE }, [500, 299], IMAGE, SIZE)).toBeNull();
 });
 
 it("has limits", () => {

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 from pathlib import Path
 
@@ -28,6 +29,8 @@ from tests.test_export import (  # noqa: F401  (fixtures)
     write_jet,
     write_surface,
 )
+
+IMAGES = ("render-photo.jxl", "render.z.jxl", "mask.jxl")
 
 
 def data(options, name):
@@ -67,7 +70,11 @@ def test_the_page_and_its_data_are_beside_the_dataset(root, models, options):
         "models.js",
         "models/jet.js",
         *(f"folders/{n}.js" for n in NAMES[:2]),
+        *(f"pixels/{n}/{image}.js" for n in NAMES[:2] for image in IMAGES),
     }
+    for image in IMAGES:
+        content = (data_of(options) / NAMES[0] / image).read_bytes()
+        assert base64.b64decode(data(options, f"pixels/{NAMES[0]}/{image}")) == content
     assert data(options, "index") == index_of(options)
     assert data(options, "models/jet") == read(models / "jet", "mesh-simple.json")
     assert data(options, "models") == {"models": {"jet": ["A", "B"]}, "spheres": []}
@@ -106,6 +113,7 @@ def test_a_folder_has_the_points_of_the_export_and_the_rectangles_of_the_app(roo
         pytest.approx([b.left, b.top, b.right, b.bottom], abs=1e-3) for b in boxes
     ]
     assert [box["complete"] for box in folder["boxes"]] == [box.complete for box in boxes]
+    assert [box["aircraft"] for box in folder["boxes"]] == [box.aircraft for box in boxes]
     near = aircraft_boxes(scene, library, SIZE)[0]  # it holds the farther one; without the change
     expected = [near.left, near.top, near.right, near.bottom]
     assert folder["focus"] == pytest.approx(expected, abs=1e-3)

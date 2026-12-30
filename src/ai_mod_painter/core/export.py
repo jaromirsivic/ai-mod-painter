@@ -65,6 +65,7 @@ from ai_mod_painter.core.export_viewer import (
     folder_data,
     write_folder,
     write_models,
+    write_pixels,
 )
 from ai_mod_painter.core.frame_mask import FrameMask, frame_mask
 from ai_mod_painter.core.image_cache import decode
@@ -312,6 +313,8 @@ def export_animation(animation: Path, options: Options, library: KeypointLibrary
     target = Path(options.target)
     _put_folder(target / DATA_DIR, animation.name, files)
     write_folder(target, animation.name, seen)
+    images = {name: files[name] for name in (PHOTO_FILE, DEPTH_FILE, MASK_FILE)}
+    write_pixels(target, animation.name, images)
     return exported
 
 

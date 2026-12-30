@@ -24,9 +24,48 @@
 
 .image {
   position: relative;
+  display: flex;
   flex: 1;
+  flex-direction: column;
   min-width: 0;
   background: rgb(48 48 48);
+}
+
+.picture {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.status {
+  display: flex;
+  flex: none;
+  gap: 16px;
+  min-height: 24px;
+  padding: 2px 6px;
+  overflow: hidden;
+  font-size: var(--mantine-font-size-xs);
+  line-height: 20px;
+  white-space: pre;
+  background: var(--mantine-color-body);
+  border-top: 1px solid var(--mantine-color-default-border);
+}
+
+/* As wide as the longest text. */
+.pixel::after {
+  display: block;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  content: attr(data-longest);
+}
+
+.sizes {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .canvas {

@@ -161,11 +161,6 @@ def clamp_zoom(zoom: float) -> float:
     return min(max(zoom, MIN_ZOOM), MAX_ZOOM)
 
 
-def format_zoom(zoom: float) -> str:
-    percent = zoom * 100
-    return f"{percent:.1f} %" if percent < 10 else f"{percent:.0f} %"
-
-
 class _Drag(NamedTuple):
     """The left button is down while the dots can be edited."""
 

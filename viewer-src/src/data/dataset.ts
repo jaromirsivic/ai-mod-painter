@@ -16,6 +16,9 @@ export const LAYERS = [
   { id: "depth", file: "render.z.jxl", shown: true },
 ] as const;
 
+/** The distance of every pixel from the camera, see `distanceCm` in `status.ts`. */
+export const DEPTH_FILE = "render.z.jxl";
+
 export type LayerId = (typeof LAYERS)[number]["id"];
 
 /** An aircraft in `index.json`. */
@@ -35,6 +38,8 @@ export interface FolderEntry {
   tags: number[];
   output_size_px: [number, number];
   airport: string | null;
+  /** Degrees, horizontal and vertical; not there in the entry of an older export. */
+  camera?: { fov_deg?: [number, number] };
   weather: Record<string, unknown> | null;
   controls: Record<string, unknown> | null;
   aircraft: IndexAircraft[];
@@ -79,7 +84,8 @@ export interface FolderData {
   camera: Matrix;
   projection: Matrix;
   focus: Rectangle | null;
-  boxes: { rectangle: Rectangle; complete: boolean }[];
+  /** The nearest aircraft first; `aircraft` is its type. */
+  boxes: { rectangle: Rectangle; complete: boolean; aircraft: string }[];
   aircraft: FolderAircraft[];
 }
 
@@ -128,6 +134,20 @@ export async function loadImage(entry: FolderEntry, file: string): Promise<HTMLI
     throw new Error(`Cannot show ${entry.path}/${file}`);
   }
   return image;
+}
+
+/**
+ * An image whose pixels can be read. A page opened from a folder may show the files of `loadImage`,
+ * but not read them, so the export puts them into scripts too. Without the color profile of the
+ * screen, which Firefox would apply, every value is as it was exported: a distance needs that.
+ */
+export async function loadPixels(entry: FolderEntry, file: string): Promise<ImageBitmap> {
+  const text = atob(await load<string>(`pixels/${entry.original_folder_name}/${file}`));
+  const bytes = Uint8Array.from(text, (char) => char.charCodeAt(0));
+  return createImageBitmap(new Blob([bytes], { type: "image/jxl" }), {
+    colorSpaceConversion: "none",
+    premultiplyAlpha: "none",
+  });
 }
 
 /** One black pixel. */

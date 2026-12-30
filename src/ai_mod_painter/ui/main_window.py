@@ -44,9 +44,9 @@ without showing them (``core/auto_approve.py``); it says how many it would appro
 writes nothing before the user goes through with it. An animation that is no longer approved,
 or marked for deletion, loses its prompt in the queue (``withdraw``).
 
-The status line gives the size of the rectangles that are drawn. It names the pixel under the
-cursor and, when the frame shown has
-``render.z.png`` (loaded even while hidden), its distance from the camera.
+The status line (``core/status.py``) gives the zoom, the pixel under the cursor and, when the frame
+shown has ``render.z.png`` (loaded even while hidden), its distance from the camera, then the field
+of view of the camera and the size of the rectangles that are drawn. The web viewer has the same.
 
 With the camera focus on (the checkbox in the bar) the composed image is refocused by the
 same distances (``core/focus.py``) on a worker thread, one job at a time: first a quick
@@ -65,7 +65,7 @@ import copy
 import json
 import random
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -125,9 +125,9 @@ from ai_mod_painter.core.auto_approve import (
     load_limits,
     measure_animations,
 )
-from ai_mod_painter.core.compositor import canvas_layer, compose, needed_paths, straight_color
+from ai_mod_painter.core.compositor import compose, needed_paths, straight_color
 from ai_mod_painter.core.custom_keypoints import without_custom
-from ai_mod_painter.core.depth import distance_cm, distances_m, format_distance
+from ai_mod_painter.core.depth import distance_cm, distances_m
 from ai_mod_painter.core.export import (
     ModelCheck,
     Options,
@@ -156,6 +156,7 @@ from ai_mod_painter.core.keypoints import (
     KeypointLibrary,
     Sphere,
     aircraft_boxes,
+    camera_fov,
     project,
     project_polygons,
     project_tic_tacs,
@@ -204,6 +205,14 @@ from ai_mod_painter.core.prompt_queue import (
 )
 from ai_mod_painter.core.resolution import describe_sizes, image_sizes, is_uniform
 from ai_mod_painter.core.review import delete_folder, prompt_marks
+from ai_mod_painter.core.status import (
+    LONGEST_PIXEL,
+    format_boxes,
+    format_fov,
+    format_pixel,
+    format_pixel_distance,
+    format_zoom,
+)
 from ai_mod_painter.core.tags import animation_tags
 from ai_mod_painter.ui.animation_panel import AnimationPanel
 from ai_mod_painter.ui.auto_approve_dialog import AutoApproveDialog
@@ -211,7 +220,7 @@ from ai_mod_painter.ui.custom_keypoints_dialog import CustomKeypointsDialog
 from ai_mod_painter.ui.export_dialog import ExportDialog
 from ai_mod_painter.ui.facts_loader import FactsLoader
 from ai_mod_painter.ui.filter_dialog import FilterDialog
-from ai_mod_painter.ui.image_view import ImageView, Polygon, format_zoom
+from ai_mod_painter.ui.image_view import ImageView, Polygon
 from ai_mod_painter.ui.keypoints_dialog import KeypointsDialog
 from ai_mod_painter.ui.layers_panel import CYCLE_MODE, DEFAULT_MODE, LayersPanel
 from ai_mod_painter.ui.master_bar import AIRCRAFT_BUTTONS, ALL_AIRCRAFT, MasterBar
@@ -232,8 +241,6 @@ MASK_BLINK_MS = 500
 CYCLE_PLAIN_MS = 1000
 CYCLE_KEYPOINTS_MS = 500
 """How long a phase of Cycle lasts without and with the keypoints."""
-BOXES_NAMED = 3
-"""Of more rectangles than this the status line only counts the rest."""
 PREFETCH_IDLE = 3  # frames on each side of the current one
 PREFETCH_PLAYING = 12  # frames ahead while playing (wraps around)
 
@@ -307,23 +314,6 @@ def _read_names(text: str) -> frozenset[str]:
         if isinstance(names, list)
         else frozenset()
     )
-
-
-def format_boxes(boxes: Sequence[Box], image_size: tuple[int, int]) -> str:
-    """The sizes of the rectangles drawn, in whole pixels of the image, also beside it.
-
-    Of several the first ``BOXES_NAMED``, with the aircraft: those in the image before those
-    beside it, and the nearest one first as ``project`` gives them.
-    """
-    sizes = [
-        (box.aircraft, f"{round(box.right - box.left)} x {round(box.bottom - box.top)}")
-        for box in sorted(boxes, key=lambda box: not box.reaches_into(image_size))
-    ]
-    if len(sizes) == 1:
-        return f"rectangle {sizes[0][1]} px"
-    named = ", ".join(f"{aircraft} {size}" for aircraft, size in sizes[:BOXES_NAMED])
-    more = f"  +{len(sizes) - BOXES_NAMED}" if len(sizes) > BOXES_NAMED else ""
-    return f"rectangles: {named} px{more}"
 
 
 class ElidedLabel(QLabel):
@@ -544,15 +534,17 @@ class MainWindow(QMainWindow):
         self.view.dots_moved.connect(self._on_dots_moved)
         self.view.menu_requested.connect(self._on_keypoint_menu)
 
-        self.size_label = QLabel()
         self.zoom_label = QLabel()
-        self.box_label = ElidedLabel()
         self.pixel_label = QLabel()
+        width = self.pixel_label.fontMetrics().horizontalAdvance(LONGEST_PIXEL)
+        self.pixel_label.setMinimumWidth(width)
+        self.fov_label = QLabel()
+        self.box_label = ElidedLabel()
         self.message_label = QLabel()
         status = QHBoxLayout()
         status.setContentsMargins(6, 2, 6, 2)
         status.setSpacing(16)
-        for label in (self.size_label, self.zoom_label, self.box_label, self.pixel_label):
+        for label in (self.zoom_label, self.pixel_label, self.fov_label, self.box_label):
             label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             status.addWidget(label)
         status.addWidget(self.message_label, 1)
@@ -2442,13 +2434,10 @@ class MainWindow(QMainWindow):
     # --- status ------------------------------------------------------------------------
 
     def _update_status(self) -> None:
+        fov = None
         if self._image is not None and self._animation is not None:
-            frame = self._animation.frames[self._index]
-            base = canvas_layer(frame, self.layers.states())
-            name = f" ({base.name})" if base is not None else ""
-            self.size_label.setText(f"{self._image.width()} x {self._image.height()}{name}")
-        else:
-            self.size_label.setText("")
+            fov = camera_fov(self._animation.frames[self._index].path)
+        self.fov_label.setText(format_fov(fov) if fov is not None else "")
         self._on_hover_changed(self.view.hover_point())
 
     def _on_zoom_changed(self, zoom: float) -> None:
@@ -2460,10 +2449,7 @@ class MainWindow(QMainWindow):
             self.pixel_label.setText("")
             return
         color = straight_color(image, point.x(), point.y())
-        text = (
-            f"{point.x()},{point.y()}  #{color.red():02X}{color.green():02X}"
-            f"{color.blue():02X}{color.alpha():02X}"
-        )
+        text = format_pixel(point.x(), point.y(), color.getRgb())
         distance = self._distance_at(point.x(), point.y())
         self.pixel_label.setText(f"{text}  {distance}" if distance else text)
 
@@ -2485,7 +2471,7 @@ class MainWindow(QMainWindow):
             return ""
         dx = min(x * depth.width() // image.width(), depth.width() - 1)
         dy = min(y * depth.height() // image.height(), depth.height() - 1)
-        return f"distance {format_distance(distance_cm(depth, dx, dy))} from camera"
+        return format_pixel_distance(distance_cm(depth, dx, dy))
 
     def _set_note(self, about: str, note: str) -> None:
         """Show a note next to those about other things, or take an earlier one away.

@@ -2,6 +2,16 @@
 
 import { describe, expect, it } from "vitest";
 import type { FolderData } from "../src/data/dataset";
+import {
+  type Box,
+  distanceCm,
+  formatBoxes,
+  formatFov,
+  formatPixel,
+  formatPixelDistance,
+  formatZoom,
+  type Rgba,
+} from "../src/data/status";
 import type { Matrix, Point, Vec3 } from "../src/geometry/matrix";
 import { add } from "../src/geometry/matrix";
 import { Mesh, type MeshData } from "../src/geometry/mesh";
@@ -32,6 +42,13 @@ interface Golden {
     pixel: Point | null;
     outline: Point[] | null;
   }[];
+  status: {
+    zoom: [number, string][];
+    pixel: [number, number, Rgba, string][];
+    distance: [number | null, string][];
+    fov: [Point, string][];
+    boxes: [Box[], string][];
+  };
 }
 const golden = json as unknown as Golden;
 const mesh = new Mesh(golden.mesh);
@@ -102,6 +119,18 @@ describe("the surface of a model", () => {
       expectClose(add(mesh.shiftAt(anchor, bend), [0, 0, 0]), shift, 1e-6);
     }
   });
+});
+
+it("the status bar says the same", () => {
+  const { zoom, pixel, distance, fov, boxes } = golden.status;
+  for (const [value, text] of zoom) expect(formatZoom(value)).toBe(text);
+  for (const [x, y, rgba, text] of pixel) expect(formatPixel(x, y, rgba)).toBe(text);
+  for (const [cm, text] of distance) expect(formatPixelDistance(cm)).toBe(text);
+  for (const [value, text] of fov) expect(formatFov(value)).toBe(text);
+  for (const [value, text] of boxes) expect(formatBoxes(value, [400, 200])).toBe(text);
+  // As in tests/test_main_window.py of the application.
+  expect(distanceCm([0x03, 0x52, 0x81, 0xff])).toBe(217729);
+  expect(distanceCm([0xff, 0xff, 0xff, 0x00])).toBeNull();
 });
 
 it("the camera around a model moves the same", () => {

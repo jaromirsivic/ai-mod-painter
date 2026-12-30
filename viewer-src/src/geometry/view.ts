@@ -68,6 +68,13 @@ export function panned(view: View, by: Point, image: Point, size: Point): View {
   return { zoom: view.zoom, centre: [move(0), move(1)] };
 }
 
+/** The pixel of the image at a place of the view, `null` beside the image. */
+export function pixelAt(view: View, at: Point, [width, height]: Point, size: Point): Point | null {
+  const x = Math.floor(view.centre[0] + (at[0] - size[0] / 2) / view.zoom);
+  const y = Math.floor(view.centre[1] + (at[1] - size[1] / 2) / view.zoom);
+  return x >= 0 && x < width && y >= 0 && y < height ? [x, y] : null;
+}
+
 export function toScreen(view: View, [x, y]: Point, size: Point): Point {
   return [
     (x - view.centre[0]) * view.zoom + size[0] / 2,

@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QSettings, Qt
 from PySide6.QtGui import QAction, QColor, QKeyEvent, QMouseEvent
-from PySide6.QtWidgets import QApplication, QInputDialog, QLineEdit, QMenu, QMessageBox
+from PySide6.QtWidgets import QApplication, QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox
 
 from ai_mod_painter.core import frame_mask
 from ai_mod_painter.core.aircraft_mask import PALETTE
@@ -49,7 +49,7 @@ from ai_mod_painter.ui.layers_panel import (
     MASK_STEADY,
     WARNING_BACKGROUND,
 )
-from ai_mod_painter.ui.main_window import MainWindow, format_boxes
+from ai_mod_painter.ui.main_window import MainWindow
 from ai_mod_painter.ui.master_bar import MARK_HEIGHT, SLIDER_MAX_WIDTH
 from tests.conftest import make_image
 
@@ -196,7 +196,7 @@ def test_open_animation_shows_first_frame_and_layers(qtbot, window, make_tree):
     assert [s.key for s in window.layers.states()] == ["base.png", "top.png"]
     assert pixel(window, 0, 0) == GREEN
     assert pixel(window, 1, 0) == BLUE
-    assert window.size_label.text().startswith("8 x 4")
+    assert (window.image.width(), window.image.height()) == (8, 4)
 
 
 def test_slider_changes_the_frame(qtbot, window, make_tree):
@@ -304,9 +304,30 @@ def test_status_shows_pixel_under_cursor_and_zoom(qtbot, window, make_tree):
             assert (point.x(), point.y()) == (0, 0)
         expected = "#00FF00FF" if (point.x(), point.y()) == (0, 0) else "#0000FFFF"
         assert window.pixel_label.text() == f"{point.x()},{point.y()}  {expected}"
-        assert window.zoom_label.text() == f"{zoom * 100:.0f} %"
+        assert window.zoom_label.text() == f"zoom {zoom * 100:.0f} %"
     QApplication.sendEvent(view.viewport(), QEvent(QEvent.Type.Leave))
     assert window.pixel_label.text() == ""
+
+
+def test_the_status_has_the_field_of_view_and_neither_size_nor_file(
+    qtbot, window, make_tree, models_dir
+):
+    open_first(qtbot, window, keypoint_tree(make_tree))
+    assert window.fov_label.text() == "FOV 90° x 53.13°"
+    status = window.fov_label.parentWidget()
+    window.animations.set_models_folder(models_dir)
+    window.animations.rectangle_button.click()
+    hover(window, 0, 0)
+    texts = [w.text() for w in sorted(status.findChildren(QLabel), key=lambda w: w.x()) if w.text()]
+    assert [text.split()[0] for text in texts] == ["zoom", "0,0", "FOV", "rectangle"]
+    QApplication.processEvents()  # the zoom has another width now
+    place = window.fov_label.x()
+    QApplication.sendEvent(window.view.viewport(), QEvent(QEvent.Type.Leave))
+    QApplication.processEvents()
+    assert window.pixel_label.text() == "" and window.fov_label.x() == place
+    window.master.slider.setValue(2)  # no scene.json there
+    qtbot.waitUntil(lambda: window.shown_index == 2, timeout=5000)
+    assert window.fov_label.text() == ""
 
 
 def move_mouse(view, target):
@@ -381,10 +402,10 @@ def test_zoom_is_clamped(window):
     view = window.view
     view.set_zoom(1000)
     assert view.zoom() == MAX_ZOOM
-    assert window.zoom_label.text() == "6400 %"
+    assert window.zoom_label.text() == "zoom 6400 %"
     view.set_zoom(0.0001)
     assert view.zoom() == pytest.approx(MIN_ZOOM)
-    assert window.zoom_label.text() == "1.6 %"
+    assert window.zoom_label.text() == "zoom 1.6 %"
     view.set_zoom(1)
     view.zoom_by_steps(4)
     assert view.zoom() == pytest.approx(2.0)
@@ -2197,20 +2218,6 @@ def test_the_status_line_has_the_size_of_the_rectangle(qtbot, window, make_tree,
     assert window.box_label.text() == ""
 
 
-def test_the_sizes_of_several_rectangles_name_the_aircraft():
-    boxes = [
-        Box(-50, 0, -10.4, 9.6, False, "Beside"),
-        Box(-10, 0, 300.4, 95, False, "Boeing 747-400"),
-        *(Box(0, 0, 20 + i, 10, True, f"Jet {i}") for i in range(3)),
-    ]
-    size = (400, 200)
-    assert format_boxes(boxes[:1], size) == "rectangle 40 x 10 px"
-    two = "rectangles: Boeing 747-400 310 x 95, Beside 40 x 10 px"
-    assert format_boxes(boxes[:2], size) == two
-    five = "rectangles: Boeing 747-400 310 x 95, Jet 0 20 x 10, Jet 1 21 x 10 px  +2"
-    assert format_boxes(boxes, size) == five
-
-
 def test_long_rectangle_sizes_do_not_widen_the_window(window):
     window.show()
     before = window.minimumSizeHint().width()
@@ -3495,14 +3502,14 @@ def key_c(window, repeat=False):
 def test_cycle_shows_its_four_phases_again_and_again(cycling):
     with_frames = []
     cycling.frame_shown.connect(with_frames.append)
-    size = cycling.size_label.text()
+    zoom = cycling.zoom_label.text()
     seen = []
     for _ in range(9):
         seen.append(phase(cycling))
         tick(cycling)
         assert cycling.shown_index == 0  # S and the tags go on working
     assert seen == [*PHASES, *PHASES, PHASES[0]]
-    assert with_frames == [] and cycling.size_label.text() == size
+    assert with_frames == [] and cycling.zoom_label.text() == zoom
     assert cycling.layers.mode() == CYCLE_MODE
 
 

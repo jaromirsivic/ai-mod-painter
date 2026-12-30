@@ -527,6 +527,15 @@ def field_of_view(projection: Matrix) -> tuple[float, float]:
     return width, height
 
 
+def camera_fov(frame_folder: Path) -> tuple[float, float] | None:
+    """``field_of_view`` of a frame; ``None`` without a ``scene.json`` that can be used."""
+    try:
+        scene = read_scene(frame_folder)
+    except KeypointError:
+        return None
+    return field_of_view(scene.projection) if scene is not None else None
+
+
 def scene_mtime(frame_folder: Path) -> int | None:
     try:
         return (Path(frame_folder) / SCENE_FILE).stat().st_mtime_ns

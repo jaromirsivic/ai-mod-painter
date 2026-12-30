@@ -123,7 +123,10 @@ function Viewer({ index: { folders }, models, hasJxl }: ViewerProps) {
       [...LAYERS]
         .reverse()
         .filter(({ id }) => shown.layers[id])
-        .flatMap(({ file }) => folder?.images[file] ?? []),
+        .flatMap(({ file }) => {
+          const image = folder?.images[file];
+          return image ? [[file, image] as const] : [];
+        }),
     [folder, shown.layers],
   );
   const boxes = useMemo(() => (shown.rectangle && data?.boxes) || [], [shown.rectangle, data]);
@@ -170,22 +173,24 @@ function Viewer({ index: { folders }, models, hasJxl }: ViewerProps) {
       <main className={classes.image}>
         {folder ? (
           <ImageView
+            entry={folder.entry}
             images={images}
-            imageSize={folder.entry.output_size_px}
-            name={folder.entry.path}
             focus={shown.autoFocus ? (data?.focus ?? null) : null}
             overlay={overlay}
             boxes={boxes}
             blinks={!open.custom}
           />
         ) : (
-          <Center h="100%">
-            <Text c="dimmed">
-              {!folders.length
-                ? "The dataset has no folders."
-                : selected === null && "Choose a folder on the left."}
-            </Text>
-          </Center>
+          <>
+            <Center flex={1}>
+              <Text c="dimmed">
+                {!folders.length
+                  ? "The dataset has no folders."
+                  : selected === null && "Choose a folder on the left."}
+              </Text>
+            </Center>
+            <footer className={classes.status} aria-label="Status" />
+          </>
         )}
         {problems.length > 0 && (
           <Alert className={classes.message} color="orange" variant="filled" p="xs" role="alert">
