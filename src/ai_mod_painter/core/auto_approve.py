@@ -41,6 +41,7 @@ from ai_mod_painter.core.prompt_queue import (
     list_prompts,
     pick_season_prompt,
     prompt_folder,
+    why_no_source,
     withdraw,
 )
 from ai_mod_painter.core.review import Review, read_review, write_review
@@ -201,7 +202,7 @@ def _measure(animation: Path, library: KeypointLibrary) -> Measured:
     scanned = scan_animation(animation)
     index = first_source_frame(scanned)
     if index is None:
-        raise CannotJudgeError(f"no frame with {SOURCE_LAYER}")
+        raise CannotJudgeError(why_no_source(scanned.frames))
     frame = scanned.frames[index]
     source = frame.files[SOURCE_LAYER]
     size = QImageReader(str(source)).size()

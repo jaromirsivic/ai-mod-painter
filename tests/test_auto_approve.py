@@ -238,12 +238,12 @@ def confirm(qtbot, dialog):
     qtbot.waitUntil(lambda: dialog.phase is Phase.DONE, timeout=10000)
 
 
-def test_the_button_sits_between_reload_and_delete(window, root):
+def test_the_button_sits_between_compress_and_delete(window, root):
     panel = window.animations
     assert not panel.auto_approve_button.isEnabled()
     window.open_root(root)
     assert panel.auto_approve_button.isEnabled()
-    row = [panel.reload_button, panel.auto_approve_button, panel.delete_button]
+    row = [panel.compress_button, panel.auto_approve_button, panel.delete_button]
     xs = [button.x() for button in row]
     assert xs == sorted(xs)
 

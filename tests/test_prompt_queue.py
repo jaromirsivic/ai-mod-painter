@@ -30,6 +30,8 @@ from ai_mod_painter.core.prompt_queue import (
     queue_file_name,
     season_of,
     season_prompts,
+    waiting_prompts,
+    why_no_source,
     withdraw,
 )
 from ai_mod_painter.core.review import CONFIG_NAME, prompt_marks, queued_files
@@ -293,3 +295,22 @@ def test_pick_season_prompt_says_the_season_also_without_a_template():
     rng = random.Random(1)
     assert pick_season_prompt("a-EGLL-x", datetime(2020, 1, 1), [winter], rng) == (winter, "winter")
     assert pick_season_prompt("a-FACT-x", datetime(2020, 1, 1), [winter], rng) == (None, "summer")
+
+
+def test_the_prompts_that_wait_or_are_being_processed(tmp_path):
+    queue = tmp_path / "prompt_queue" / "to_process"
+    assert waiting_prompts(queue) == frozenset()
+    for path in ("to_process/a.md", "in_progress/20261230-1/b.md", "processed/c.md"):
+        (queue.parent / path).parent.mkdir(parents=True, exist_ok=True)
+        (queue.parent / path).write_text("x", encoding="utf-8")
+    (queue / "a.log").write_text("x", encoding="utf-8")
+    assert waiting_prompts(queue) == {"a.md", "b.md"}
+
+
+def test_why_there_is_no_source(make_tree):
+    root = make_tree({"a/f0/x.png": {}, "b/f0/x.png": {}})
+    assert why_no_source(scan_animation(root / "a").frames) == "no render.png"
+    (root / "b" / "f0" / "render.jxl").write_bytes(b"x")
+    frames = scan_animation(root / "b").frames
+    assert why_no_source(frames) == "no render.png, the animation is compressed"
+    assert first_source_frame(scan_animation(root / "b")) is None

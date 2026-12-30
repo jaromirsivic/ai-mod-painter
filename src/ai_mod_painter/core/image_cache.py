@@ -6,13 +6,17 @@ from collections import OrderedDict
 from collections.abc import Iterable
 from pathlib import Path
 
+import numpy as np
 from PySide6.QtCore import QObject, QRunnable, QSize, QThreadPool, Signal
 from PySide6.QtGui import QImage, QImageReader
 
+from ai_mod_painter.core import jxl
 from ai_mod_painter.core.compositor import WORK_FORMAT
 
 DEFAULT_CAP_BYTES = 1536 * 1024 * 1024  # 1.5 GiB of decoded pixels
 DEFAULT_WORKERS = 4
+JXL_EXTENSION = ".jxl"
+"""Qt cannot read these, ``jxl.py`` can."""
 
 
 def decode(path: Path) -> QImage:
@@ -20,12 +24,45 @@ def decode(path: Path) -> QImage:
 
     EXIF orientation is not applied, so the decoded size always equals ``size_of``.
     """
-    reader = QImageReader(str(path))
-    reader.setAutoTransform(False)
-    image = reader.read()
+    if _is_jxl(path):
+        image = _decode_jxl(path)
+    else:
+        reader = QImageReader(str(path))
+        reader.setAutoTransform(False)
+        image = reader.read()
     if image.isNull():
         return image
     return image.convertToFormat(WORK_FORMAT)
+
+
+def file_size(path: Path) -> QSize:
+    """The size of an image from its header; invalid when it cannot be read."""
+    if not _is_jxl(path):
+        return QImageReader(str(path)).size()
+    size = jxl.read_size(path)
+    return QSize(*size) if size is not None else QSize()
+
+
+def _is_jxl(path: Path) -> bool:
+    return Path(path).suffix.casefold() == JXL_EXTENSION
+
+
+def _decode_jxl(path: Path) -> QImage:
+    try:
+        pixels = jxl.decode(Path(path).read_bytes())
+    except (OSError, ValueError):
+        return QImage()
+    if pixels.ndim == 2:
+        pixels = pixels[..., None]
+    if pixels.ndim != 3 or not 1 <= pixels.shape[2] <= 4:
+        return QImage()
+    height, width, channels = pixels.shape
+    if channels < 3:  # gray, perhaps with alpha
+        pixels = pixels[..., [0, 0, 0] if channels == 1 else [0, 0, 0, 1]]
+    formats = {3: QImage.Format.Format_RGB888, 4: QImage.Format.Format_RGBA8888}
+    count = pixels.shape[2]
+    data = np.ascontiguousarray(pixels).tobytes()
+    return QImage(data, width, height, width * count, formats[count]).copy()
 
 
 class _LoaderSignals(QObject):
@@ -97,7 +134,7 @@ class ImageCache(QObject):
             return image.size()
         size = self._sizes.get(path)
         if size is None:
-            size = QImageReader(str(path)).size()
+            size = file_size(path)
             self._sizes[path] = size
         return size
 

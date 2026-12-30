@@ -37,7 +37,7 @@ command.
 <root>/                      the folder you open
   <animation>/               every subfolder of the root is an animation
     <frame>/                 every subfolder of an animation is a frame
-      <layer>.png|.jpg|.jpeg every image file is a layer
+      <layer>.png|.jpg|.jpeg|.jxl every image file is a layer
 ```
 
 - No names are fixed. Folders are sorted naturally (`frame2` before `frame10`), and the
@@ -55,7 +55,7 @@ command.
 
 | Where | What |
 |---|---|
-| Left panel | A path box and a **…** button to choose the folder. Animations are listed 100 per page, with **‹ ›** to change pages; the page number between them is a field: type a page and press Enter to jump there (Esc puts the current page back). The first animation of a folder and of a page you go to opens at once. Rows are gray; the **thumbs-up** near the end of a row approves the animation (green row, `ai-mod-config.json` is written; click again to take it back), the **trash**, the last icon, marks it for deletion (red row, stored in the same file, nothing is deleted yet). Left of them stand the **tags** of the image, when it has any (see [Tags](#tags)), and left of those a filled **K** when a keypoint was changed by hand in any of its frames (see [Changing keypoints by hand](#changing-keypoints-by-hand)). The last one wins: marking an approved row takes the approval back, approving a marked row removes the mark. An animation that loses its approval or gets a mark also loses its prompt in the queue (see [Prompt queue](#prompt-queue)). **Reload** lists the folder again and goes to page 1, where the first animation opens unless the open one is there. **Auto Approve** approves the gray animations whose aircraft are well inside the image and marks the others for deletion, after showing how many (see [Auto Approve](#auto-approve)). **Delete Selected** asks once more and then deletes the marked animation folders **permanently** (no Recycle Bin). It is off until the marks of all pages are read, which takes some seconds in a folder with thousands of animations. Below them, a second path box with **…** holds the folder with the aircraft models (remembered), and **Show Keypoints** draws the keypoints of the aircraft in the frame and lets you change them (**↺** next to it takes the changes back, the **+** adds [keypoints of your own](#custom-keypoints), the **…** picks which ones are drawn and makes polygons and TicTacs of them), and **Show rectangle** a rectangle around each aircraft (see [Keypoints](#keypoints)). **Filter** picks which animations are listed (see [Filter](#filter)). |
+| Left panel | A path box and a **…** button to choose the folder. Animations are listed 100 per page, with **‹ ›** to change pages; the page number between them is a field: type a page and press Enter to jump there (Esc puts the current page back). The first animation of a folder and of a page you go to opens at once. Rows are gray; the **thumbs-up** near the end of a row approves the animation (green row, `ai-mod-config.json` is written; click again to take it back), the **trash**, the last icon, marks it for deletion (red row, stored in the same file, nothing is deleted yet). Left of them stand the **tags** of the image, when it has any (see [Tags](#tags)), and left of those a filled **K** when a keypoint was changed by hand in any of its frames (see [Changing keypoints by hand](#changing-keypoints-by-hand)). The last one wins: marking an approved row takes the approval back, approving a marked row removes the mark. An animation that loses its approval or gets a mark also loses its prompt in the queue (see [Prompt queue](#prompt-queue)). **Compress** turns the PNG images of the animations listed into JPEG XL and deletes them (see [Compress](#compress)); Ctrl+R lists the folder again. **Auto Approve** approves the gray animations whose aircraft are well inside the image and marks the others for deletion, after showing how many (see [Auto Approve](#auto-approve)). **Delete Selected** asks once more and then deletes the marked animation folders **permanently** (no Recycle Bin). It is off until the marks of all pages are read, which takes some seconds in a folder with thousands of animations. Below them, a second path box with **…** holds the folder with the aircraft models (remembered), and **Show Keypoints** draws the keypoints of the aircraft in the frame and lets you change them (**↺** next to it takes the changes back, the **+** adds [keypoints of your own](#custom-keypoints), the **…** picks which ones are drawn and makes polygons and TicTacs of them), and **Show rectangle** a rectangle around each aircraft (see [Keypoints](#keypoints)). **Filter** picks which animations are listed (see [Filter](#filter)). |
 | Bar above the image | **◧ / ◨** show or hide the side panels. **▶ / ■** plays the frames in a loop at 10 fps until Stop. The slider (up to 400 px wide) and its label show the current frame; a short colored line above a frame means a prompt was queued for it. The keypoint slider under it picks the frame whose keypoints are drawn (see Keypoints). The checkbox with two sliders simulates a focused camera (see [Camera focus](#camera-focus)). **F1** to **F5** zoom to an aircraft, **F6** to all of them (see [Zoom to an aircraft](#zoom-to-an-aircraft)). On the right, the prompt combo and **Add** put a prompt into the queue (see below). |
 | Image | Mouse wheel zooms (1/64×–64×) around the cursor, also in the gray area around the image. Drag with the left or middle button to pan, also beside the image (with Show Keypoints on only the middle one, see [Changing keypoints by hand](#changing-keypoints-by-hand)); F brings all of it back to the middle. |
 | Right panel | Layers, with the top row drawn on top. The combo next to the title shows **Default**, **Custom** or **Cycle** (see below). Drag a row to reorder. The **eye** shows or hides a layer, and **R** draws its opaque pixels red with their alpha kept, which works as a mask. Rows dim when the layer is missing from the current frame. **Mask (M)** at the right end of the title row fills every aircraft with a color of its own; its arrow picks **Mask 2**, which blinks (see [Aircraft mask](#aircraft-mask)). When the images of the animation are not all the same size (every image of every frame is compared), the whole panel turns dark red and its bottom line lists the sizes. |
@@ -64,20 +64,22 @@ command.
 Defaults and rules:
 
 - **Default layer set-up:** every animation opens in **Default**: every layer whose
-  name ends with `.z.png` at the very bottom (eye off, R off), then
+  name ends with `.z.png` or `.z.jxl` at the very bottom (eye off, R off), then
   `render_scene.png` (eye off), `render.png` above it (eye on),
   `render-photo.png` right above `render.png` (eye on), and all other layers above, ordered by the number of frames they are in (most at the bottom,
   ties by name); a layer with `aircraft` in its name gets **R** on and the eye off.
+  A [compressed](#compress) animation has from the top `mask.jxl` (eye off), `render-photo.jxl`
+  (eye on), `render.jxl` (eye on) and `render.z.jxl` (eye off).
   Without these names the layers simply follow the frame-count order, all visible.
 - **Custom:** any change of the eye, R or the order switches the combo to Custom.
   Choosing Default applies the preset again. Opening another animation always returns
-  to Default; Ctrl+R and Reload keep the set-up of the open animation.
+  to Default; Ctrl+R keeps the set-up of the open animation.
 - **Cycle:** shows the render and the photo by turns, see [Cycle](#cycle).
 - **Canvas size:** the bottom-most layer present in a frame gives the size. Other
   layers are stretched to it.
 - **Switching animations:** playback keeps running. The frame number stays when the new
-  animation has that many frames, else it starts at the first frame. Ctrl+R and Reload keep the current frame.
-- **Distance from the camera:** when the frame shown has `render.z.png`, the status line
+  animation has that many frames, else it starts at the first frame. Ctrl+R keeps the current frame.
+- **Distance from the camera:** when the frame shown has `render.z.png` or `render.z.jxl`, the status line
   adds the distance of the point under the cursor from the camera centre, in metres with
   two decimals (`X: 0, Y: 0 | #6E8FB4FF | distance 2177.29 m from camera`), whether the layer is
   shown or not. The renderer stores whole centimetres in RGB, highest byte first; a
@@ -116,7 +118,8 @@ the name (`convert_summer_light_rain`); you can still choose them in the combo a
 them. Dubai, Lanzarote and Cape Town have no snow templates, so their winter is
 `convert_winter_no_snow` or `convert_winter_light_rain`.
 
-**Add** is enabled when the current frame has `render.png`. It
+**Add** is enabled when the current frame has `render.png`, so not for a [compressed](#compress)
+animation. It
 takes the chosen template, replaces `{SOURCE_IMAGE}` with the absolute path of that
 `render.png`, `{DESTINATION_IMAGE}` with `render-photo.png` in the same folder and
 `{UTC_TIME}` with the frame's `weather_time` as `2020-02-01 14:37` (UTC; the template
@@ -348,7 +351,7 @@ longer moves the image then; the middle one still does.
   in its color, half a second in violet. All of them blink together.
 - An animation with at least one changed point, in any of its frames, has a filled **K** in its row,
   left of the tags. It comes with the first change and goes with the last one. Files changed by
-  something else are noticed by Reload, Ctrl+R or a page change.
+  something else are noticed by Ctrl+R or a page change.
 
 Every change is saved at once into `keypoints2d-manual.json` next to `scene.json`. It holds only the
 changed points, and goes away with the last one:
@@ -425,7 +428,8 @@ everything sharp at hundreds of metres, so the blur is stronger here on purpose.
 aircraft in the frame is filled with one color over the image; everything else stays as it
 is. The mask is made of the images of single aircraft: PNG files with `aircraft-<number>` in
 their name, like `aircraft_aircraft-15_sun.png`, whether their layers are shown or not. Their
-alpha is kept. The mask exists only in memory and nothing is written to the disk.
+alpha is kept. The mask exists only in memory and nothing is written to the disk;
+a [compressed](#compress) frame has it as `mask.jxl`, which is shown instead.
 
 - **Colors:** a fixed palette of 25 (0 to 24). The aircraft nearest to the camera gets color 0
   (red), the next one color 1, and so on, so a color belongs to the order and not to an
@@ -519,7 +523,8 @@ file are kept.
 - An animation is judged by its first frame with `render.png`. When it fits, it is approved and gets a
   prompt as with **S**. Otherwise it is marked for deletion, also when no aircraft is in the image.
   Nothing is deleted.
-- An animation that cannot be judged (no `render.png`, `scene.json` or model) stays gray.
+- An animation that cannot be judged (no `render.png`, as when it is [compressed](#compress), no
+  `scene.json` or no model) stays gray.
 - The animations are not shown meanwhile. In the second step **Stop** or Esc ends it after the animation
   it is on; what is decided by then stays. The summary names the animations without an aircraft, those
   approved without a prompt and those not judged.
@@ -527,6 +532,39 @@ file are kept.
 
 Go through the list afterwards (**Ctrl+↑** and **Ctrl+↓** go from one marked animation to the other)
 and change what you do not agree with (**D**, **S**), then press **Delete Selected**.
+
+### Compress
+
+**Compress** in the left panel saves space: it turns the PNG images of the listed animations into four JPEG XL
+files each and then **permanently deletes all their PNG images** (no Recycle Bin). With a [filter](#filter)
+it takes only those it lets through, on all pages. It needs the models folder.
+
+| New file | Made of | Compression | Effort (1 to 10) |
+|---|---|---|---|
+| `mask.jxl` | the images of single aircraft: the mask as **M** shows it | lossless | 7 |
+| `render-photo.jxl` | `render-photo.png` | lossy, 90 % | 10 |
+| `render.jxl` | `render.png` | lossy, 90 % | 10 |
+| `render.z.jxl` | `render.z.png` | lossless | 7 |
+
+`compressed.json` beside them says that they are complete and where each aircraft is in the mask. The
+dialog shows the compression, which is fixed; only the range **From**, **To** can be changed.
+
+- **This cannot be undone.** `render_scene.png` and the images of single aircraft are gone, and the render
+  stays only as the lossy `render.jxl`. So no prompt can be added any more, by Add, S, Alt+S or Auto Approve,
+  and no new photo made. Everything else works as before: the layers, the mask, the distances, Cycle, the
+  keypoints, the tags and the export. The dialog asks once more before it starts.
+- **Only PNG images are deleted**, in the frame folders with images. `scene.json`, the tags, the review, the
+  keypoints changed by hand, JPG images and all other files stay.
+- **An animation without `render-photo.png` is left as it is**, and so is one that lacks `render.png`,
+  `render.z.png`, `scene.json` or the images of its aircraft, or whose prompt still waits in the queue or
+  is being processed. The summary says which and why.
+- The PNG images are deleted only after the new files of the animation are written, read again from the disk
+  and compared: the lossless ones must be the same, the lossy ones close to the original.
+- **Stop** or Esc finishes the animations being compressed and starts no more. A full disk does the same. Run
+  it again to go on: what is compressed already is skipped, and an interrupted animation is finished. A PNG
+  image newer than the compressed ones, such as another photo, is not deleted; the summary names it.
+- Up to 16 processes work at once, half of the logical processors at most. As a rough guide, 1000 animations with one frame of images take
+  17 minutes and shrink from 8.9 GB to 2.5 GB.
 
 ### Export
 
@@ -537,20 +575,24 @@ the folder with the renders changes.
 | Field | Default | What |
 |---|---|---|
 | Folder | the last one | Where to export. It must not be, hold or lie in the folder with the renders or the models |
-| render-photo.png | Lossy, 90 % | How the photo is compressed; 90 % is visually lossless |
-| render.z.png | Lossless | How the depth image is compressed |
-| Mask | Lossless | How the aircraft mask is compressed |
+| render-photo.png | Lossy, 90 % | How the photo is compressed, with the greatest effort; it cannot be changed. 90 % is visually lossless |
+| render.z.png | Lossless | How the depth image is compressed; it cannot be changed |
+| Mask | Lossless | How the aircraft mask is compressed; it cannot be changed |
+| Animation must have at least one tag | on | Only says so: an animation without a [tag](#tags) is not exported |
 | Animations From, To | all | Which of the listed animations, in the order of the list; both are included |
 
-Leave the depth image and the mask lossless: a distance is one number in three color channels, so at
-90 % nearly every pixel is wrong, typically by kilometres. A lossless mask is also the smaller one.
+The depth image and the mask are lossless: a distance is one number in three color channels, so at
+90 % nearly every pixel would be wrong, typically by kilometres. A lossless mask is also the smaller one.
+
+- **The images of a [compressed](#compress) animation are copied** as they are, which is much faster and gives
+  the same dataset. `render.jxl` is not exported.
 
 - **The aircraft models are checked first**, as soon as the dialog opens: every model needs a usable
   `keypoints-simple.json`, `keypoints-description.json` and `mesh-simple.json`. A problem shows in the
   dialog with the number of animations it concerns, and **Export** is off while the chosen range uses such a model. **Check
   again** looks once more after you added the file.
 - **An animation that lacks something is not exported**: the photo, the depth image, the images of the
-  aircraft or `scene.json`. The summary and `export-log.txt` in the target folder say which and why;
+  aircraft, `scene.json` or a tag of the image. The summary and `export-log.txt` in the target folder say which and why;
   every export adds an entry to that file.
 - **All images have the size the scene says**, `output_size_px`. In a smaller photo or depth image the
   last column and then the last row are repeated until it has it. The log says how many photos that
@@ -561,9 +603,9 @@ Leave the depth image and the mask lossless: a distance is one number in three c
 - An `index-extended.json` that is not one of an export, or has another version, is never overwritten: **Export**
   is off and the dialog says why.
 - **Stop** or Esc finishes the animations being exported and starts no more. A full disk does the same.
-- The folder and the compression are remembered. Up to 8 processes work at once. As a rough guide,
-  1000 animations with 40 frames of 1672 x 941 take 10 minutes and 3 GB, almost half of it for the
-  status bar of the [viewer](#viewer).
+- The folder is remembered. Up to 16 processes work at once, half of the logical processors at most.
+  As a rough guide, 1000 animations with 40 frames of 1672 x 941 take 11 minutes, compressed ones
+  3 minutes, and 3 GB, almost half of it for the status bar of the [viewer](#viewer).
 
 The target folder then holds:
 
@@ -598,8 +640,8 @@ Every animation gets a folder of its name in `data`:
 
 All three images have in their metadata the copyright `www.pilandrome.com` (Exif `Copyright`, XMP `dc:rights`)
 and the license CC0 1.0 Universal with its address (XMP `xmpRights:UsageTerms`, `xmpRights:WebStatement` and
-`cc:license`; Exif has no field for it). Both are `RIGHTS` in `core/export.py`: change the license there and in
-`html/LICENSE.txt`.
+`cc:license`; Exif has no field for it). Both are `RIGHTS` in `core/frame_pictures.py`: change the license there and in
+`html/LICENSE.txt`. There are no other metadata, and the files of [Compress](#compress) have the same.
 
 ```json
 {
@@ -785,7 +827,7 @@ full while a filter is on and empty otherwise. Every row of boxes starts with **
   removes it. The saved filters and the one applied last hold after a restart.
 - The pages, the arrows, D, S, the tags and Alt+S work with the animations listed. The open one
   stays when it fits, otherwise the first one that fits opens.
-- The list never changes by itself: a row stays after a new tag until Apply, Reload or Ctrl+R.
+- The list never changes by itself: a row stays after a new tag until Apply or Ctrl+R.
 - **Delete Selected** deletes only marked animations that are listed. It says how many the filter
   hides; those stay, marked.
 - An animation without what the filter asks for, such as `scene.json`, is left out. The first frame
@@ -863,13 +905,13 @@ uv run python -m ai_mod_painter.tagging apply --out <the folder prepare printed>
 ```
 
 - `prepare` makes a picture of every aircraft: the render, the photo, the photo with the outline from
-  `render_aircraft.png`, and the whole photo. It measures how far the whole aircraft moved and how many
+  `render_aircraft.png` or `mask.jxl`, and the whole photo. It measures how far the whole aircraft moved and how many
   of its points lie in the image, and writes batches of 24 images into
   `prompt_queue/tagging/<date and time>/`. An image it cannot compare is named with the reason.
 - `apply` checks the results of the agents and writes the tags, 4 and 5 included. An image that has a grade by then
   keeps it, and so do all other tags. `applied.json` in the same folder lists what was written, with
   the reasons. It can run again and again: the prompt runs it after every batch, once the results of
-  the batch are checked. Press **Reload** in the app to see the new tags.
+  the batch are checked. Press Ctrl+R in the app to see the new tags.
 - `prepare --check` takes the images that already have a grade, without telling it. `apply` then
   lists the differences and writes nothing. The examples in `assets/tag_examples` are left out.
 
@@ -879,7 +921,7 @@ uv run python -m ai_mod_painter.tagging apply --out <the folder prepare printed>
 |---|---|
 | Space | Play / Stop |
 | ↑ / ↓ | Previous / next animation (across pages; stops at the first and the last) |
-| Ctrl+↑ / Ctrl+↓ | Previous / next animation marked for deletion (red row; across pages, only those the filter lists); nothing when there is none in that direction. Right after opening a folder or Reload it only says so until the marks of all pages are read |
+| Ctrl+↑ / Ctrl+↓ | Previous / next animation marked for deletion (red row; across pages, only those the filter lists); nothing when there is none in that direction. Right after opening a folder or Ctrl+R it only says so until the marks of all pages are read |
 | ← / → | The keypoints of the previous / next frame over the same image (the keypoint slider, stops at the ends); hidden keypoints are shown first |
 | `,` / `.` | Previous / next frame (wraps around) |
 | D | Trash of the selected animation (gray or green row turns red and its prompt leaves the queue, red turns gray), then the next animation |
@@ -899,7 +941,7 @@ uv run python -m ai_mod_painter.tagging apply --out <the folder prepare printed>
 | 1 – 9 | Give the image shown this [tag](#tags); again: take it away |
 | 0 | Take all its tags away |
 | Ctrl+1 | 100 % |
-| Ctrl+R | Reload (new animations, frames, files and prompts; keeps the page) |
+| Ctrl+R | List the folder again (new animations, frames, files and prompts; keeps the page) |
 | Ctrl+O | Open folder |
 
 The arrows, D, S, M, C, K, R, 0 to 9, F1 to F6, Alt+S, Shift+R, Ctrl+A, Ctrl+Z, Ctrl+↑, Ctrl+↓ and Ctrl+Space work wherever the focus is in the window;
@@ -918,7 +960,7 @@ for its season. The status line shows how far it is.
   an airport without prompts) does not stop it. The final message names such rows.
 - After the last row it **selects the first row of the next page and stops** there.
   Press Alt+S again for that page. On the last page it stays where it is.
-- Esc, another key of the table above, a click on a row, a page change, Reload, Ctrl+R,
+- Esc, another key of the table above, a click on a row, a page change, Ctrl+R,
   opening a folder or Delete Selected **cancels** it after the row it is on.
 
 ## Development
@@ -934,7 +976,7 @@ The source is in `src/ai_mod_painter`:
 - `core/` holds the folder model, the layer state, the Default layer preset and the phases of Cycle, the
   review file and deletion, the tags, the filter with its tag expressions and what it knows of the animations, the prompt queue, the image size check, the keypoint
   projection, which keypoints are hidden, those changed by hand and the polygons and TicTacs made of them, the camera focus, the aircraft mask, the
-  export with its JPEG XL encoder, the compositor and the image cache.
+  export and the compression with their JPEG XL encoder, the compositor and the image cache.
 - `ui/` holds the widgets.
 
 The [viewer](#viewer) of an exported dataset is in `viewer-src`: TypeScript, React and Mantine. Vite
@@ -954,4 +996,4 @@ and in `viewer-src/src/geometry`; `tests/viewer_golden.py` makes the results bot
 there what to do after a change.
 
 The design and the decisions behind it are in `implementation-plan.md` and
-`implementation-plan-2.md` to `implementation-plan-34.md`.
+`implementation-plan-2.md` to `implementation-plan-35.md`.

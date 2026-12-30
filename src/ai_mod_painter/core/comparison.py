@@ -17,6 +17,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from ai_mod_painter.core import jxl
 from ai_mod_painter.core.keypoints import Box
 
 CELL = 760
@@ -52,14 +53,26 @@ class Comparison:
 
 
 def read_image(path: Path, flags: int = cv2.IMREAD_COLOR) -> np.ndarray:
-    """Like ``cv2.imread``, which cannot read every path on Windows."""
+    """Like ``cv2.imread``, which cannot read every path on Windows, nor JPEG XL."""
     try:
-        image = cv2.imdecode(np.fromfile(path, np.uint8), flags)
-    except (OSError, cv2.error):
+        if Path(path).suffix.casefold() == ".jxl":
+            image = _read_jxl(path, flags)
+        else:
+            image = cv2.imdecode(np.fromfile(path, np.uint8), flags)
+    except (OSError, ValueError, cv2.error):
         image = None
     if image is None:
         raise ComparisonError(f"{Path(path).name} cannot be read")
     return image
+
+
+def _read_jxl(path: Path, flags: int) -> np.ndarray:
+    image = jxl.decode(Path(path).read_bytes())
+    if image.ndim == 2:
+        return cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
+    if image.shape[2] == 4 and flags == cv2.IMREAD_UNCHANGED:
+        return cv2.cvtColor(image, cv2.COLOR_RGBA2BGRA)
+    return cv2.cvtColor(image[..., :3], cv2.COLOR_RGB2BGR)
 
 
 def compare(render: Path, photo: Path, aircraft: Path, box: Box) -> Comparison:

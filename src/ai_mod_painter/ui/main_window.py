@@ -11,7 +11,8 @@ made there; Show Keypoints draws them too, with their points as dots, ticked or 
 there is drawn instead of its two spheres. All of it can be saved there under names
 (``core/keypoint_sets.py``).
 
-Export → Export… writes a dataset of the animations listed (``export_dialog.py``).
+Export → Export… writes a dataset of the animations listed (``export_dialog.py``), and Compress
+turns their PNG images into JPEG XL (``compress_dialog.py``). Everything here works with both.
 The + before the … opens a 3D model to which the user adds points (``custom_keypoints_dialog.py``).
 They are drawn like the others until the application ends or another models folder is chosen.
 
@@ -67,7 +68,7 @@ import json
 import random
 import sys
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import NamedTuple
@@ -127,16 +128,11 @@ from ai_mod_painter.core.auto_approve import (
     measure_animations,
 )
 from ai_mod_painter.core.compositor import compose, needed_paths, straight_color
+from ai_mod_painter.core.compress import Summary as CompressSummary
+from ai_mod_painter.core.compress import compress_animations
 from ai_mod_painter.core.custom_keypoints import without_custom
 from ai_mod_painter.core.depth import distance_cm, distances_m
-from ai_mod_painter.core.export import (
-    ModelCheck,
-    Options,
-    check_models,
-    dump_options,
-    export_animations,
-    load_options,
-)
+from ai_mod_painter.core.export import ModelCheck, check_models, export_animations
 from ai_mod_painter.core.export import Summary as ExportSummary
 from ai_mod_painter.core.focus import refocus
 from ai_mod_painter.core.frame_mask import frame_mask, mask_paths
@@ -169,12 +165,16 @@ from ai_mod_painter.core.layer_presets import (
     AIRCRAFT_LAYER,
     CYCLE,
     DEPTH_LAYER,
+    MASK_LAYER,
     PHOTO_LAYER,
     RENDER_LAYER,
     CyclePhase,
     cycle_layers,
     cycle_phase,
     default_preset,
+    image_key,
+    image_of,
+    is_compressed,
     keep_states,
     next_cycle_phase,
     only_layer,
@@ -202,6 +202,7 @@ from ai_mod_painter.core.prompt_queue import (
     list_prompts,
     pick_season_prompt,
     prompt_folder,
+    why_no_source,
     withdraw,
 )
 from ai_mod_painter.core.resolution import describe_sizes, image_sizes, is_uniform
@@ -218,6 +219,7 @@ from ai_mod_painter.core.status import (
 from ai_mod_painter.core.tags import animation_tags
 from ai_mod_painter.ui.animation_panel import AnimationPanel
 from ai_mod_painter.ui.auto_approve_dialog import AutoApproveDialog
+from ai_mod_painter.ui.compress_dialog import CompressDialog
 from ai_mod_painter.ui.custom_keypoints_dialog import CustomKeypointsDialog
 from ai_mod_painter.ui.export_dialog import ExportDialog
 from ai_mod_painter.ui.facts_loader import FactsLoader
@@ -225,7 +227,7 @@ from ai_mod_painter.ui.filter_dialog import FilterDialog
 from ai_mod_painter.ui.image_view import ImageView, Polygon
 from ai_mod_painter.ui.keypoints_dialog import KeypointsDialog
 from ai_mod_painter.ui.layers_panel import CYCLE_MODE, DEFAULT_MODE, LayersPanel
-from ai_mod_painter.ui.master_bar import AIRCRAFT_BUTTONS, ALL_AIRCRAFT, MasterBar
+from ai_mod_painter.ui.master_bar import ADD_TIP, AIRCRAFT_BUTTONS, ALL_AIRCRAFT, MasterBar
 
 ERROR_COLOR = "#c0392b"
 INFO_COLOR = "#2e9e4f"
@@ -445,6 +447,7 @@ class MainWindow(QMainWindow):
         self._keypoints_dialog: KeypointsDialog | None = None
         self._custom_dialog: CustomKeypointsDialog | None = None
         self._export_dialog: ExportDialog | None = None
+        self._compress_dialog: CompressDialog | None = None
         self._filter = AnimationFilter()
         self._saved_filters: dict[str, AnimationFilter] = {}
         self._filter_dialog: FilterDialog | None = None
@@ -507,7 +510,7 @@ class MainWindow(QMainWindow):
         self.animations.root_opened.connect(self._on_root_opened)
         self.animations.error.connect(self._show_error)
         self.animations.animation_selected.connect(self._on_animation_selected)
-        self.animations.reload_clicked.connect(self.reload_all)
+        self.animations.compress_clicked.connect(self.compress)
         self.animations.delete_clicked.connect(self.delete_marked)
         self.animations.auto_approve_clicked.connect(self.auto_approve)
         self.animations.reviews_loaded.connect(self._show_undecided)
@@ -753,14 +756,6 @@ class MainWindow(QMainWindow):
         self._rescan_open()
         self.load_prompts()
 
-    def reload_all(self) -> None:
-        """The Reload button: like Ctrl+R, but goes to page 1."""
-        self.cancel_batch()
-        self.animations.reload_all()
-        self._check_facts()
-        self._rescan_open()
-        self.load_prompts()
-
     def delete_marked(self) -> None:
         """Delete Selected: after a confirmation, permanently delete the marked animations.
 
@@ -970,8 +965,11 @@ class MainWindow(QMainWindow):
         """What Cycle shows of the frame on screen; ``None`` without any of its images."""
         if self._cycle is None or self._animation is None or self._shown_index is None:
             return None
-        number = cycle_phase(self._animation.frames[self._shown_index], self._cycle.phase)
-        return CYCLE[number] if number is not None else None
+        frame = self._animation.frames[self._shown_index]
+        number = cycle_phase(frame, self._cycle.phase)
+        if number is None:
+            return None
+        return replace(CYCLE[number], layer=image_key(frame, CYCLE[number].layer))
 
     def _on_cycle_tick(self) -> None:
         """The next phase of the frame on screen, also while another one is still decoding."""
@@ -1073,29 +1071,20 @@ class MainWindow(QMainWindow):
             self._auto_approve_dialog.deleteLater()
             self._auto_approve_dialog = None
 
-    # --- export ------------------------------------------------------------------------
+    # --- export and compress -----------------------------------------------------------
 
     def export(self) -> None:
         """Export → Export…: the dialog that writes the animations listed into another folder."""
-        root = self.animations.root
-        if root is None:
-            self._show_error("Export: open a folder with animations first")
+        sources = self._sources_for("Export")
+        if sources is None:
             return
-        models = self.animations.models_folder
-        if models is None or self._keypoint_library is None:
-            self._ask_for_models_folder("Export")
-            return
-        self.cancel_batch()
-        self.stop()
+        root, models = sources
         custom, sets = copy.deepcopy(self._keypoint_library.custom), dict(self._saved_keypoints)
 
-        def check(animations, report, is_cancelled) -> ModelCheck:
-            return check_models(animations, models, report, is_cancelled)
-
-        def export_all(animations, options, title, report, is_cancelled) -> ExportSummary:
+        def export_all(animations, target, title, report, is_cancelled) -> ExportSummary:
             return export_animations(
                 animations,
-                options,
+                target,
                 models,
                 custom,
                 sets,
@@ -1104,26 +1093,71 @@ class MainWindow(QMainWindow):
                 f"{title} in {root}",
             )
 
-        options = load_options(self._settings.value("export", "", type=str))
-        dialog = ExportDialog(options, (root, models), check, export_all, self)
-        dialog.confirmed.connect(self._save_export_options)
+        target = self._settings.value("export_folder", "", type=str)
+        dialog = ExportDialog(target, (root, models), self._model_check(models), export_all, self)
+        dialog.confirmed.connect(lambda folder: self._settings.setValue("export_folder", folder))
         dialog.finished.connect(self._on_export_closed)
         self._export_dialog = dialog
-        self._show_exportable()
+        self._show_listed()
         dialog.open()
 
-    def _save_export_options(self, options: Options) -> None:
-        self._settings.setValue("export", dump_options(options))
+    def compress(self) -> None:
+        """The Compress button: the dialog that turns the PNG images of the animations listed into
+        JPEG XL and deletes them."""
+        sources = self._sources_for("Compress")
+        if sources is None:
+            return
+        root, models = sources
 
-    def _show_exportable(self) -> None:
-        """Tell the dialog which animations are listed, once the filter knows."""
-        if self._export_dialog is not None and not self._filter_waits:
-            self._export_dialog.set_animations(self.animations.animations)
+        def compress_all(animations, report, is_cancelled) -> CompressSummary:
+            return compress_animations(animations, models, self._queue_dir, report, is_cancelled)
+
+        dialog = CompressDialog(root, self._model_check(models), compress_all, self)
+        dialog.ended.connect(self._on_compressed)
+        dialog.finished.connect(self._on_compress_closed)
+        self._compress_dialog = dialog
+        self._show_listed()
+        dialog.open()
+
+    def _sources_for(self, what: str) -> tuple[Path, Path] | None:
+        """The folders with the animations and the models, or say which one is missing."""
+        root, models = self.animations.root, self.animations.models_folder
+        if root is None:
+            self._show_error(f"{what}: open a folder with animations first")
+            return None
+        if models is None or self._keypoint_library is None:
+            self._ask_for_models_folder(what)
+            return None
+        self.cancel_batch()
+        self.stop()
+        return root, models
+
+    @staticmethod
+    def _model_check(models: Path) -> Callable[..., ModelCheck]:
+        return lambda animations, report, is_cancelled: check_models(
+            animations, models, report, is_cancelled
+        )
+
+    def _show_listed(self) -> None:
+        """Tell the open dialog which animations are listed, once the filter knows."""
+        for dialog in (self._export_dialog, self._compress_dialog):
+            if dialog is not None and not self._filter_waits:
+                dialog.set_animations(self.animations.animations)
+
+    def _on_compressed(self) -> None:
+        """The open animation may have other images now."""
+        self.cache.clear()
+        self._rescan_open()
 
     def _on_export_closed(self) -> None:
         if self._export_dialog is not None:
             self._export_dialog.deleteLater()
             self._export_dialog = None
+
+    def _on_compress_closed(self) -> None:
+        if self._compress_dialog is not None:
+            self._compress_dialog.deleteLater()
+            self._compress_dialog = None
 
     # --- filter ------------------------------------------------------------------------
 
@@ -1172,7 +1206,7 @@ class MainWindow(QMainWindow):
         else:
             self._set_note("filter", "")
         self._show_undecided()
-        self._show_exportable()
+        self._show_listed()
 
     def _load_facts(self, sizes: bool) -> bool:
         """Read what is not known yet; ``False`` when that is nothing."""
@@ -1730,7 +1764,7 @@ class MainWindow(QMainWindow):
         self._drop_focus()
         stacks = self._stacks(frame, states)
         needed = self._paths_of(frame, stacks)
-        depth = frame.files.get(DEPTH_LAYER)  # for the status line, even when hidden
+        depth = image_of(frame, DEPTH_LAYER)  # for the status line, even when hidden
         extra = [depth] if depth is not None and depth not in needed else []
         masks = self._mask_paths(frame)
         self.cache.request(needed + extra + masks + self._prefetch_paths(states))
@@ -1802,7 +1836,7 @@ class MainWindow(QMainWindow):
             seen.add(i)
             paths += self._paths_of(frames[i], self._stacks(frames[i], states))
             paths += self._mask_paths(frames[i])
-            depth = frames[i].files.get(DEPTH_LAYER)
+            depth = image_of(frames[i], DEPTH_LAYER)
             if depth is not None and self.master.focus_check.isChecked():
                 paths.append(depth)
         return paths
@@ -1923,6 +1957,7 @@ class MainWindow(QMainWindow):
         size = next(iter(self._composed.values())).size()
         made_of = (
             size.toTuple(),
+            mask.image.cacheKey() if mask.image is not None else None,
             tuple((part.image.cacheKey(), part.color) for part in mask.parts),
             tuple(mask.notes),
         )
@@ -2052,12 +2087,18 @@ class MainWindow(QMainWindow):
         """``render.z.png`` of the current frame (shown or still loading), if it has one."""
         if self._animation is None or not 0 <= self._index < len(self._animation.frames):
             return None
-        return self._animation.frames[self._index].files.get(DEPTH_LAYER)
+        return image_of(self._animation.frames[self._index], DEPTH_LAYER)
 
     def _update_add_button(self) -> None:
         source = self._prompt_source()
         self.master.add_button.setEnabled(
             source is not None and self.master.selected_prompt() is not None
+        )
+        frames = self._animation.frames if self._animation is not None else []
+        shown = frames[self._index : self._index + 1] if self._index >= 0 else []
+        is_gone = any(is_compressed(frame) for frame in shown)
+        self.master.add_button.setToolTip(
+            f"No prompt can be added: {why_no_source(shown)}" if is_gone else ADD_TIP
         )
 
     def _weather_time(self) -> tuple[datetime | None, str]:
@@ -2150,7 +2191,8 @@ class MainWindow(QMainWindow):
             self._show_error(f"Approved; no prompts {where}")
             return only_approved
         if self._prompt_source() is None:
-            self._show_error(f"Approved; no {SOURCE_LAYER} in this frame to add a prompt for")
+            why = why_no_source([self._animation.frames[self._index]])
+            self._show_error(f"Approved; no prompt added: {why}")
             return only_approved
         weather_time, why = self._weather_time()
         if weather_time is None:
@@ -2253,7 +2295,7 @@ class MainWindow(QMainWindow):
             index = first_source_frame(animation)
             if index is None:
                 self._end_batch(
-                    f"stopped at {path.name}: no frame with {SOURCE_LAYER} {batch.counts()}"
+                    f"stopped at {path.name}: {why_no_source(animation.frames)} {batch.counts()}"
                 )
                 return
             self.set_frame(index)
@@ -2341,8 +2383,11 @@ class MainWindow(QMainWindow):
         """
         if self._animation is None or not 0 <= self._index < len(self._animation.frames):
             return
-        if AIRCRAFT_LAYER in self._animation.frames[self._index].files:
+        files = self._animation.frames[self._index].files
+        if AIRCRAFT_LAYER in files:
             self.layers.toggle_visible(AIRCRAFT_LAYER)
+        elif MASK_LAYER in files:
+            self._show_info(f"No {AIRCRAFT_LAYER}, the animation is compressed; M shows the mask")
 
     # --- keys ----------------------------------------------------------------------------
 
@@ -2481,7 +2526,7 @@ class MainWindow(QMainWindow):
         """``render.z.png`` of the frame shown, when it has one."""
         if self._animation is None or self._shown_index is None:
             return None
-        return self._animation.frames[self._shown_index].files.get(DEPTH_LAYER)
+        return image_of(self._animation.frames[self._shown_index], DEPTH_LAYER)
 
     def _distance_at(self, x: int, y: int) -> str:
         """``distance 2177.29 m from camera`` at a point of the shown image, or ``""``.
@@ -2565,6 +2610,8 @@ class MainWindow(QMainWindow):
             self._auto_approve_dialog.shutdown()
         if self._export_dialog is not None:
             self._export_dialog.shutdown()
+        if self._compress_dialog is not None:
+            self._compress_dialog.shutdown()
         self.animations.shutdown()
         self._facts.shutdown()
         self._settings.setValue("geometry", self.saveGeometry())

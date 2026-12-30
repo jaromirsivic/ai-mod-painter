@@ -339,7 +339,7 @@ class AutoApproveDialog(QDialog):
                 + (
                     "Nothing is changed."
                     if was_measuring
-                    else "Press Reload to see what is decided."
+                    else "Press Ctrl+R to see what is decided."
                 )
             )
             self.summary.setPlainText(error)

@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import numpy as np
+
+from ai_mod_painter.core import jxl
 from ai_mod_painter.core.library import scan_animation
 from ai_mod_painter.core.resolution import describe_sizes, image_sizes, is_uniform
 
@@ -33,3 +36,9 @@ def test_unreadable_images_are_left_out(make_tree):
     assert sizes == {(8, 4): 1}
     assert is_uniform(sizes)
     assert is_uniform({})
+
+
+def test_jpeg_xl_images_count_too(make_tree):
+    root = make_tree({"a/f0/x.png": {"size": (8, 4)}})
+    (root / "a" / "f0" / "y.jxl").write_bytes(jxl.encode(np.zeros((4, 9, 3), np.uint8), None))
+    assert image_sizes(scan_animation(root / "a")) == {(8, 4): 1, (9, 4): 1}

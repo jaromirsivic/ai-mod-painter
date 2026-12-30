@@ -11,13 +11,15 @@ import pytest
 
 from ai_mod_painter.core import export_viewer
 from ai_mod_painter.core.custom_keypoints import CustomKeypoints
-from ai_mod_painter.core.export import LOG_FILE, RIGHTS, Options, export_animations
+from ai_mod_painter.core.export import LOG_FILE, export_animations
 from ai_mod_painter.core.export_index import EXTENDED_FILE, INDEX_DIR, INDEX_FILE, ExportIndex
 from ai_mod_painter.core.export_viewer import NOT_BUILT, PART_SIZE
+from ai_mod_painter.core.frame_pictures import RIGHTS
 from ai_mod_painter.core.keypoint_polygons import KeypointPolygon, TicTac
 from ai_mod_painter.core.keypoint_sets import KeypointSet
 from ai_mod_painter.core.keypoints import KeypointLibrary, aircraft_boxes, project, read_scene
 from ai_mod_painter.core.manual_keypoints import Manual, ManualPoint, write_manual
+from ai_mod_painter.core.tags import toggle_tag
 from tests.test_export import (  # noqa: F401  (fixtures)
     NAMES,
     SIZE,
@@ -26,9 +28,9 @@ from tests.test_export import (  # noqa: F401  (fixtures)
     data_of,
     index_of,
     models,
-    options,
     read,
     root,
+    target,
     write_jet,
     write_surface,
 )
@@ -36,22 +38,21 @@ from tests.test_export import (  # noqa: F401  (fixtures)
 IMAGES = ("render-photo.jxl", "render.z.jxl", "mask.jxl")
 
 
-def data(options, name):
+def data(target, name):
     """What the page gets when it runs one of the scripts."""
-    path = Path(options.target) / "viewer" / "data" / f"{name}.js"
+    path = target / "viewer" / "data" / f"{name}.js"
     text = path.read_text(encoding="utf-8")
     start = f"(window.aiModViewer ??= {{}})[{json.dumps(name)}] = "
     assert text.startswith(start) and text.endswith(";\n")
     return json.loads(text[len(start) : -2])
 
 
-def run(root, options, models, *names, **more):
-    return export_animations([root / n for n in names], options, models, workers=1, **more)
+def run(root, target, models, *names, **more):
+    return export_animations([root / n for n in names], target, models, workers=1, **more)
 
 
-def test_the_page_and_its_data_are_beside_the_dataset(root, models, options):
-    summary = run(root, options, models, *NAMES[:2])
-    target = Path(options.target)
+def test_the_page_and_its_data_are_beside_the_dataset(root, models, target):
+    summary = run(root, target, models, *NAMES[:2])
     assert summary.viewer_problem == ""
     assert {p.name for p in target.iterdir()} == {
         "data",
@@ -81,24 +82,24 @@ def test_the_page_and_its_data_are_beside_the_dataset(root, models, options):
         *(f"pixels/{n}/{image}.js" for n in NAMES[:2] for image in IMAGES),
     }
     for image in IMAGES:
-        content = (data_of(options) / NAMES[0] / image).read_bytes()
-        assert base64.b64decode(data(options, f"pixels/{NAMES[0]}/{image}")) == content
+        content = (data_of(target) / NAMES[0] / image).read_bytes()
+        assert base64.b64decode(data(target, f"pixels/{NAMES[0]}/{image}")) == content
         assert b"www.pilandrome.com\0" in content and RIGHTS.license_url.encode() in content
-    assert data(options, "index") == read(target / "index", "index.json")
-    assert data(options, "index-extended/0") == index_of(options)["folders"]
-    assert data(options, "manifest") == {"projectName": "Jets", "license": "Do what\nyou want"}
-    assert data(options, "models/jet") == read(models / "jet", "mesh-simple.json")
-    assert data(options, "models") == {"models": {"jet": ["A", "B"]}, "spheres": []}
+    assert data(target, "index") == read(target / "index", "index.json")
+    assert data(target, "index-extended/0") == index_of(target)["folders"]
+    assert data(target, "manifest") == {"projectName": "Jets", "license": "Do what\nyou want"}
+    assert data(target, "models/jet") == read(models / "jet", "mesh-simple.json")
+    assert data(target, "models") == {"models": {"jet": ["A", "B"]}, "spheres": []}
 
 
-def test_the_page_gets_the_saved_keypoints_default_and_basic(root, models, options):
+def test_the_page_gets_the_saved_keypoints_default_and_basic(root, models, target):
     shapes = (
         KeypointPolygon(("A", "B"), "#FFFF3B30", "#4DFF3B30", "wing"),
         TicTac(("A", "B"), "#FF00B7FF", "#4D00B7FF"),
     )
     default = KeypointSet(frozenset({"B", "A"}), shapes)
-    run(root, options, models, NAMES[0], sets={"mine": KeypointSet(), "default": default})
-    assert data(options, "sets") == {
+    run(root, target, models, NAMES[0], sets={"mine": KeypointSet(), "default": default})
+    assert data(target, "sets") == {
         "default": {
             "unticked": ["A", "B"],
             "polygons": [
@@ -108,21 +109,21 @@ def test_the_page_gets_the_saved_keypoints_default_and_basic(root, models, optio
         }
     }
     basic = KeypointSet(frozenset({"A"}))
-    run(root, options, models, NAMES[1], sets={"basic": basic, "default": KeypointSet()})
-    assert list(data(options, "sets")) == ["default", "basic"]
-    run(root, options, models, NAMES[1])
-    assert data(options, "sets") == {}
+    run(root, target, models, NAMES[1], sets={"basic": basic, "default": KeypointSet()})
+    assert list(data(target, "sets")) == ["default", "basic"]
+    run(root, target, models, NAMES[1])
+    assert data(target, "sets") == {}
 
 
-def test_a_folder_has_the_points_of_the_export_and_the_rectangles_of_the_app(root, models, options):
+def test_a_folder_has_the_points_of_the_export_and_the_rectangles_of_the_app(root, models, target):
     frame = root / NAMES[0] / "frame20"
     moved = {("aircraft-1", "A"): ManualPoint(3.0, 2.0, False)}
     write_manual(frame, Manual(SIZE, moved))
     custom = CustomKeypoints()
     custom.add("jet", 0, 0, 0, 0.5, on_plane=False)
-    run(root, options, models, NAMES[0], custom=custom)
-    folder = data(options, f"folders/{NAMES[0]}")
-    points = read(data_of(options) / NAMES[0], "keypoints2d.json")
+    run(root, target, models, NAMES[0], custom=custom)
+    folder = data(target, f"folders/{NAMES[0]}")
+    points = read(data_of(target) / NAMES[0], "keypoints2d.json")
 
     scene, library = read_scene(frame), KeypointLibrary(models)
     assert folder["image_size"] == list(SIZE)
@@ -153,17 +154,17 @@ def test_a_folder_has_the_points_of_the_export_and_the_rectangles_of_the_app(roo
     assert folder["focus"] == pytest.approx(expected, abs=1e-3)
 
 
-def test_the_animation_has_the_points_of_every_frame(root, models, options):
+def test_the_animation_has_the_points_of_every_frame(root, models, target):
     for name, offset in (("frame3", 300), ("frame20", 2000), ("frame100", 3900)):
         path = root / NAMES[0] / name / "scene.json"
         scene = {**read(path.parent, path.name), "offset_ms": offset}
         if name == "frame100":
             del scene["aircraft"][0]
         path.write_text(json.dumps(scene), encoding="utf-8")
-    run(root, options, models, NAMES[0])
-    frames = data(options, f"animations/{NAMES[0]}")["frames"]
-    folder = data(options, f"folders/{NAMES[0]}")
-    exported = read(data_of(options) / NAMES[0], "keypoints2d-animation.json")["frames"]
+    run(root, target, models, NAMES[0])
+    frames = data(target, f"animations/{NAMES[0]}")["frames"]
+    folder = data(target, f"folders/{NAMES[0]}")
+    exported = read(data_of(target) / NAMES[0], "keypoints2d-animation.json")["frames"]
     assert [frame["time"] for frame in frames] == [-1.7, 0, 1.9]
     assert frames[2]["aircraft"][0] is None and len(exported[2]["aircraft"]) == 1
     for frame, points in zip(frames, exported, strict=True):
@@ -179,31 +180,32 @@ def test_the_animation_has_the_points_of_every_frame(root, models, options):
     assert frames[0]["aircraft"][0]["matrix"] != photo[0]
 
 
-def test_scenes_without_times_are_no_animation(root, models, options):
-    run(root, options, models, NAMES[0])
-    assert data(options, f"animations/{NAMES[0]}") == {"frames": []}
+def test_scenes_without_times_are_no_animation(root, models, target):
+    run(root, target, models, NAMES[0])
+    assert data(target, f"animations/{NAMES[0]}") == {"frames": []}
 
 
-def test_a_point_behind_the_camera_has_only_its_place(root, models, options):
+def test_a_point_behind_the_camera_has_only_its_place(root, models, target):
     frame = root / NAMES[0] / "frame20"
     scene = read(frame, "scene.json")
     scene["aircraft"][1]["position"][2][3] = 5  # behind the camera
     for name in ("frame20", "frame3", "frame100"):
         (root / NAMES[0] / name / "scene.json").write_text(json.dumps(scene), encoding="utf-8")
-    run(root, options, models, NAMES[0])
-    behind = data(options, f"folders/{NAMES[0]}")["aircraft"][1]["keypoints"]
+    run(root, target, models, NAMES[0])
+    behind = data(target, f"folders/{NAMES[0]}")["aircraft"][1]["keypoints"]
     assert [set(point) for point in behind] == [{"name", "place"}] * 2
 
 
-def test_without_an_aircraft_in_the_image_there_is_nothing_to_focus_on(make_tree, models, options):
+def test_without_an_aircraft_in_the_image_there_is_nothing_to_focus_on(make_tree, models, target):
     root = make_tree(animation(NAMES[0], x=5000.0))
-    run(root, options, models, NAMES[0])
-    assert data(options, f"folders/{NAMES[0]}")["focus"] is None
+    toggle_tag(root / NAMES[0] / "frame20", 1)
+    run(root, target, models, NAMES[0])
+    assert data(target, f"folders/{NAMES[0]}")["focus"] is None
 
 
-def test_another_export_replaces_its_data_and_keeps_the_others(root, models, options):
-    run(root, options, models, *NAMES[:2])
-    folders = Path(options.target) / "viewer" / "data" / "folders"
+def test_another_export_replaces_its_data_and_keeps_the_others(root, models, target):
+    run(root, target, models, *NAMES[:2])
+    folders = target / "viewer" / "data" / "folders"
     before = {p.name: p.read_bytes() for p in folders.iterdir()}
     mine = folders.parent / "mine.txt"
     mine.write_text("x", encoding="utf-8")
@@ -213,38 +215,39 @@ def test_another_export_replaces_its_data_and_keeps_the_others(root, models, opt
     for scene in (root / NAMES[1]).glob("*/scene.json"):
         text = scene.read_text(encoding="utf-8").replace('"jet"', '"other jet"')
         scene.write_text(text, encoding="utf-8")
-    run(root, options, models, NAMES[1])
+    run(root, target, models, NAMES[1])
     after = {p.name: p.read_bytes() for p in folders.iterdir()}
     assert set(after) == set(before) and mine.is_file()
     assert after[f"{NAMES[0]}.js"] == before[f"{NAMES[0]}.js"]
     assert after[f"{NAMES[1]}.js"] != before[f"{NAMES[1]}.js"]
-    assert len(data(options, "index")["folders"]) == 2
-    assert set(data(options, "models")["models"]) == {"jet", "other jet"}
+    assert len(data(target, "index")["folders"]) == 2
+    assert set(data(target, "models")["models"]) == {"jet", "other jet"}
 
 
 @pytest.mark.parametrize("name", ["a b #1 100%", "Letadlo ěščř"])
-def test_unusual_names(make_tree, models, options, name):
+def test_unusual_names(make_tree, models, target, name):
     root = make_tree(animation(name))
-    assert run(root, options, models, name).exported == 1
-    assert data(options, f"folders/{name}")["image_size"] == list(SIZE)
-    assert data(options, "index")["folders"] == [name]
+    toggle_tag(root / name / "frame20", 1)
+    assert run(root, target, models, name).exported == 1
+    assert data(target, f"folders/{name}")["image_size"] == list(SIZE)
+    assert data(target, "index")["folders"] == [name]
 
 
 @pytest.mark.parametrize("empty", [True, False])
 def test_without_a_built_viewer_the_data_are_exported(
     root,
     models,
-    options,
+    target,
     built_viewer,
     empty,
 ):
     page = built_viewer / "viewer.html"
     page.write_text("", encoding="utf-8") if empty else page.unlink()
-    summary = run(root, options, models, NAMES[0])
+    summary = run(root, target, models, NAMES[0])
     assert (summary.exported, summary.problem, summary.viewer_problem) == (1, "", NOT_BUILT)
-    assert NOT_BUILT in (Path(options.target) / LOG_FILE).read_text(encoding="utf-8")
-    assert not (Path(options.target) / "viewer.html").exists()
-    assert data(options, f"folders/{NAMES[0]}")
+    assert NOT_BUILT in (target / LOG_FILE).read_text(encoding="utf-8")
+    assert not (target / "viewer.html").exists()
+    assert data(target, f"folders/{NAMES[0]}")
 
 
 def test_the_extended_index_is_in_parts(tmp_path):
@@ -253,11 +256,11 @@ def test_the_extended_index_is_in_parts(tmp_path):
     for name in names:
         index.put({"path": f"./data/{name}", "original_folder_name": name})
     index.write()
-    options = Options(str(tmp_path))
-    parts = [data(options, f"index-extended/{number}") for number in range(3)]
+    target = tmp_path
+    parts = [data(target, f"index-extended/{number}") for number in range(3)]
     assert [len(part) for part in parts] == [PART_SIZE, PART_SIZE, 1]
     assert [e["original_folder_name"] for part in parts for e in part] == names
-    assert data(options, "index")["folders"] == names
+    assert data(target, "index")["folders"] == names
 
 
 @pytest.mark.parametrize(
@@ -271,13 +274,13 @@ def test_the_extended_index_is_in_parts(tmp_path):
     ],
 )
 def test_without_a_manifest_or_a_license_the_rest_is_exported(
-    root, models, options, built_viewer, file, text, why
+    root, models, target, built_viewer, file, text, why
 ):
     path = built_viewer / file
     path.write_text(text, encoding="utf-8") if text else path.unlink()
-    summary = run(root, options, models, NAMES[0])
+    summary = run(root, target, models, NAMES[0])
     assert (summary.exported, summary.problem) == (1, "") and why in summary.viewer_problem
-    target = Path(options.target)
+    target = target
     assert (target / "viewer.html").is_file()
     assert not (target / "viewer" / "data" / "manifest.js").exists()
 
@@ -291,9 +294,9 @@ def test_the_manifest_in_the_repository_names_the_files_of_an_export():
     assert RIGHTS.license in (html / manifest["license"]).read_text(encoding="utf-8")
 
 
-def test_a_viewer_that_cannot_be_copied_is_reported(root, models, options, monkeypatch):
+def test_a_viewer_that_cannot_be_copied_is_reported(root, models, target, monkeypatch):
     def fail(path, content):
         raise PermissionError(13, "in use")
 
     monkeypatch.setattr(export_viewer, "write_atomically", fail)
-    assert export_viewer.copy_viewer(Path(options.target)) == "Cannot copy the viewer: in use"
+    assert export_viewer.copy_viewer(target) == "Cannot copy the viewer: in use"

@@ -64,6 +64,8 @@ ALL_AIRCRAFT = AIRCRAFT_BUTTONS
 """The number of the last button, which zooms to all aircraft together."""
 AIRCRAFT_COLUMNS = 3
 
+ADD_TIP = "Add the chosen prompt for render.png of this frame to the prompt queue"
+
 
 class MarkedSlider(QSlider):
     """A horizontal slider that keeps marks (value -> color) for ``MarkStrip`` to draw."""
@@ -250,9 +252,7 @@ class MasterBar(QWidget):
         self.prompt_combo.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         self.prompt_combo.currentIndexChanged.connect(lambda _index: self.prompt_changed.emit())
         self.add_button = QPushButton("Add")
-        self.add_button.setToolTip(
-            "Add the chosen prompt for render.png of this frame to the prompt queue"
-        )
+        self.add_button.setToolTip(ADD_TIP)
         self.add_button.clicked.connect(self.add_clicked)
         self._prompt_colors: dict[str, QColor] = {}
 

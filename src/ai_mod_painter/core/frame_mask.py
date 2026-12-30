@@ -1,7 +1,8 @@
 """What the aircraft mask of a frame is made of: its images, their colors and what is wrong.
 
 The mask on screen (M) and the exported one both come from here, so they are the same. The nearest
-aircraft gets the first color of the palette. ``aircraft_mask.py`` draws the mask,
+aircraft gets the first color of the palette. A compressed frame has the mask as an image, which is
+taken as it is. ``aircraft_mask.py`` draws the mask,
 ``layer_presets.py`` knows which images it needs and ``keypoints.py`` the distances.
 """
 
@@ -11,7 +12,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from PySide6.QtCore import QSize
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QImage
 
 from ai_mod_painter.core.aircraft_mask import PALETTE, MaskPart, draw_mask, visible_rectangles
@@ -22,7 +23,7 @@ from ai_mod_painter.core.keypoints import (
     aircraft_distances,
     read_scene,
 )
-from ai_mod_painter.core.layer_presets import AircraftFile, aircraft_files
+from ai_mod_painter.core.layer_presets import MASK_LAYER, AircraftFile, aircraft_files
 from ai_mod_painter.core.library import Frame
 
 
@@ -30,6 +31,8 @@ from ai_mod_painter.core.library import Frame
 class FrameMask:
     parts: list[MaskPart] = field(default_factory=list)
     """Nearest first."""
+    image: QImage | None = None
+    """The mask itself, of a compressed frame, instead of ``parts`` and ``ids``."""
     ids: list[str] = field(default_factory=list)
     """The aircraft by their color, in lower case."""
     notes: list[str] = field(default_factory=list)
@@ -38,7 +41,13 @@ class FrameMask:
     """Those of the ``notes`` that say something is missing or cannot be read."""
 
     def draw(self, size: QSize) -> QImage:
-        return draw_mask(self.parts, size)
+        if self.image is None:
+            return draw_mask(self.parts, size)
+        if self.image.size() == size:
+            return self.image
+        return self.image.scaled(
+            size, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation
+        )
 
     def rectangles(self, size: QSize) -> dict[str, tuple[int, int, int, int]]:
         """Where the aircraft are seen in the mask, by their ``id`` (``visible_rectangles``)."""
@@ -51,6 +60,8 @@ class FrameMask:
 
 def mask_paths(frame: Frame) -> list[Path]:
     """The images ``frame_mask`` asks for."""
+    if MASK_LAYER in frame.files:
+        return [frame.files[MASK_LAYER]]
     return [file.image for file in aircraft_files(frame)]
 
 
@@ -59,6 +70,11 @@ def frame_mask(
 ) -> FrameMask:
     """``image_of`` gives a decoded image, or ``None`` for one that cannot be read."""
     mask = FrameMask()
+    if MASK_LAYER in frame.files:
+        mask.image = image_of(frame.files[MASK_LAYER])
+        if mask.image is None:
+            mask._problem(f"cannot read {frame.files[MASK_LAYER].name}")
+        return mask
     files = _nearest_first(frame, library, mask)
     colors: dict[str, int] = {}
     for file in files:  # images of one aircraft share its color

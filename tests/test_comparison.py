@@ -4,6 +4,7 @@ import cv2
 import numpy as np
 import pytest
 
+from ai_mod_painter.core import jxl
 from ai_mod_painter.core.comparison import CELL, MARK, ComparisonError, compare
 from ai_mod_painter.core.keypoints import Box
 
@@ -89,3 +90,23 @@ def test_what_cannot_be_compared_is_said(images):
     for bad in (folder / "bad.png", folder / "missing.png"):
         with pytest.raises(ComparisonError, match=bad.name):
             compare(render, bad, cutout, BOX)
+
+
+def test_jpeg_xl_images_give_the_same(images):
+    folder, render, cutout = images
+    photo = write(folder / "photo.png", scene(3, 4))
+
+    def packed(path):
+        pixels = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_UNCHANGED)
+        code = cv2.COLOR_BGRA2RGBA if pixels.shape[2] == 4 else cv2.COLOR_BGR2RGB
+        target = path.with_suffix(".jxl")
+        target.write_bytes(jxl.encode(cv2.cvtColor(pixels, code), None))
+        return target
+
+    one = compare(render, photo, cutout, BOX)
+    two = compare(packed(render), packed(photo), packed(cutout), BOX)
+    assert (one.shift, one.seen) == (two.shift, two.seen)
+    assert np.array_equal(one.picture, two.picture)
+    (folder / "photo.jxl").write_bytes(b"broken")
+    with pytest.raises(ComparisonError, match=r"photo\.jxl"):
+        compare(render, folder / "photo.jxl", cutout, BOX)

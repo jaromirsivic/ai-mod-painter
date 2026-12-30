@@ -3,13 +3,18 @@ from __future__ import annotations
 from pathlib import Path
 
 from ai_mod_painter.core.layer_presets import (
+    COMPRESSED,
     CYCLE,
+    DEPTH_LAYER,
     PHOTO_LAYER,
     RENDER_LAYER,
     aircraft_files,
     cycle_layers,
     cycle_phase,
     default_preset,
+    image_key,
+    image_of,
+    is_compressed,
     keep_states,
     next_cycle_phase,
     only_layer,
@@ -218,3 +223,33 @@ def test_the_flags_change_without_the_order():
         ("a.png", True, True),
         ("render.png", True, False),
     ]
+
+
+def test_the_four_images_of_a_compressed_frame():
+    states = default_preset(layers("mask.jxl", "render-photo.jxl", "render.jxl", "render.z.jxl"))
+    assert flags(states) == [
+        ("render.z.jxl", False, False),
+        ("render.jxl", True, False),
+        ("render-photo.jxl", True, False),
+        ("mask.jxl", False, False),
+    ]
+
+
+def test_a_compressed_image_counts_as_the_png_one():
+    png = frame_with("Render.png", "render-photo.png", "render.z.png")
+    jxl = frame_with("render.jxl", "render-photo.jxl", "render.z.jxl", "mask.jxl")
+    for layer, compressed in COMPRESSED.items():
+        assert image_key(png, layer) == layer and image_key(jxl, layer) == compressed
+    assert image_of(png, RENDER_LAYER) == Path("frame0/Render.png")
+    assert image_of(jxl, DEPTH_LAYER) == Path("frame0/render.z.jxl")
+    assert image_of(frame_with("x.png"), RENDER_LAYER) is None
+    assert is_compressed(jxl) and not is_compressed(png) and not is_compressed(frame_with("x.png"))
+    both = frame_with("render.png", "render.jxl")  # of an interrupted compression
+    assert image_key(both, RENDER_LAYER) == RENDER_LAYER and not is_compressed(both)
+
+
+def test_cycle_goes_through_the_compressed_images():
+    frame = frame_with("render.jxl", "render-photo.jxl", "render.z.jxl", "mask.jxl")
+    assert cycle_layers(frame) == ["render.jxl", "render-photo.jxl"]
+    assert [cycle_phase(frame, number) for number in range(len(CYCLE))] == [0, 1, 2, 3]
+    assert next_cycle_phase(frame, 0) == 1

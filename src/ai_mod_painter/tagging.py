@@ -33,7 +33,13 @@ from ai_mod_painter.core.animation_filter import AnimationFilter, load_filter, l
 from ai_mod_painter.core.animation_index import Facts, load_facts, update_facts
 from ai_mod_painter.core.comparison import ComparisonError, compare, read_image
 from ai_mod_painter.core.keypoints import KeypointError, KeypointLibrary, aircraft_in_image
-from ai_mod_painter.core.layer_presets import AIRCRAFT_LAYER, PHOTO_LAYER, RENDER_LAYER
+from ai_mod_painter.core.layer_presets import (
+    AIRCRAFT_LAYER,
+    MASK_LAYER,
+    PHOTO_LAYER,
+    RENDER_LAYER,
+    image_of,
+)
 from ai_mod_painter.core.library import Frame, list_animations, scan_animation
 from ai_mod_painter.core.prompt_queue import PROJECT_DIR, QUEUE_ROOT
 from ai_mod_painter.core.tags import GRADES, TagsError, add_grade, read_tags
@@ -147,12 +153,13 @@ def picture_aircraft(frame: Frame, library: KeypointLibrary, target: Path) -> li
     ``target`` is the picture of the first one; the others get ``+2``, ``+3`` behind the name.
     Raises ``ComparisonError`` or ``KeypointError``.
     """
-    for layer in (RENDER_LAYER, PHOTO_LAYER, AIRCRAFT_LAYER):
-        if layer not in frame.files:
+    images = {layer: image_of(frame, layer) for layer in (RENDER_LAYER, PHOTO_LAYER)}
+    # The mask of a compressed frame has the same outline.
+    images[AIRCRAFT_LAYER] = frame.files.get(AIRCRAFT_LAYER) or frame.files.get(MASK_LAYER)
+    for layer, path in images.items():
+        if path is None:
             raise ComparisonError(f"no {layer}")
-    render, photo, cutout = (
-        frame.files[layer] for layer in (RENDER_LAYER, PHOTO_LAYER, AIRCRAFT_LAYER)
-    )
+    render, photo, cutout = images.values()
     height, width = read_image(render).shape[:2]
     found = aircraft_in_image(frame.path, library, (width, height))
     if not found:

@@ -22,7 +22,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-IMAGE_EXTENSIONS = frozenset({".png", ".jpg", ".jpeg"})
+IMAGE_EXTENSIONS = frozenset({".png", ".jpg", ".jpeg", ".jxl"})
 PAGE_SIZE = 100
 
 _DIGITS = re.compile(r"(\d+)")

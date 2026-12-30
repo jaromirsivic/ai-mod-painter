@@ -26,6 +26,8 @@ into the animation folder as ``prompt.md`` (next to ``ai-mod-config.json``); eve
 replaces it, so it holds the last prompt queued for that animation.
 
 The processed image is written next to ``render.png`` as ``render-photo.png``;
+Compress leaves no ``render.png``, so no prompt can be queued for a compressed animation, and it
+leaves alone those whose prompt still waits (``waiting_prompts``).
 ``first_source_frame`` finds the first frame with ``render.png`` (Alt+S stops on an animation
 without one). ``withdraw`` takes the prompts of an animation out of the queue again, when it is
 no longer approved.
@@ -46,8 +48,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import NamedTuple
 
-from ai_mod_painter.core.layer_presets import RENDER_LAYER
-from ai_mod_painter.core.library import Animation, natural_key
+from ai_mod_painter.core.layer_presets import RENDER_LAYER, is_compressed
+from ai_mod_painter.core.library import Animation, Frame, natural_key
 from ai_mod_painter.core.review import (
     append_prompt_record,
     mark_prompts_removed,
@@ -59,6 +61,8 @@ PROMPTS_DIR = PROJECT_DIR / "assets" / "prompts"
 QUEUE_ROOT = PROJECT_DIR / "prompt_queue"
 QUEUE_DIR = QUEUE_ROOT / "to_process"
 """Where Add writes; the processing program reads from here."""
+IN_PROGRESS_NAME = "in_progress"
+"""The folder next to it where that program keeps what it works on, in folders of its own."""
 
 SOURCE_PLACEHOLDER = "{SOURCE_IMAGE}"
 DESTINATION_PLACEHOLDER = "{DESTINATION_IMAGE}"
@@ -197,6 +201,26 @@ def first_source_frame(animation: Animation) -> int | None:
         if SOURCE_LAYER in frame.files:
             return index
     return None
+
+
+def why_no_source(frames: Sequence[Frame]) -> str:
+    """Why none of these frames has ``render.png``, for a message."""
+    if any(is_compressed(frame) for frame in frames):
+        return f"no {SOURCE_LAYER}, the animation is compressed"
+    return f"no {SOURCE_LAYER}"
+
+
+def waiting_prompts(queue_dir: Path = QUEUE_DIR) -> frozenset[str]:
+    """The names of the queue files that wait or are being processed."""
+    # In this order: a file that moves meanwhile is seen at least once.
+    folders = (Path(queue_dir), Path(queue_dir).parent / IN_PROGRESS_NAME)
+    return frozenset(
+        name
+        for folder in folders
+        for _path, _folders, names in os.walk(folder)
+        for name in names
+        if os.path.splitext(name)[1].casefold() == PROMPT_EXTENSION
+    )
 
 
 def fill_template(text: str, source: Path, destination: Path, utc_time: datetime) -> str:

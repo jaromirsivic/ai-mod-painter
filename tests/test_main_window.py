@@ -155,12 +155,11 @@ def test_the_first_animation_of_a_folder_and_of_a_page_opens(qtbot, window, make
     window.reload()  # Ctrl+R keeps it
     qtbot.waitUntil(lambda: not window._loading, timeout=5000)
     shows("a6")
-    panel.reload_button.click()  # page 1 has not the open one
-    qtbot.waitUntil(lambda: not window._loading, timeout=5000)
+    panel.set_page(0)
     shows("a0")
     panel.select_row(1)
     shows("a1")
-    panel.reload_button.click()
+    window.reload()
     qtbot.waitUntil(lambda: not window._loading, timeout=5000)
     shows("a1")
     assert opened == ["a0", "a3", "a2", "a3", "a6", "a0", "a1"]
@@ -182,7 +181,7 @@ def test_the_page_field_jumps_to_a_typed_page(qtbot, window, make_tree):
     assert field.text() == "3"
     assert not field.hasFocus()
 
-    panel.set_page(0)  # ‹ › and Reload update the field too
+    panel.set_page(0)  # ‹ › updates the field too
     assert field.text() == "1"
 
 
@@ -726,7 +725,7 @@ def test_delete_selected_asks_and_deletes_only_the_marked_folders(
     assert window.message_label.text() == "Deleted 2 animation folders"
 
 
-def test_reload_button_goes_to_page_one_f5_keeps_it_and_both_the_marks(qtbot, window, make_tree):
+def test_reload_keeps_the_page_and_the_marks(qtbot, window, make_tree):
     root = make_tree({f"anim{i}/": None for i in range(150)})
     assert window.open_root(root)
     panel = window.animations
@@ -739,8 +738,6 @@ def test_reload_button_goes_to_page_one_f5_keeps_it_and_both_the_marks(qtbot, wi
     assert panel.is_marked(root / "anim120")
     assert len(panel.animations) == 151
 
-    panel.reload_button.click()
-    assert panel.current_page == 0
     wait_reviews(qtbot, window)
     assert panel.marked_animations() == [root / "anim120"]
 
@@ -1191,7 +1188,7 @@ def test_tags_are_read_again_by_reload(tagged):
     tagged.reload()
     assert row_tags(tagged) == [set(), {3}, set()]
     toggle_tag(tagged.tagged[1], 3)
-    tagged.reload_all()
+    tagged.reload()
     assert row_tags(tagged) == [set()] * 3
 
 
@@ -1602,7 +1599,7 @@ def test_alt_s_stops_at_a_gray_row_without_render_png(qtbot, window, make_tree, 
     assert not panel.is_approved(root / egll(2))
     assert not panel.is_approved(root / egll(3))
     assert window.message_label.text() == (
-        f"Alt+S: stopped at {egll(2)}: no frame with render.png (approved 1, queued 1)"
+        f"Alt+S: stopped at {egll(2)}: no render.png (approved 1, queued 1)"
     )
 
     press(qtbot, panel.list_widget, Qt.Key.Key_D)  # the user decides, then goes on
@@ -1821,9 +1818,9 @@ def dot_color(window):
     return window.view.viewport().grab().toImage().pixelColor(centre).name()
 
 
-def test_models_folder_and_show_keypoints_sit_under_the_reload_row(window):
+def test_models_folder_and_show_keypoints_sit_under_the_compress_row(window):
     panel = window.animations
-    below = panel.reload_button.mapTo(panel, QPoint(0, 0)).y()
+    below = panel.compress_button.mapTo(panel, QPoint(0, 0)).y()
     models = panel._models_path.mapTo(panel, QPoint(0, 0)).y()
     button = panel.keypoints_button.mapTo(panel, QPoint(0, 0)).y()
     assert below < models < button

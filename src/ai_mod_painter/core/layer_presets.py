@@ -6,13 +6,19 @@ visible.
 
 Default, bottom first:
 
-1. every layer whose name ends with ``.z.png``, in the library's default order: eye off,
-   R off (also when the name contains ``aircraft``);
+1. every layer whose name ends with ``.z.png`` or ``.z.jxl``, in the library's default order: eye
+   off, R off (also when the name contains ``aircraft``);
 2. ``render_scene.png``: eye off, R off;
 3. ``render.png``: eye on, R off (at the bottom when there is no scene layer);
 4. ``render-photo.png``: eye on, R off, right above ``render.png``;
 5. every other layer in the library's default order; a layer whose name contains
-   ``aircraft`` gets R on and eye off, the others eye on and R off.
+   ``aircraft`` gets R on and eye off, the others eye on and R off;
+6. ``mask.jxl``: eye off, R off.
+
+Compress (``compress.py``) makes ``render.jxl``, ``render-photo.jxl`` and ``render.z.jxl`` of the
+PNG images and ``mask.jxl`` of those of single aircraft, and deletes the PNG images. Each of the
+three counts as its PNG image everywhere (:func:`image_key`, :func:`image_of`), only no prompt can
+be queued for it.
 
 Cycle shows ``render.png`` and ``render-photo.png`` without the keypoints, then the photo and the
 render with them, each image alone (:data:`CYCLE`). A phase whose image a frame does not have is
@@ -47,9 +53,36 @@ PHOTO_LAYER = layer_key("render-photo.png")
 AIRCRAFT_LAYER = layer_key("render_aircraft.png")
 DEPTH_LAYER = layer_key("render.z.png")
 """The distance from the camera of every pixel of ``render.png`` (see ``depth.py``)."""
+MASK_LAYER = layer_key("mask.jxl")
+"""The aircraft mask of a compressed frame."""
+COMPRESSED = {
+    RENDER_LAYER: layer_key("render.jxl"),
+    PHOTO_LAYER: layer_key("render-photo.jxl"),
+    DEPTH_LAYER: layer_key("render.z.jxl"),
+}
+"""What Compress makes of an image."""
 MASK_WORD = "aircraft"
-HIDDEN_SUFFIX = ".z.png"
+HIDDEN_SUFFIX = (".z.png", ".z.jxl")
 """Layers ending with this go below ``render_scene.png``, hidden."""
+
+
+def image_key(frame: Frame, layer: str) -> str | None:
+    """The key a frame has an image under: its PNG one or the compressed one."""
+    for key in (layer, COMPRESSED.get(layer)):
+        if key in frame.files:
+            return key
+    return None
+
+
+def image_of(frame: Frame, layer: str) -> Path | None:
+    """The file of :func:`image_key`."""
+    key = image_key(frame, layer)
+    return frame.files[key] if key is not None else None
+
+
+def is_compressed(frame: Frame) -> bool:
+    """Whether the frame has its render only as Compress makes it."""
+    return image_key(frame, RENDER_LAYER) == COMPRESSED[RENDER_LAYER]
 
 
 @dataclass(frozen=True)
@@ -99,15 +132,20 @@ def default_preset(layers: Sequence[Layer]) -> list[LayerState]:
     states = [LayerState(layer.key, layer.name, visible=False) for layer in hidden]
     if SCENE_LAYER in by_key:
         states.append(LayerState(SCENE_LAYER, by_key[SCENE_LAYER].name, visible=False))
-    if RENDER_LAYER in by_key:
-        states.append(LayerState(RENDER_LAYER, by_key[RENDER_LAYER].name))
-    if PHOTO_LAYER in by_key:
-        states.append(LayerState(PHOTO_LAYER, by_key[PHOTO_LAYER].name))
+    shown = [
+        key
+        for layer in (RENDER_LAYER, PHOTO_LAYER)
+        for key in (layer, COMPRESSED[layer])
+        if key in by_key
+    ]
+    states += [LayerState(key, by_key[key].name) for key in shown]
     for layer in layers:
-        if layer.key in (SCENE_LAYER, RENDER_LAYER, PHOTO_LAYER) or layer in hidden:
+        if layer.key in (SCENE_LAYER, MASK_LAYER, *shown) or layer in hidden:
             continue
         masked = MASK_WORD in layer.key
         states.append(LayerState(layer.key, layer.name, visible=not masked, red=masked))
+    if MASK_LAYER in by_key:
+        states.append(LayerState(MASK_LAYER, by_key[MASK_LAYER].name, visible=False))
     return states
 
 
@@ -139,7 +177,8 @@ def keep_states(current: Sequence[LayerState], preset: Sequence[LayerState]) -> 
 
 def cycle_layers(frame: Frame) -> list[str]:
     """The layers Cycle shows in a frame, each once; none when it has no such image."""
-    return [key for key in dict.fromkeys(phase.layer for phase in CYCLE) if key in frame.files]
+    keys = (image_key(frame, layer) for layer in dict.fromkeys(phase.layer for phase in CYCLE))
+    return [key for key in keys if key is not None]
 
 
 def cycle_phase(frame: Frame, number: int) -> int | None:
@@ -149,10 +188,10 @@ def cycle_phase(frame: Frame, number: int) -> int | None:
     ``None`` when the frame has neither.
     """
     wanted = CYCLE[number]
-    if wanted.layer in frame.files:
+    if image_key(frame, wanted.layer) is not None:
         return number
     for i, phase in enumerate(CYCLE):
-        if phase.keypoints == wanted.keypoints and phase.layer in frame.files:
+        if phase.keypoints == wanted.keypoints and image_key(frame, phase.layer) is not None:
             return i
     return None
 
@@ -161,7 +200,7 @@ def next_cycle_phase(frame: Frame, number: int) -> int:
     """The phase after ``number`` whose image the frame has; ``number`` when there is none."""
     for step in range(1, len(CYCLE)):
         following = (number + step) % len(CYCLE)
-        if CYCLE[following].layer in frame.files:
+        if image_key(frame, CYCLE[following].layer) is not None:
             return following
     return number
 

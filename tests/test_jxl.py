@@ -7,7 +7,8 @@ import imagecodecs
 import numpy as np
 import pytest
 
-from ai_mod_painter.core.jxl import Rights, encode
+from ai_mod_painter.core import jxl
+from ai_mod_painter.core.jxl import Rights, decode, encode, read_size
 
 
 def noise(channels):
@@ -73,3 +74,51 @@ def test_the_rights_are_in_the_metadata_and_the_picture_stays(quality):
 def test_another_quality_is_refused(quality):
     with pytest.raises(ValueError):
         encode(noise(3), quality)
+
+
+def test_only_lossy_pictures_take_the_greatest_effort(monkeypatch):
+    efforts = []
+    monkeypatch.setattr(
+        jxl.imagecodecs, "jpegxl_encode", lambda *_a, effort, **_more: efforts.append(effort)
+    )
+    encode(noise(3), 90)
+    encode(noise(3), None)
+    assert efforts == [10, 7]
+
+
+@pytest.mark.parametrize("shape", [(30, 41), (30, 41, 2), (30, 41, 3), (30, 41, 4)])
+def test_decoding_gives_the_pixels_back(shape):
+    pixels = np.random.default_rng(2).integers(0, 256, shape, np.uint8)
+    assert np.array_equal(decode(encode(pixels, None)), pixels)
+
+
+def test_sixteen_bits_become_eight():
+    pixels = np.arange(0, 60000, 100, np.uint16).reshape(20, 30)
+    assert np.array_equal(decode(imagecodecs.jpegxl_encode(pixels, level=101)), pixels >> 8)
+
+
+@pytest.mark.parametrize("data", [b"", b"x", b"not a picture at all", b"\xff\x0a"])
+def test_what_is_no_picture_is_a_value_error(data):
+    with pytest.raises(ValueError, match="not a JPEG XL"):
+        decode(data)
+
+
+@pytest.mark.parametrize(
+    "size",
+    [(8, 8), (256, 256), (40, 20), (41, 20), (1, 1), (400, 300), (1920, 1080), (600, 5)]
+    + [(3840, 2160), (300, 200), (120, 100), (1300, 1000), (5, 9000)],
+)
+@pytest.mark.parametrize("rights", [None, Rights("a", "b", "c")])
+def test_the_size_is_read_from_the_header(tmp_path, size, rights):
+    path = tmp_path / "x.jxl"
+    path.write_bytes(encode(np.zeros((size[1], size[0], 3), np.uint8), None, rights))
+    assert read_size(path) == size
+
+
+def test_a_file_without_a_size(tmp_path):
+    path = tmp_path / "x.jxl"
+    assert read_size(path) is None
+    whole = encode(noise(3), None, Rights("a", "b", "c"))
+    for data in (b"", b"\xff\x0a", b"PNG and so on, long enough", whole[:20], whole[:14]):
+        path.write_bytes(data)
+        assert read_size(path) is None

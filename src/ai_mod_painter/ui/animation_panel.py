@@ -1,4 +1,4 @@
-"""Left panel: root folder path, Reload / Auto Approve / Delete Selected, the models folder and
+"""Left panel: root folder path, Compress / Auto Approve / Delete Selected, the models folder and
 Show Keypoints, the filter, the animations, the pager.
 
 Animations are listed 100 per page. Each row has a thumbs-up icon (approve: the row
@@ -18,10 +18,13 @@ was changed by hand in any frame of the animation (``core/manual_keypoints.py``)
 Auto Approve asks for the dialog that decides about all gray animations listed, on every page
 (``auto_approve_dialog.py``).
 
+Compress asks for the dialog that turns the images of the animations listed into JPEG XL
+(``compress_dialog.py``).
+
 Filter, next to Show rectangle, asks for the dialog that picks which animations are listed
 (``filter_dialog.py``); its funnel is full while a filter is on. The panel only gets a function
 that tells which ones fit (``set_filter``): everything here, from the pages to Delete Selected,
-then works with those. The list changes with ``refilter`` and Reload, never by itself, so a
+then works with those. The list changes with ``refilter`` and Ctrl+R, never by itself, so a
 row stays when its new tags no longer fit.
 
 The models folder (the aircraft models with their keypoint files) has its own path box
@@ -318,7 +321,7 @@ class AnimationPanel(QWidget):
     root_opened = Signal(object)  # Path
     error = Signal(str)  # message for the status line
     animation_selected = Signal(object)  # Path
-    reload_clicked = Signal()
+    compress_clicked = Signal()
     delete_clicked = Signal()
     auto_approve_clicked = Signal()
     rejected = Signal(object)  # Path
@@ -362,9 +365,11 @@ class AnimationPanel(QWidget):
         path_row.addWidget(self._path, 1)
         path_row.addWidget(self._browse)
 
-        self.reload_button = QPushButton("Reload")
-        self.reload_button.setToolTip("List the folder again and go to page 1")
-        self.reload_button.clicked.connect(self.reload_clicked)
+        self.compress_button = QPushButton("Compress")
+        self.compress_button.setToolTip(
+            "Turn the PNG images of the animations listed into JPEG XL and delete them"
+        )
+        self.compress_button.clicked.connect(self.compress_clicked)
         self.auto_approve_button = QPushButton("Auto Approve")
         self.auto_approve_button.setToolTip(
             "Approve the gray animations whose aircraft are well inside the image,\n"
@@ -377,7 +382,7 @@ class AnimationPanel(QWidget):
 
         button_row = QHBoxLayout()
         button_row.setSpacing(4)
-        button_row.addWidget(self.reload_button)
+        button_row.addWidget(self.compress_button)
         button_row.addWidget(self.auto_approve_button)
         button_row.addWidget(self.delete_button)
 
@@ -724,29 +729,6 @@ class AnimationPanel(QWidget):
         self._page = min(page_index, self.page_total() - 1)
         self._fill(select=current)
 
-    def reload_all(self) -> None:
-        """The Reload button: list the root again and go to page 1.
-
-        The selected one stays selected when it is there, else the first one is.
-        """
-        if self._root is None:
-            return
-        current = self.selected_animation()
-        try:
-            self._all = list_animations(self._root)
-        except OSError as error:
-            self.error.emit(f"Cannot open {self._root}: {error.strerror or error}")
-            return
-        self._animations = self._filtered()
-        there = set(self._all)
-        self._approved &= there
-        self._marked &= there
-        self._reviews.load(self._all)
-        self._page = 0
-        self._fill(select=current)
-        if self.selected_animation() is None:
-            self.select_row(0)
-
     def set_page(self, index: int) -> None:
         """Go to a page and select (and so open) its first animation."""
         if self._show_page(index):
@@ -1014,7 +996,7 @@ class AnimationPanel(QWidget):
             self._list.setFocus()
 
     def _update_buttons(self) -> None:
-        self.reload_button.setEnabled(self._root is not None)
+        self.compress_button.setEnabled(self._root is not None)
         self.filter_button.setEnabled(self._root is not None)
         self.auto_approve_button.setEnabled(self._root is not None)
         count = len(self.marked_animations()) if self.are_reviews_loaded() else 0

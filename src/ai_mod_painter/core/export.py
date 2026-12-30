@@ -20,7 +20,8 @@ names in ``layer_presets.py`` and ``keypoints.py``)::
     scene-animation.json         {"scenes": [the scene of every frame with one]}
     keypoints2d-animation.json   {"frames": [the keypoints2d.json of each of them]}
 
-The images have the copyright and the license, ``RIGHTS``, in their metadata.
+How the images are packed is fixed, see ``frame_pictures.py``. A frame that Compress has been at
+(``compress.py``) has them ready: they are copied.
 
 The frame is the first one with a photo. All its images, the mask and the keypoints have the size
 the scene says. A smaller photo or depth image is filled up: its last column and then its last row
@@ -38,29 +39,21 @@ from __future__ import annotations
 
 import errno
 import json
-import multiprocessing
 import os
 import shutil
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from concurrent.futures import (
-    FIRST_COMPLETED,
-    Future,
-    ProcessPoolExecutor,
-    ThreadPoolExecutor,
-    as_completed,
-    wait,
-)
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from concurrent.futures.process import BrokenProcessPool
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 
-import cv2
-import numpy as np
 from PySide6.QtCore import QSize
-from PySide6.QtGui import QImage
 
+from ai_mod_painter.core import jxl
+from ai_mod_painter.core.compress import INFO_FILE, read_compressed
 from ai_mod_painter.core.custom_keypoints import CustomKeypoints
 from ai_mod_painter.core.export_index import ExportIndex, folder_entry
 from ai_mod_painter.core.export_viewer import (
@@ -74,9 +67,19 @@ from ai_mod_painter.core.export_viewer import (
     write_pixels,
     write_sets,
 )
-from ai_mod_painter.core.frame_mask import FrameMask, frame_mask
-from ai_mod_painter.core.image_cache import decode
-from ai_mod_painter.core.jxl import Rights, encode
+from ai_mod_painter.core.frame_pictures import (
+    DEPTH_QUALITY,
+    MASK_QUALITY,
+    PHOTO_QUALITY,
+    PictureError,
+    filled_up,
+    mask_of,
+    mask_pixels,
+    missing_in,
+    pack,
+    pixels_of,
+)
+from ai_mod_painter.core.image_cache import file_size
 from ai_mod_painter.core.keypoint_sets import KeypointSet
 from ai_mod_painter.core.keypoints import (
     MODEL_FILES,
@@ -90,9 +93,16 @@ from ai_mod_painter.core.keypoints import (
     scene_facts,
     scene_frames,
 )
-from ai_mod_painter.core.layer_presets import DEPTH_LAYER, PHOTO_LAYER
+from ai_mod_painter.core.layer_presets import (
+    COMPRESSED,
+    DEPTH_LAYER,
+    MASK_LAYER,
+    PHOTO_LAYER,
+    image_of,
+)
 from ai_mod_painter.core.library import Frame, scan_animation
 from ai_mod_painter.core.manual_keypoints import ManualError, read_manual
+from ai_mod_painter.core.processes import default_workers, share
 from ai_mod_painter.core.tags import read_tags
 
 DATA_DIR = "data"
@@ -105,17 +115,10 @@ POINTS_FILE = "keypoints2d.json"
 SCENES_FILE = "scene-animation.json"
 FRAMES_FILE = "keypoints2d-animation.json"
 LOG_FILE = "export-log.txt"
+_COMPRESSED_NAMES = (COMPRESSED[PHOTO_LAYER], COMPRESSED[DEPTH_LAYER])
 DISK_FULL = "The disk is full"
-RIGHTS = Rights(
-    copyright="www.pilandrome.com",
-    license="CC0 1.0 Universal",
-    license_url="https://creativecommons.org/publicdomain/zero/1.0/",
-)
-"""In the metadata of every image. The license is the one in ``html/LICENSE.txt``."""
-
 DECIMALS = 3
 """Of a pixel and of a metre."""
-MAX_WORKERS = 8
 CHECK_THREADS = 16
 INDEX_SECONDS = 30.0
 """How often the index is written while the export runs."""
@@ -129,54 +132,6 @@ IsCancelled = Callable[[], bool]
 
 class ExportError(Exception):
     """Why an animation, or the whole export, is not possible; the message is for the user."""
-
-
-# --- options ------------------------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class Quality:
-    lossless: bool
-    percent: int = 90
-    """Kept for later while ``lossless``."""
-
-    def level(self) -> int | None:
-        return None if self.lossless else self.percent
-
-    def __str__(self) -> str:
-        return "lossless" if self.lossless else f"lossy {self.percent} %"
-
-
-@dataclass(frozen=True)
-class Options:
-    target: str = ""
-    photo: Quality = Quality(lossless=False)
-    depth: Quality = Quality(lossless=True)
-    """A distance is one number in three color channels: lossy ones are wrong by kilometres."""
-    mask: Quality = Quality(lossless=True)
-
-
-def dump_options(options: Options) -> str:
-    return json.dumps(asdict(options))
-
-
-def load_options(text: str) -> Options:
-    """The saved options; the default ones for anything else."""
-
-    def quality(value: object) -> Quality:
-        lossless, percent = value["lossless"], value["percent"]  # type: ignore[index]
-        if type(lossless) is not bool or type(percent) is not int or not 1 <= percent <= 100:
-            raise ValueError
-        return Quality(lossless, percent)
-
-    try:
-        data = json.loads(text)
-        if not isinstance(data["target"], str):
-            raise ValueError
-        qualities = {name: quality(data[name]) for name in ("photo", "depth", "mask")}
-        return Options(data["target"], **qualities)
-    except (KeyError, TypeError, ValueError):
-        return Options()
 
 
 # --- the target folder --------------------------------------------------------------------
@@ -317,14 +272,16 @@ class Exported:
     """How many columns and rows its photo lacked."""
 
 
-def export_animation(animation: Path, options: Options, library: KeypointLibrary) -> Exported:
+def export_animation(animation: Path, target: Path, library: KeypointLibrary) -> Exported:
     """Write the folder of one animation, in place of an older one.
 
     Raises ``ExportError`` when something is missing and ``OSError`` when a file cannot be written;
     an older folder stays then.
     """
-    files, exported, seen, moving = _content_of(animation, options, library)
-    target = Path(options.target)
+    try:
+        files, exported, seen, moving = _content_of(animation, library)
+    except PictureError as error:
+        raise ExportError(str(error)) from None
     _put_folder(target / DATA_DIR, animation.name, files)
     write_folder(target, animation.name, seen)
     write_animation(target, animation.name, moving)
@@ -389,7 +346,7 @@ def _rename(path: Path, to: Path) -> None:
 
 
 def _content_of(
-    animation: Path, options: Options, library: KeypointLibrary
+    animation: Path, library: KeypointLibrary
 ) -> tuple[dict[str, bytes], Exported, dict, dict]:
     """Everything the folder of an animation gets, by the names of the files, what it is, and what
     the viewer needs of its photo and of all its frames."""
@@ -397,23 +354,24 @@ def _content_of(
         frames = scan_animation(animation).frames
     except OSError as error:
         raise ExportError(f"cannot read the folder: {error.strerror or error}") from None
-    frame = next((f for f in frames if PHOTO_LAYER in f.files), None)
+    frame = next((f for f in frames if image_of(f, PHOTO_LAYER) is not None), None)
     if frame is None:
         raise ExportError(f"no {PHOTO_LAYER}")
-    if DEPTH_LAYER not in frame.files:
-        raise ExportError(f"no {DEPTH_LAYER} in {frame.name}")
     if not (frame.path / SCENE_FILE).is_file():
         raise ExportError(f"no {SCENE_FILE} in {frame.name}")
+    tags = sorted(read_tags(frame.path))
+    if not tags:
+        raise ExportError(f"no tag in {frame.name}")
 
-    depth, photo = (_pixels(frame.files[layer]) for layer in (DEPTH_LAYER, PHOTO_LAYER))
     try:
         frame_scene = read_scene(frame.path)
     except KeypointError as error:
         raise ExportError(f"{frame.name}: {error}") from None
     assert frame_scene is not None
-    size = frame_scene.image_size or (depth.shape[1], depth.shape[0])
-    missing = (size[0] - photo.shape[1], size[1] - photo.shape[0])
-    depth, photo = filled_up(depth, size, DEPTH_LAYER), filled_up(photo, size, PHOTO_LAYER)
+    depth = image_of(frame, DEPTH_LAYER)
+    if depth is None:
+        raise ExportError(f"no {DEPTH_LAYER} in {frame.name}")
+    size = frame_scene.image_size or file_size(depth).toTuple()
     scenes, points, frames = [], [], []
     for name, folder in scene_frames(animation):
         try:
@@ -424,19 +382,20 @@ def _content_of(
             raise ExportError(f"{name}: {error}") from None
         if folder == frame.path:
             frame_points, facts = points[-1], scene_facts(scenes[-1], frame_scene, library)
-    mask = _mask_of(frame, library)
+    # Last, as they take the longest.
+    images = _compressed_images(frame, size) or _made_images(frame, size, library)
     entry = folder_entry(
         f"./{DATA_DIR}/{animation.name}",
         animation.name,
-        sorted(read_tags(frame.path)),
+        tags,
         size,
         facts,
-        mask.rectangles(QSize(*size)),
+        images.rectangles,
     )
     files = {
-        PHOTO_FILE: encode(photo, options.photo.level(), RIGHTS),
-        DEPTH_FILE: encode(depth, options.depth.level(), RIGHTS),
-        MASK_FILE: encode(_mask_pixels(mask, size), options.mask.level(), RIGHTS),
+        PHOTO_FILE: images.photo,
+        DEPTH_FILE: images.depth,
+        MASK_FILE: images.mask,
         SCENE_COPY: (frame.path / SCENE_FILE).read_bytes(),
         POINTS_FILE: _lines(frame_points).encode(),
         SCENES_FILE: _json({"scenes": scenes}).encode(),
@@ -445,57 +404,52 @@ def _content_of(
     manual = read_manual(frame.path, size).points_in(size)
     return (
         files,
-        Exported(entry, missing),
+        Exported(entry, images.missing),
         folder_data(frame_scene, library, size, manual, frame_points),
         animation_data(frame_scene, frames, library),
     )
 
 
-def _pixels(path: Path) -> np.ndarray:
-    """The values of an image file as they are, in the order R, G, B, alpha."""
-    # OpenCV opens no path with other than ASCII letters on Windows, so it gets the content.
-    data = np.frombuffer(path.read_bytes(), np.uint8)
-    image = cv2.imdecode(data, cv2.IMREAD_UNCHANGED) if data.size else None
-    if image is None:
-        raise ExportError(f"cannot read {path.name} in {path.parent.name}")
-    if image.ndim == 3:
-        code = cv2.COLOR_BGRA2RGBA if image.shape[2] == 4 else cv2.COLOR_BGR2RGB
-        image = cv2.cvtColor(image, code)
-    return image
+@dataclass(frozen=True)
+class _Images:
+    """The three images of a frame as they are written."""
+
+    photo: bytes
+    depth: bytes
+    mask: bytes
+    missing: tuple[int, int]
+    rectangles: dict[str, tuple[int, int, int, int]]
+    """Where the aircraft are seen in the mask."""
 
 
-def filled_up(pixels: np.ndarray, size: tuple[int, int], name: str) -> np.ndarray:
-    """A smaller image in the whole ``size``: its last column, then its last row are repeated.
-
-    Raises ``ExportError`` for a larger one; ``name`` is for the message.
-    """
-    height, width = pixels.shape[:2]
-    if width > size[0] or height > size[1]:
-        raise ExportError(f"{name} is {width} x {height}, larger than {size[0]} x {size[1]}")
-    if (width, height) == size:
-        return pixels
-    room = [(0, size[1] - height), (0, size[0] - width), (0, 0)]
-    return np.pad(pixels, room[: pixels.ndim], mode="edge")
-
-
-def _mask_of(frame: Frame, library: KeypointLibrary) -> FrameMask:
-    """The aircraft mask of a frame. Raises ``ExportError`` when an image is missing."""
-
-    def image_of(path: Path) -> QImage | None:
-        image = decode(path)
-        return None if image.isNull() else image
-
-    mask = frame_mask(frame, library, image_of)
-    if mask.problems:
-        raise ExportError("mask: " + "; ".join(mask.problems))
-    return mask
+def _compressed_images(frame: Frame, size: tuple[int, int]) -> _Images | None:
+    """Those Compress made; ``None`` for a frame with PNG images."""
+    compressed = read_compressed(frame.path)
+    if compressed is None:
+        if PHOTO_LAYER not in frame.files:
+            raise ExportError(f"no {PHOTO_LAYER} and no complete {INFO_FILE} in {frame.name}")
+        return None
+    paths = [frame.path / name for name in (*_COMPRESSED_NAMES, MASK_LAYER)]
+    if {jxl.read_size(path) for path in paths} != {size}:
+        raise ExportError(
+            f"the compressed images in {frame.name} do not have the size of the scene"
+        )
+    photo, depth, mask = (path.read_bytes() for path in paths)
+    return _Images(photo, depth, mask, compressed.missing, compressed.rectangles)
 
 
-def _mask_pixels(mask: FrameMask, size: tuple[int, int]) -> np.ndarray:
-    """The mask as RGBA."""
-    image = mask.draw(QSize(*size)).convertToFormat(QImage.Format.Format_RGBA8888)
-    rows = np.frombuffer(image.constBits(), np.uint8).reshape(image.height(), -1)
-    return rows[:, : image.width() * 4].reshape(image.height(), image.width(), 4).copy()
+def _made_images(frame: Frame, size: tuple[int, int], library: KeypointLibrary) -> _Images:
+    if DEPTH_LAYER not in frame.files:
+        raise ExportError(f"no {DEPTH_LAYER} in {frame.name}")
+    depth, photo = (pixels_of(frame.files[layer]) for layer in (DEPTH_LAYER, PHOTO_LAYER))
+    mask = mask_of(frame, library)
+    return _Images(
+        pack(filled_up(photo, size, PHOTO_LAYER), PHOTO_QUALITY),
+        pack(filled_up(depth, size, DEPTH_LAYER), DEPTH_QUALITY),
+        pack(mask_pixels(mask, size), MASK_QUALITY),
+        missing_in(photo, size),
+        mask.rectangles(QSize(*size)),
+    )
 
 
 def _points_of(folder: Path, size: tuple[int, int], library: KeypointLibrary) -> dict:
@@ -586,14 +540,14 @@ def _start_worker(models_dir: Path, custom: CustomKeypoints) -> None:
     _library.custom = custom
 
 
-def _export_in_worker(animation: Path, options: Options) -> _Outcome:
+def _export_in_worker(animation: Path, target: Path) -> _Outcome:
     assert _library is not None
-    return _export(animation, options, _library)
+    return _export(animation, target, _library)
 
 
-def _export(animation: Path, options: Options, library: KeypointLibrary) -> _Outcome:
+def _export(animation: Path, target: Path, library: KeypointLibrary) -> _Outcome:
     try:
-        exported = export_animation(animation, options, library)
+        exported = export_animation(animation, target, library)
     except ExportError as error:
         return _Outcome(str(error))
     except OSError as error:
@@ -603,13 +557,9 @@ def _export(animation: Path, options: Options, library: KeypointLibrary) -> _Out
     return _Outcome(exported=exported)
 
 
-def default_workers() -> int:
-    return max(1, min(MAX_WORKERS, (os.cpu_count() or 2) // 2))
-
-
 def export_animations(
     animations: Sequence[Path],
-    options: Options,
+    target: Path,
     models_dir: Path,
     custom: CustomKeypoints | None = None,
     sets: Mapping[str, KeypointSet] | None = None,
@@ -626,7 +576,6 @@ def export_animations(
     log which animations these are. Raises ``OSError`` when the target cannot be created and
     ``ExportIndexError`` when its index cannot be added to.
     """
-    target = Path(options.target)
     index = ExportIndex(target)
     target.mkdir(parents=True, exist_ok=True)
     started = datetime.now().astimezone()
@@ -687,9 +636,10 @@ def export_animations(
             for number, animation in enumerate(animations):
                 if must_stop():
                     break
-                add(number, _export(animation, options, library))
+                add(number, _export(animation, target, library))
         else:
-            _share(animations, options, (models_dir, custom), workers, add, must_stop)
+            work, start_args = partial(_export_in_worker, target=target), (models_dir, custom)
+            share(animations, work, _start_worker, start_args, workers, add, must_stop)
     except BrokenProcessPool:
         summary.problem = "A process of the export ended unexpectedly"
     finally:
@@ -698,7 +648,7 @@ def export_animations(
         summary.much_filled = _in_order(much_filled, summary.much_filled)
         for name, write in (
             (index.path.name, write_index),
-            (LOG_FILE, lambda: _write_log(options, title, started, summary, len(animations))),
+            (LOG_FILE, lambda: _write_log(target, title, started, summary, len(animations))),
         ):
             try:
                 write()
@@ -751,47 +701,14 @@ def _export_models(
     return ""
 
 
-def _share(
-    animations: Sequence[Path],
-    options: Options,
-    worker_args: tuple[Path, CustomKeypoints],
-    workers: int,
-    add: Callable[[int, _Outcome], None],
-    must_stop: IsCancelled,
-) -> None:
-    """Export in ``workers`` processes; only a few animations wait in the queue."""
-    # Not forked: the application has threads. The same on every system.
-    context = multiprocessing.get_context("spawn")
-    waiting = iter(enumerate(animations))
-    running: dict[Future[_Outcome], int] = {}
-    with ProcessPoolExecutor(workers, context, _start_worker, worker_args) as pool:
-        while True:
-            if must_stop():
-                for future in [f for f in running if f.cancel()]:
-                    del running[future]
-            else:
-                while len(running) < 2 * workers:
-                    number, animation = next(waiting, (-1, None))
-                    if animation is None:
-                        break
-                    running[pool.submit(_export_in_worker, animation, options)] = number
-            if not running:
-                return
-            finished, _others = wait(running, timeout=0.2, return_when=FIRST_COMPLETED)
-            for future in finished:
-                add(running.pop(future), future.result())
-
-
-def _write_log(
-    options: Options, title: str, started: datetime, summary: Summary, total: int
-) -> None:
+def _write_log(target: Path, title: str, started: datetime, summary: Summary, total: int) -> None:
     """Add what an export did to the log in the target folder."""
     state = f"stopped after {summary.done} of {total}" if summary.stopped else f"{total}"
     lines = [
         f"{started.isoformat(timespec='seconds')} Export: {state} animations",
         *([title] if title else []),
-        f"{PHOTO_FILE}: {options.photo}, {DEPTH_FILE}: {options.depth}, "
-        f"{MASK_FILE}: {options.mask}",
+        f"{PHOTO_FILE}: {PHOTO_QUALITY}, {DEPTH_FILE}: {DEPTH_QUALITY}, "
+        f"{MASK_FILE}: {MASK_QUALITY}",
         *([summary.problem] if summary.problem else []),
         *([summary.viewer_problem] if summary.viewer_problem else []),
         f"Exported: {summary.exported}",
@@ -801,5 +718,5 @@ def _write_log(
         *([f"Photos filled up to the whole size: {summary.filled}"] if summary.filled else []),
         *(f"  {name}: {what}" for name, what in summary.much_filled),
     ]
-    with (Path(options.target) / LOG_FILE).open("a", encoding="utf-8") as log:
+    with (target / LOG_FILE).open("a", encoding="utf-8") as log:
         log.write("\n".join(lines) + "\n\n")

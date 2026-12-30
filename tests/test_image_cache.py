@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import numpy as np
 from PySide6.QtCore import QSize
 
-from ai_mod_painter.core.image_cache import ImageCache
+from ai_mod_painter.core import jxl
+from ai_mod_painter.core.image_cache import ImageCache, decode
 from tests.conftest import make_image
 
 
@@ -50,3 +52,27 @@ def test_request_replaces_the_queue(qtbot, tmp_path):
     qtbot.wait(100)
     assert set(loaded) == {paths[0], paths[6], paths[7]}
     cache.shutdown()
+
+
+def test_a_jpeg_xl_image_is_like_the_png_one(qapp, tmp_path):
+    colors = {(1, 0): (10, 20, 30, 255), (2, 1): (200, 0, 7, 128), (0, 1): (9, 9, 9, 0)}
+    png = decode(make_image(tmp_path / "a.png", (3, 2), (1, 2, 3, 255), colors))
+    pixels = np.full((2, 3, 4), (1, 2, 3, 255), np.uint8)
+    for (x, y), color in colors.items():
+        pixels[y, x] = color
+    path = tmp_path / "a.JXL"
+    path.write_bytes(jxl.encode(pixels, None))
+    assert ImageCache().size_of(path) == QSize(3, 2)
+    image = decode(path)
+    assert image.format() == png.format() and image == png
+    path.write_bytes(jxl.encode(pixels[..., 0], None))  # gray
+    assert decode(path).pixelColor(1, 0).getRgb() == (10, 10, 10, 255)
+
+
+def test_a_broken_jpeg_xl_image_is_no_image(qapp, tmp_path):
+    path = tmp_path / "a.jxl"
+    for data in (b"", b"no image", jxl.encode(np.zeros((9, 9, 3), np.uint8), None)[:12]):
+        path.write_bytes(data)
+        assert decode(path).isNull()
+    assert decode(tmp_path / "missing.jxl").isNull()
+    assert not ImageCache().size_of(tmp_path / "missing.jxl").isValid()
