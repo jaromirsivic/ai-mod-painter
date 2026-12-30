@@ -384,7 +384,11 @@ def test_the_entry_of_a_folder(root, models, options):
         "output_size_px": list(SIZE),
         "focus_rectangle": [2, 4, 20, 12],
         "airport": "LOWI",
-        "camera": {"location": [0.0, 0.0, 0.0], "rotation": [0.0, 0.0, 0.0]},
+        "camera": {
+            "location": [0.0, 0.0, 0.0],
+            "rotation": [0.0, 0.0, 0.0],
+            "fov_deg": [112.959, 80.704],
+        },
         "weather": {"visibility_km": None, "sampled_local_time": "2020-02-10T09:30+01:00"},
         "controls": {
             "Sun_azimuth_deg": None,

@@ -20,6 +20,7 @@ from ai_mod_painter.core.keypoints import (
     aircraft_distances,
     animation_models,
     euler_xyz,
+    field_of_view,
     image_points,
     invert,
     multiply,
@@ -1150,6 +1151,14 @@ def test_the_angles_give_the_matrix_back():
     assert euler_xyz(matrix(0.3, -1.2, 3.0)) == (0.3, -1.2, 3.0)
 
 
+def test_the_field_of_view_is_that_of_the_whole_image():
+    def fov(x, y):
+        return field_of_view(((x, 0, 0, 0), (0, y, 0, 0), (0, 0, -1, 0), (0, 0, -1, 0)))
+
+    assert fov(1, 3**0.5) == (90.0, 60.0)
+    assert fov(1.3673554865089186, 2.429562564763987) == (72.359, 44.744)  # FOV_deg 72.3589 there
+
+
 def test_the_facts_of_a_scene_are_from_the_centre_of_the_airport(tmp_path):
     turned = [[0, -1, 0, 100.12345], [1, 0, 0, -20], [0, 0, 1, 700], [0, 0, 0, 1]]
     data = {
@@ -1175,6 +1184,7 @@ def test_the_facts_of_a_scene_are_from_the_centre_of_the_airport(tmp_path):
     assert facts.airport == "LKPR"
     assert facts.camera_location == (100.123, -20.0, 700.0)
     assert facts.camera_rotation == (0.0, 0.0, 1.5708)
+    assert facts.camera_fov == field_of_view(PROJECTION)
     assert facts.weather == {
         "visibility_km": 82.646,
         "sampled_local_time": "2020-08-12T17:08+02:00",

@@ -6,9 +6,10 @@
      "folders": [{"path": "./data/<folder>", "original_folder_name": "<animation>", ...}, ...]}
 
 ``folder_entry`` makes one of the ``folders``. The names in it are those of ``scene.json`` where it
-has the value; only ``location`` and ``rotation`` of the camera are other values than there (see
-``keypoints.scene_facts``). A folder is known by its ``original_folder_name``, so its entry is
-found again even when the folders themselves are named otherwise one day.
+has the value; only ``location`` and ``rotation`` of the camera are other values than there, and its
+``fov_deg`` comes from the projection matrix (see ``keypoints.scene_facts``). A folder is known by
+its ``original_folder_name``, so its entry is found again even when the folders themselves are named
+otherwise one day.
 
 ``ExportIndex`` reads the file, replaces or adds entries and writes it whole, one folder per line.
 Everything else in the file stays as it is. A file that is no such index is never overwritten.
@@ -63,6 +64,7 @@ def folder_entry(
         "camera": {
             "location": list(facts.camera_location),
             "rotation": list(facts.camera_rotation),
+            "fov_deg": list(facts.camera_fov),
         },
         "weather": facts.weather,
         "controls": facts.controls,

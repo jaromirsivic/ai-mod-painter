@@ -628,7 +628,8 @@ It has one line for every folder. Here it is with more of them:
       "airport": "LKPR",
       "camera": {
         "location": [-4904.021, 3051.057, 774.343],
-        "rotation": [1.05972, 0.05745, -2.35807]
+        "rotation": [1.05972, 0.05745, -2.35807],
+        "fov_deg": [72.359, 44.744]
       },
       "weather": {"visibility_km": 82.646, "sampled_local_time": "2020-08-12T17:08+02:00"},
       "controls": {
@@ -661,6 +662,9 @@ It has one line for every folder. Here it is with more of them:
 - `location` is in metres from the centre of the airport: east, north and above the sea. `rotation` is
   in radians, around X, then Y, then Z. For the camera both come from its matrix `position` in
   `scene.json`, whose own `location` and `rotation` are relative to the camera's parent.
+- `fov_deg` is the field of view of the camera in degrees, horizontal and vertical, across the whole
+  image. It comes from the `projection_matrix`; the first number is `FOV_deg` of the `controls` in
+  `scene.json`.
 - `aircraft` lists those **seen in the image**, the main one first, then by their distance.
   `rectangle` is around the visible pixels of one, `focus_rectangle` around those of all: left, top,
   right, bottom, the last two just outside. Without any it is `null`.

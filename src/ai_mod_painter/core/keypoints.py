@@ -458,6 +458,8 @@ class WorldFacts:
     airport: str | None
     camera_location: tuple[float, ...]
     camera_rotation: tuple[float, ...]
+    camera_fov: tuple[float, float]
+    """Degrees across the whole width and the whole height of the image."""
     weather: dict[str, object]
     controls: dict[str, object]
     aircraft: list[AircraftFacts]
@@ -488,6 +490,7 @@ def scene_facts(data: dict, scene: Scene, library: KeypointLibrary | None) -> Wo
         airport=str(airport) if airport else None,
         camera_location=_place(scene.camera),
         camera_rotation=euler_xyz(scene.camera),
+        camera_fov=field_of_view(scene.projection),
         weather=_some(data.get("weather"), WEATHER_FACTS),
         controls=_some(data.get("controls"), CONTROL_FACTS),
         aircraft=aircraft,
@@ -513,6 +516,15 @@ def euler_xyz(matrix: Matrix) -> tuple[float, ...]:
     else:  # straight up or down, X and Z turn around the same axis
         x, z = math.atan2(-m[1][2], m[1][1]), 0.0
     return tuple(round(angle, 5) + 0.0 for angle in (x, math.atan2(-m[2][0], flat), z))
+
+
+def field_of_view(projection: Matrix) -> tuple[float, float]:
+    """The horizontal and the vertical angle in degrees that a projection matrix shows."""
+    width, height = (
+        round(math.degrees(2 * math.atan2(1, abs(scale))), 3)
+        for scale in (projection[0][0], projection[1][1])
+    )
+    return width, height
 
 
 def scene_mtime(frame_folder: Path) -> int | None:
