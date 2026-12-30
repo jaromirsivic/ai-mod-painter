@@ -42,9 +42,10 @@ The projection matrix has ``w = z`` in camera space, which is negative in front 
 camera, so image points are ``clip.xyz / -w``. Points behind the camera are left out. Points
 beside the image are kept and marked, and every aircraft gets the smallest upright rectangle
 around its points, which knows whether all of them are inside the image. A polygon made of
-keypoints (``project_polygons``) is cut at the camera plane, as its lines may go behind it. A tic
-tac (``project_tic_tacs``) is the outline around two spheres, which are not drawn themselves then.
-Every polygon, tic tac and sphere has a ``distance``: metres from the camera to the mean of its
+keypoints (``project_polygons``) is cut at the camera plane, as its lines may go behind it. A
+TicTac (``project_tic_tacs``) is the outline around two spheres, which are not drawn themselves
+then.
+Every polygon, TicTac and sphere has a ``distance``: metres from the camera to the mean of its
 points, so that the farthest can be drawn first. A change by hand has no depth and does not count.
 
 Points changed by hand (``manual_keypoints.py``) can be passed to both: they lie where the user
@@ -54,7 +55,7 @@ at the other end of the engine moves by as much; both keep their size. The sizes
 the zoom to an aircraft and the mask do without them.
 
 The points the user added to a model (``custom_keypoints.py``) are drawn with its own ones, also in
-polygons and tic tacs, but count for nothing else: not for the rectangles, sizes and distances.
+polygons and TicTacs, but count for nothing else: not for the rectangles, sizes and distances.
 They cannot be changed by hand in the image. One on the surface moves with the wing: by as much as
 the nearest triangle of the surface.
 Nothing here needs Qt.
@@ -207,14 +208,14 @@ class Label:
 
 @dataclass(frozen=True)
 class Area:
-    """A polygon or tic tac of one aircraft in the image; what lies behind the camera is cut off."""
+    """A polygon or TicTac of one aircraft in the image; what lies behind the camera is cut off."""
 
     corners: list[Point]
     """The corners to fill, empty when only a line is left."""
     lines: list[list[Point]]
     """The lines between its points; one that ends where it starts is closed."""
     distance: float
-    """Metres from the camera to the mean of its points (for a tic tac, of the two centres)."""
+    """Metres from the camera to the mean of its points (for a TicTac, of the two centres)."""
 
 
 @dataclass(frozen=True)
@@ -1218,7 +1219,7 @@ def project(
     of ``dots`` and ``spheres``; the boxes still go around all points. The names in ``pinned``
     (the points of the polygons) are drawn as dots even so, a sphere as a dot at its centre.
     ``manual`` are the points changed by hand, in pixels of the same image; one behind the
-    camera stays left out. ``joined`` are the spheres ``project_tic_tacs`` found in a tic tac:
+    camera stays left out. ``joined`` are the spheres ``project_tic_tacs`` found in a TicTac:
     they are left out of ``spheres``, but keep their name.
     """
     result = Projection()
@@ -1418,7 +1419,7 @@ def project_tic_tacs(
     tic_tacs: Sequence[Sequence[str]],
     manual: Mapping[Key, ManualPoint] | None = None,
 ) -> tuple[list[list[Area]], frozenset[tuple[int, str]]]:
-    """For every tic tac (names of two spheres) its area on each aircraft, and the spheres in them.
+    """For every TicTac (names of two spheres) its area on each aircraft, and the spheres in them.
 
     The outline goes around both spheres and is exact in perspective. An aircraft that lacks one
     of the spheres, or has one that reaches behind the camera, has no area and keeps both spheres:

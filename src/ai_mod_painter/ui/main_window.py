@@ -7,7 +7,7 @@ Show Keypoints and Show rectangle, each on its own, draw the scene of the keypoi
 frame over the image shown. The slider follows every newly shown frame; dragging it alone
 changes only them. The names unticked in the dialog of the … button (``keypoints_dialog.py``)
 are not drawn; they are saved at every change and hold for every aircraft. So are the polygons
-made there; Show Keypoints draws them too, with their points as dots, ticked or not. A tic tac made
+made there; Show Keypoints draws them too, with their points as dots, ticked or not. A TicTac made
 there is drawn instead of its two spheres. All of it can be saved there under names
 (``core/keypoint_sets.py``).
 
@@ -1378,9 +1378,9 @@ class MainWindow(QMainWindow):
         self._update_keypoints()
 
     def _update_keypoints(self) -> None:
-        """Draw the keypoints, polygons, tic tacs and rectangles of the keypoint slider's frame.
+        """Draw the keypoints, polygons, TicTacs and rectangles of the keypoint slider's frame.
 
-        The polygons, tic tacs and spheres of all aircraft are drawn from the farthest to the
+        The polygons, TicTacs and spheres of all aircraft are drawn from the farthest to the
         nearest. Problems go to the status line. In Cycle the keypoints are made in every phase.
         """
         message = ""

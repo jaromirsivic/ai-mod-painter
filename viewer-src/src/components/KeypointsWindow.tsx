@@ -1,5 +1,5 @@
 /**
- * The window of the … button: which keypoints are drawn, and the polygons and tic tacs of them.
+ * The window of the … button: which keypoints are drawn, and the polygons and TicTacs of them.
  *
  * Every change shows in the image at once. See `ui/keypoints_dialog.py`.
  */
@@ -61,7 +61,7 @@ export function KeypointsWindow(props: Props) {
   const points = shape ? namesOf(shape) : [];
   const unticked = new Set(value.unticked);
 
-  /** Whether the chosen aircraft has it and a chosen tic tac can take it. */
+  /** Whether the chosen aircraft has it and a chosen TicTac can take it. */
   const canUse = (name: string) =>
     (!shape || !isTicTac(shape) || spheres.has(name)) &&
     (model === null || (models[model]?.includes(name) ?? false));
@@ -185,8 +185,8 @@ export function KeypointsWindow(props: Props) {
           </Stack>
 
           <Stack gap="xs" flex={1} miw={0}>
-            <Text size="sm">Polygons and tic tacs</Text>
-            <div className={classes.items} role="listbox" aria-label="Polygons and tic tacs">
+            <Text size="sm">Polygons and TicTacs</Text>
+            <div className={classes.items} role="listbox" aria-label="Polygons and TicTacs">
               {shapes.map((one, i) => (
                 <UnstyledButton
                   // The order is their only identity.
@@ -214,7 +214,7 @@ export function KeypointsWindow(props: Props) {
                 </Menu.Target>
                 <Menu.Dropdown>
                   <Menu.Item onClick={() => start("polygon")}>Polygon</Menu.Item>
-                  <Menu.Item onClick={() => start("tictac")}>Tic tac</Menu.Item>
+                  <Menu.Item onClick={() => start("tictac")}>TicTac</Menu.Item>
                 </Menu.Dropdown>
               </Menu>
               <Button

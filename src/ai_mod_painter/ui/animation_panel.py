@@ -27,7 +27,7 @@ row stays when its new tags no longer fit.
 The models folder (the aircraft models with their keypoint files) has its own path box
 and **…** button. Show Keypoints is a toggle (off at every start): while it is on, the
 main window draws the keypoints of the aircraft in the frame. The **…** next to it asks for
-the dialog that picks which ones and makes polygons and tic tacs
+the dialog that picks which ones and makes polygons and TicTacs
 of them (``keypoints_dialog.py``), the **+** before it for the one that adds points to a model
 (``custom_keypoints_dialog.py``). Show rectangle above it is a toggle of its own (off at every
 start too): a rectangle around the keypoints of each aircraft, with or without the keypoints
@@ -436,7 +436,7 @@ class AnimationPanel(QWidget):
         self.add_keypoints_button.clicked.connect(self.add_keypoints_clicked)
         self.select_keypoints_button = QPushButton("…")
         self.select_keypoints_button.setToolTip(
-            "Choose which keypoints are drawn and make polygons and tic tacs of them"
+            "Choose which keypoints are drawn and make polygons and TicTacs of them"
         )
         self.select_keypoints_button.setFixedWidth(50)
         self.select_keypoints_button.clicked.connect(self.select_keypoints_clicked)

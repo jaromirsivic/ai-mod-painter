@@ -102,7 +102,7 @@ export function GeneralCard(props: Props) {
           size={36}
           variant="default"
           aria-label="Select keypoints"
-          title="Select keypoints, polygons and tic tacs"
+          title="Select keypoints, polygons and TicTacs"
           onClick={onSelect}
         >
           <Icon name="more" />
@@ -112,8 +112,8 @@ export function GeneralCard(props: Props) {
       <Divider />
       <Text size="xs" c={isLost ? "orange" : "dimmed"}>
         {isLost
-          ? "This browser does not let the page save: your keypoints, polygons and tic tacs last until you close it."
-          : "Your keypoints, polygons and tic tacs are saved in this browser only, never in the dataset."}
+          ? "This browser does not let the page save: your keypoints, polygons and TicTacs last until you close it."
+          : "Your keypoints, polygons and TicTacs are saved in this browser only, never in the dataset."}
       </Text>
       <Button variant="default" size="xs" disabled={!canForget} onClick={onForget}>
         Forget all…

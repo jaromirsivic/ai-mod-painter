@@ -14,7 +14,7 @@ unless ``set_custom_blinking`` stops them. A box (Show rectangle) is green when 
 aircraft are inside the image, otherwise yellow. What lies beside the image shows when it is
 zoomed out.
 
-The polygons and tic tacs made of keypoints have their own colors. They and the spheres lie under
+The polygons and TicTacs made of keypoints have their own colors. They and the spheres lie under
 the boxes and points and come as one list, which is drawn in its order, each with its area and its
 lines before the next one: the owner puts the farthest first. While the mouse is near keypoints, a
 tooltip lists the names of all of them, each with the type of its aircraft and whether it is
@@ -105,7 +105,7 @@ NAME_ROWS = 20
 
 
 class Polygon(NamedTuple):
-    """A polygon or tic tac of one aircraft to draw, with the colors of its lines and its area."""
+    """A polygon or TicTac of one aircraft to draw, with the colors of its lines and its area."""
 
     area: Area
     line: QColor

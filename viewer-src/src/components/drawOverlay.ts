@@ -1,4 +1,4 @@
-/** Draws the keypoints, spheres, polygons, tic tacs and rectangles over the image. */
+/** Draws the keypoints, spheres, polygons, TicTacs and rectangles over the image. */
 
 import type { FolderData } from "../data/dataset";
 import { clipLine, clipPolygon, isClosed, type Side } from "../geometry/clipping";

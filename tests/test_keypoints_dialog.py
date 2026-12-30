@@ -130,7 +130,7 @@ def test_a_new_one_can_be_named_at_once(qtbot, make_mixed):
     dialog.activateWindow()
     dialog.new_tic_tac_action.trigger()
     assert dialog.focusWidget() is dialog.title_edit
-    assert dialog.title_edit.placeholderText() == "Tic tac 1"
+    assert dialog.title_edit.placeholderText() == "TicTac 1"
     qtbot.keyClicks(dialog.title_edit, " Left engine ")
     assert dialog.title_edit.text() == " Left engine "  # the spaces are not lost while typing
     assert dialog.polygons()[0].title == "Left engine" == dialog.reports[-1][0].title
@@ -339,7 +339,7 @@ def test_keypoints_are_saved_replaced_and_deleted(make_saved, answers):
     assert all("“wings”" in text for text in answers.asked) and len(answers.asked) == 4
 
 
-# --- tic tacs, icons and aircraft -------------------------------------------------------------
+# --- TicTacs, icons and aircraft --------------------------------------------------------------
 
 MIXED = ["NOSE", "FRONT", "WING", "BACK", "THIRD"]
 SPHERES = {"FRONT", "BACK", "THIRD"}
@@ -413,7 +413,7 @@ def test_a_new_tic_tac_takes_exactly_two_spheres(make_mixed):
     assert "BACK" in enabled(dialog.add_buttons) and "FRONT" not in enabled(dialog.add_buttons)
     dialog.add_buttons[3].click()
     assert dialog.polygons()[0].spheres == ("FRONT", "BACK") and len(dialog.reports) == 3
-    assert dialog.polygon_list.item(0).text() == "Tic tac 1  (2 spheres)"
+    assert dialog.polygon_list.item(0).text() == "TicTac 1  (2 spheres)"
     assert not {"FRONT", "BACK", "THIRD"} & set(enabled(dialog.add_buttons))
     assert not dialog.up_button.isEnabled() and not dialog.down_button.isEnabled()
     dialog.remove_button.click()
@@ -438,7 +438,7 @@ def test_all_and_none_leave_the_points_disabled_by_a_tic_tac(make_mixed):
 def test_a_click_on_the_chosen_row_enables_all_names_again(qtbot, make_mixed):
     dialog = make_mixed(ENGINE, KeypointPolygon(("NOSE",), "#FF000000", "#FF000000"), ENGINE)
     texts = [dialog.polygon_list.item(i).text().split("  ")[0] for i in range(3)]
-    assert texts == ["Tic tac 1", "Polygon 1", "Tic tac 2"]
+    assert texts == ["TicTac 1", "Polygon 1", "TicTac 2"]
     assert enabled(dialog.boxes) == ["FRONT", "BACK", "THIRD"]
     press(qtbot, dialog, 0)
     assert dialog.polygon_list.currentRow() == -1 and enabled(dialog.boxes) == MIXED

@@ -150,7 +150,7 @@ function Viewer({ index: { folders }, models, hasJxl }: ViewerProps) {
   const problems = [...(hasJxl ? [] : [NO_JXL]), ...(folder?.problems ?? [])];
   const forgetAll = async () => {
     const question =
-      "Delete all custom keypoints, polygons, tic tacs, ticks and saved sets kept in this browser? The dataset does not change.";
+      "Delete all custom keypoints, polygons, TicTacs, ticks and saved sets kept in this browser? The dataset does not change.";
     if (await ask.confirm("Forget all", question, "Forget all")) forget();
   };
 

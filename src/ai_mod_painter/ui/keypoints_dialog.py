@@ -1,16 +1,16 @@
-"""Which keypoints Show Keypoints draws, and the polygons and tic tacs made of them.
+"""Which keypoints Show Keypoints draws, and the polygons and TicTacs made of them.
 
 On the left a checkbox per keypoint name, an icon that tells a point from a sphere, and a **+**
-that adds it to the polygon or tic tac chosen on the right. A tic tac takes two spheres, so the
+that adds it to the polygon or TicTac chosen on the right. A TicTac takes two spheres, so the
 points are disabled while one is chosen; a click on the chosen row chooses none and enables them.
 The aircraft above the names disables those it does not have: it is neither saved nor reported.
-A polygon or tic tac can be given a name; the list numbers those without one.
+A polygon or TicTac can be given a name; the list numbers those without one.
 There is no OK: every change is reported at once with ``unticked_changed`` or
 ``polygons_changed``, so the picture behind the dialog follows, also while a color is being
 picked. The dialog does not block the main window: the names of the points can be read in the
 picture meanwhile. It knows the names, spheres and aircraft only from its caller.
 
-The row on top saves the ticks, polygons and tic tacs under a name (``saved_row.py``). Choosing a
+The row on top saves the ticks, polygons and TicTacs under a name (``saved_row.py``). Choosing a
 name shows them at once, but asks first when that would lose something not saved under any name.
 """
 
@@ -266,11 +266,11 @@ class KeypointsDialog(QDialog):
         self.polygon_list.setIconSize(SWATCH)
         self.polygon_list.currentRowChanged.connect(lambda _row: self._show_points(0))
         self.new_button = QPushButton("New")
-        self.new_button.setToolTip("Start another polygon or tic tac")
+        self.new_button.setToolTip("Start another polygon or TicTac")
         self.new_button.setAutoDefault(False)
         menu = QMenu(self.new_button)
         self.new_polygon_action = menu.addAction("Polygon", lambda: self._new(new_polygon))
-        self.new_tic_tac_action = menu.addAction("Tic tac", lambda: self._new(new_tic_tac))
+        self.new_tic_tac_action = menu.addAction("TicTac", lambda: self._new(new_tic_tac))
         self.new_button.setMenu(menu)
         self.delete_button = self._button("Delete", "Delete the chosen one", self._delete)
         self.title_edit = QLineEdit()
@@ -297,7 +297,7 @@ class KeypointsDialog(QDialog):
             button.setIconSize(SWATCH)
 
         layout = QVBoxLayout()
-        layout.addWidget(QLabel("Polygons and tic tacs"))
+        layout.addWidget(QLabel("Polygons and TicTacs"))
         layout.addWidget(self.polygon_list, 2)
         layout.addLayout(_row(self.new_button, self.delete_button))
         title_row = QHBoxLayout()
@@ -320,7 +320,7 @@ class KeypointsDialog(QDialog):
         current = self.chosen_set()
         if current != KeypointSet() and not self.saved_row.is_saved(current):
             question = (
-                "The current ticks, polygons and tic tacs are not saved under a name. Replace them?"
+                "The current ticks, polygons and TicTacs are not saved under a name. Replace them?"
             )
             answer = QMessageBox.question(self, "Keypoints", question)
             if answer != QMessageBox.StandardButton.Yes:
@@ -355,7 +355,7 @@ class KeypointsDialog(QDialog):
             self._report()
 
     def _can_use(self, name: str) -> bool:
-        """Whether the aircraft chosen above the names has it and a chosen tic tac can take it."""
+        """Whether the aircraft chosen above the names has it and a chosen TicTac can take it."""
         if isinstance(self._chosen(), TicTac) and name not in self._spheres:
             return False
         index = self.aircraft_combo.currentIndex()
@@ -368,7 +368,7 @@ class KeypointsDialog(QDialog):
     # --- polygons ----------------------------------------------------------------------
 
     def polygons(self) -> tuple[Shape, ...]:
-        """The polygons and tic tacs."""
+        """The polygons and TicTacs."""
         return tuple(self._polygons)
 
     def _report_polygons(self) -> None:
@@ -454,10 +454,10 @@ class KeypointsDialog(QDialog):
         self._show_points(point)
 
     def _numbered(self, row: int) -> str:
-        """What a polygon or tic tac without a name is called: its kind and number."""
+        """What a polygon or TicTac without a name is called: its kind and number."""
         kind = type(self._polygons[row])
         number = sum(isinstance(polygon, kind) for polygon in self._polygons[: row + 1])
-        return f"{'Tic tac' if kind is TicTac else 'Polygon'} {number}"
+        return f"{'TicTac' if kind is TicTac else 'Polygon'} {number}"
 
     def _show_title(self) -> None:
         polygon = self._chosen()

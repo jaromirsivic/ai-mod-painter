@@ -789,11 +789,11 @@ def test_a_polygon_follows_the_changed_points(models):
     assert len(cut.corners) == 4 and cut.corners[3] == cut_before.corners[3]
 
 
-# --- tic tacs -------------------------------------------------------------------------------
+# --- TicTacs --------------------------------------------------------------------------------
 
 
 def tic_tac(models, *spheres, at=(0, 0, -50), manual=None):
-    """The area of a tic tac of the first two spheres and the projection without them."""
+    """The area of a TicTac of the first two spheres and the projection without them."""
     models("jet", [sample(0.0, ("NOSE", 0, 0, 0, 0), *spheres)])
     library, scene = KeypointLibrary(models.folder), scene_of(plane(at=at))
     names = [[sphere[0] for sphere in spheres[:2]]]

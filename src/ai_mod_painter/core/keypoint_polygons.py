@@ -1,11 +1,11 @@
-"""The polygons and tic tacs made of keypoints in the Keypoints dialog, and how they are saved.
+"""The polygons and TicTacs made of keypoints in the Keypoints dialog, and how they are saved.
 
 A polygon is a list of keypoint names, joined in this order and from the last one back to the
-first, with the colors of its line and its area as ``#AARRGGBB``. A tic tac is the outline around
+first, with the colors of its line and its area as ``#AARRGGBB``. A TicTac is the outline around
 two spheres, with the same colors; until it has both it is saved, but not drawn. Either can have a
 title, the name the user gave it. Both hold for every aircraft; ``project_polygons`` and
 ``project_tic_tacs`` in ``keypoints.py`` find them in the image. They are saved together, in the
-order of the dialog, as one JSON text, where a tic tac has ``spheres`` instead of ``points``.
+order of the dialog, as one JSON text, where a TicTac has ``spheres`` instead of ``points``.
 Nothing here needs Qt.
 """
 
@@ -71,7 +71,7 @@ def new_polygon(others: Sequence[Shape]) -> KeypointPolygon:
 
 
 def new_tic_tac(others: Sequence[Shape]) -> TicTac:
-    """A tic tac without spheres, in the first color no other line has."""
+    """A TicTac without spheres, in the first color no other line has."""
     return TicTac((), *_new_colors(others))
 
 
@@ -83,7 +83,7 @@ def _new_colors(others: Sequence[Shape]) -> tuple[str, str]:
 
 
 def polygon_names(shapes: Iterable[Shape]) -> frozenset[str]:
-    """The names of all keypoints used in the polygons, without those of the tic tacs."""
+    """The names of all keypoints used in the polygons, without those of the TicTacs."""
     polygons = (shape for shape in shapes if isinstance(shape, KeypointPolygon))
     return frozenset(name for polygon in polygons for name in polygon.points)
 
@@ -98,7 +98,7 @@ def dump_polygons(polygons: Iterable[Shape]) -> str:
 
 
 def load_polygons(text: str) -> tuple[Shape, ...]:
-    """The saved polygons and tic tacs; an entry that cannot be used is left out."""
+    """The saved polygons and TicTacs; an entry that cannot be used is left out."""
     try:
         return read_polygons(json.loads(text))
     except ValueError:

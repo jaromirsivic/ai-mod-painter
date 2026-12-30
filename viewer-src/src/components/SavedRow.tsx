@@ -20,7 +20,7 @@ export function SavedRow({ sets, current, onChoose, onSets }: Props) {
   const choose = async (wanted: string | null) => {
     if (wanted === null || wanted === name) return;
     const question =
-      "The current ticks, polygons and tic tacs are not saved under a name. Replace them?";
+      "The current ticks, polygons and TicTacs are not saved under a name. Replace them?";
     const isLost = name === null && !sameSet(current, EMPTY_SET);
     if (!isLost || (await ask.confirm("Keypoints", question, "Replace"))) onChoose(sets[wanted]);
   };

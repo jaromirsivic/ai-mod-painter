@@ -1,5 +1,5 @@
 /**
- * What is drawn over the image: dots, spheres, polygons and tic tacs, and the names of the points.
+ * What is drawn over the image: dots, spheres, polygons and TicTacs, and the names of the points.
  *
  * It gives the same as `project`, `project_polygons` and `project_tic_tacs` in `core/keypoints.py`
  * and `_update_keypoints` in `ui/main_window.py`, with one difference: where a point of the

@@ -95,11 +95,11 @@ Stav: **schválený a hotový 2026-12-28**.
 ### 3. Vlastní body v obrázku
 
 - **Kde:** `core/keypoints.py` (`KeypointLibrary`, `project`, `project_polygons`, `project_tic_tacs`).
-- **Co:** vlastní body se přidají k bodům modelu. Fungují pak samy v okně **…** (zaškrtnutí, polygony, tic tacy),
+- **Co:** vlastní body se přidají k bodům modelu. Fungují pak samy v okně **…** (zaškrtnutí, polygony, TicTacy),
   v barvách viditelnosti a v popiscích.
 - **Myší v obrázku se posunout nedají.** Ruční posun se ukládá do `keypoints2d-manual.json`, takže by po novém spuštění
   posunul jiný bod se stejným jménem. Poloha se mění v okně **+**.
-- Odškrtnutí vlastního bodu v okně **…** se také neuloží. Polygon nebo tic tac s vlastním bodem se uloží jako dnes, ale
+- Odškrtnutí vlastního bodu v okně **…** se také neuloží. Polygon nebo TicTac s vlastním bodem se uloží jako dnes, ale
   po novém spuštění se tento bod vynechá, dokud nevznikne jiný se stejným jménem.
 - Bod přidaný **na letadlo** se posouvá s ohybem křídla. Bod přidaný **do prostoru** zůstane přesně tam, kde jsi řekl.
 - **Nepočítají se** do Show rectangle, filtru, Auto Approve, masky, vzdáleností ani F1 až F6. Jinak by jeden bod

@@ -55,7 +55,7 @@ command.
 
 | Where | What |
 |---|---|
-| Left panel | A path box and a **…** button to choose the folder. Animations are listed 100 per page, with **‹ ›** to change pages; the page number between them is a field: type a page and press Enter to jump there (Esc puts the current page back). Rows are gray; the **thumbs-up** near the end of a row approves the animation (green row, `ai-mod-config.json` is written; click again to take it back), the **trash**, the last icon, marks it for deletion (red row, stored in the same file, nothing is deleted yet). Left of them stand the **tags** of the image, when it has any (see [Tags](#tags)), and left of those a filled **K** when a keypoint was changed by hand in any of its frames (see [Changing keypoints by hand](#changing-keypoints-by-hand)). The last one wins: marking an approved row takes the approval back, approving a marked row removes the mark. An animation that loses its approval or gets a mark also loses its prompt in the queue (see [Prompt queue](#prompt-queue)). **Reload** lists the folder again and goes to page 1. **Auto Approve** approves the gray animations whose aircraft are well inside the image and marks the others for deletion, after showing how many (see [Auto Approve](#auto-approve)). **Delete Selected** asks once more and then deletes the marked animation folders **permanently** (no Recycle Bin). It is off until the marks of all pages are read, which takes some seconds in a folder with thousands of animations. Below them, a second path box with **…** holds the folder with the aircraft models (remembered), and **Show Keypoints** draws the keypoints of the aircraft in the frame and lets you change them (**↺** next to it takes the changes back, the **+** adds [keypoints of your own](#custom-keypoints), the **…** picks which ones are drawn and makes polygons and tic tacs of them), and **Show rectangle** a rectangle around each aircraft (see [Keypoints](#keypoints)). **Filter** picks which animations are listed (see [Filter](#filter)). |
+| Left panel | A path box and a **…** button to choose the folder. Animations are listed 100 per page, with **‹ ›** to change pages; the page number between them is a field: type a page and press Enter to jump there (Esc puts the current page back). Rows are gray; the **thumbs-up** near the end of a row approves the animation (green row, `ai-mod-config.json` is written; click again to take it back), the **trash**, the last icon, marks it for deletion (red row, stored in the same file, nothing is deleted yet). Left of them stand the **tags** of the image, when it has any (see [Tags](#tags)), and left of those a filled **K** when a keypoint was changed by hand in any of its frames (see [Changing keypoints by hand](#changing-keypoints-by-hand)). The last one wins: marking an approved row takes the approval back, approving a marked row removes the mark. An animation that loses its approval or gets a mark also loses its prompt in the queue (see [Prompt queue](#prompt-queue)). **Reload** lists the folder again and goes to page 1. **Auto Approve** approves the gray animations whose aircraft are well inside the image and marks the others for deletion, after showing how many (see [Auto Approve](#auto-approve)). **Delete Selected** asks once more and then deletes the marked animation folders **permanently** (no Recycle Bin). It is off until the marks of all pages are read, which takes some seconds in a folder with thousands of animations. Below them, a second path box with **…** holds the folder with the aircraft models (remembered), and **Show Keypoints** draws the keypoints of the aircraft in the frame and lets you change them (**↺** next to it takes the changes back, the **+** adds [keypoints of your own](#custom-keypoints), the **…** picks which ones are drawn and makes polygons and TicTacs of them), and **Show rectangle** a rectangle around each aircraft (see [Keypoints](#keypoints)). **Filter** picks which animations are listed (see [Filter](#filter)). |
 | Bar above the image | **◧ / ◨** show or hide the side panels. **▶ / ■** plays the frames in a loop at 10 fps until Stop. The slider (up to 400 px wide) and its label show the current frame; a short colored line above a frame means a prompt was queued for it. The keypoint slider under it picks the frame whose keypoints are drawn (see Keypoints). The checkbox with two sliders simulates a focused camera (see [Camera focus](#camera-focus)). **F1** to **F5** zoom to an aircraft, **F6** to all of them (see [Zoom to an aircraft](#zoom-to-an-aircraft)). On the right, the prompt combo and **Add** put a prompt into the queue (see below). |
 | Image | Mouse wheel zooms (1/64×–64×) around the cursor, also in the gray area around the image. Drag with the left or middle button to pan, also beside the image (with Show Keypoints on only the middle one, see [Changing keypoints by hand](#changing-keypoints-by-hand)); F brings all of it back to the middle. |
 | Right panel | Layers, with the top row drawn on top. The combo next to the title shows **Default**, **Custom** or **Cycle** (see below). Drag a row to reorder. The **eye** shows or hides a layer, and **R** draws its opaque pixels red with their alpha kept, which works as a mask. Rows dim when the layer is missing from the current frame. **Mask (M)** at the right end of the title row fills every aircraft with a color of its own; its arrow picks **Mask 2**, which blinks (see [Aircraft mask](#aircraft-mask)). When the images of the animation are not all the same size (every image of every frame is compared), the whole panel turns dark red and its bottom line lists the sizes. |
@@ -208,30 +208,30 @@ The right side of that window makes **polygons** of the keypoints, for example a
 - A point the model does not have is left out and its neighbours are joined. The aircraft does
   not hide a polygon. What lies behind the camera is cut off.
 
-It also makes **tic tacs**: one outline around two spheres, for example an engine from
+It also makes **TicTacs**: one outline around two spheres, for example an engine from
 `MOTORSPHERE_0` and `MOTORSPHERE_BACK_0`. It has the outer arcs of both and the two lines that touch
 both, and nothing inside.
 
-- **New** and **Tic tac** start one. While a tic tac is chosen, the points on the left are
+- **New** and **TicTac** start one. While a TicTac is chosen, the points on the left are
   grayed out, and **+** adds exactly two spheres. A click on the chosen row chooses none and
   enables all names again.
 - **Name**, **Line…** and **Fill…** are those of the polygons. It is drawn like a polygon, also when its
   spheres are not ticked.
-- A sphere in at least one tic tac is not drawn itself, but keeps its name in the tooltip. On an
+- A sphere in at least one TicTac is not drawn itself, but keeps its name in the tooltip. On an
   aircraft that lacks one of the two spheres, or while one reaches behind the camera, there is no
-  tic tac and the ticked sphere is drawn as usual.
+  TicTac and the ticked sphere is drawn as usual.
 
-**Polygons, tic tacs and spheres** of all aircraft in the frame are drawn from the farthest to the
+**Polygons, TicTacs and spheres** of all aircraft in the frame are drawn from the farthest to the
 nearest, each with its area and its line before the next one, so a nearer one covers those behind
 it. The distance is that from the camera to the middle of the shape: the mean of the x, y and z of
-all points of a polygon, the point halfway between the two centres of a tic tac, and the centre of a
+all points of a polygon, the point halfway between the two centres of a TicTac, and the centre of a
 sphere. As a shape has one middle, a large polygon such as a wing can cover something that is nearer
 in just that place. A point changed by hand counts where the model has it. At the same distance the
 order of the list decides, and spheres are on top.
 
-Polygons and tic tacs are saved at every change like the ticks.
+Polygons and TicTacs are saved at every change like the ticks.
 
-The row on top keeps the ticks and the polygons and tic tacs with their colors under a name:
+The row on top keeps the ticks and the polygons and TicTacs with their colors under a name:
 
 - **Save as…** asks for the name, and before it replaces a saved one.
 - Choosing a name in the list shows it at once. When the current ticks and shapes are not saved
@@ -309,11 +309,11 @@ Show Keypoints draws them on every aircraft of that model, like the other keypoi
 colors and tooltips. Once the window is closed they **blink**: half a second in that color, half a
 second in blue. The rim of a sphere blinks between cyan and blue.
 
-The **…** button lists them for the ticks, polygons and tic tacs. A point added on the plane moves
+The **…** button lists them for the ticks, polygons and TicTacs. A point added on the plane moves
 with a bent wing, one added to space stays exactly where you put it.
 
 - **They are not saved.** Closing the application or choosing another models folder forgets them, and
-  so are their ticks. A polygon or tic tac keeps the name, and leaves the point out until there is one
+  so are their ticks. A polygon or TicTac keeps the name, and leaves the point out until there is one
   called so again.
 - They cannot be moved with the mouse in the image, only in this window.
 - Show rectangle, the filter, Auto Approve, F1 to F6 and the mask do without them.
@@ -337,7 +337,7 @@ longer moves the image then; the middle one still does.
 
 - Only the points drawn can be changed, and only while the keypoint slider is on the frame shown
   and nothing is playing. In [Cycle](#cycle) only in a pause with the points on screen.
-- Polygons, tic tacs, the label and Show rectangle follow a changed point. Both circles of an engine
+- Polygons, TicTacs, the label and Show rectangle follow a changed point. Both circles of an engine
   (`MOTORSPHERE_0` and `MOTORSPHERE_BACK_0`) move by as much as its point (`MOTOR_0`) and keep their
   size; they do not turn. The filter, F1 to F6 and the mask still use the computed points.
 - A point outside the image is red, whatever its visibility.
@@ -690,7 +690,7 @@ the page says so. It only reads: nothing in the dataset changes.
 | Show Rectangle | R | A rectangle around every aircraft, as in the app |
 | Show Keypoints | K | The keypoints with the changes by hand, in the colors of the app |
 | + | | [Custom keypoints](#custom-keypoints) on the 3D models. They show on every aircraft of the model in all folders |
-| … | | Which keypoints are drawn, polygons, tic tacs and saved sets of them, see [Keypoints](#keypoints) |
+| … | | Which keypoints are drawn, polygons, TicTacs and saved sets of them, see [Keypoints](#keypoints) |
 | Auto Focus | F | Zooms to all aircraft, also of the folders you open next; again: the whole image |
 
 Your keypoints, polygons, ticks and sets are kept **in that browser** (its `localStorage`), not in the
@@ -879,7 +879,7 @@ The source is in `src/ai_mod_painter`:
 
 - `core/` holds the folder model, the layer state, the Default layer preset and the phases of Cycle, the
   review file and deletion, the tags, the filter with its tag expressions and what it knows of the animations, the prompt queue, the image size check, the keypoint
-  projection, which keypoints are hidden, those changed by hand and the polygons and tic tacs made of them, the camera focus, the aircraft mask, the
+  projection, which keypoints are hidden, those changed by hand and the polygons and TicTacs made of them, the camera focus, the aircraft mask, the
   export with its JPEG XL encoder, the compositor and the image cache.
 - `ui/` holds the widgets.
 

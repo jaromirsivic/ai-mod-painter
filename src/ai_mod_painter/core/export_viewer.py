@@ -103,7 +103,7 @@ def folder_data(
 
     ``points`` is its ``keypoints2d.json``: where the points lie in the image comes from there. A
     point behind the camera is not in it and has only its ``place``, which every point has: metres
-    in the coordinates of the aircraft, with the wing bent. The polygons, tic tacs and spheres need
+    in the coordinates of the aircraft, with the wing bent. The polygons, TicTacs and spheres need
     it. ``boxes`` are the rectangles Show rectangle draws, ``focus`` is the one F6 zooms to.
     """
     aircraft = []

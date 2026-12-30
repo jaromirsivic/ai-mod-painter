@@ -1,8 +1,8 @@
 /**
- * The polygons and tic tacs made of keypoints, and the saved sets of them.
+ * The polygons and TicTacs made of keypoints, and the saved sets of them.
  *
  * See `core/keypoint_polygons.py` and `core/keypoint_sets.py`. They are saved in the same form as
- * there; a tic tac has `spheres` instead of `points`. Colors are `#AARRGGBB`.
+ * there; a TicTac has `spheres` instead of `points`. Colors are `#AARRGGBB`.
  */
 
 const COLORS = ["FF3B30", "00B7FF", "FFD60A", "34D058", "FF6AD5", "FF9500", "9B6BFF", "00D5B0"];
@@ -52,7 +52,7 @@ export function newShape(kind: "polygon" | "tictac", others: readonly Shape[]): 
 export function numbered(shapes: readonly Shape[], row: number): string {
   const ticTac = isTicTac(shapes[row]);
   const number = shapes.slice(0, row + 1).filter((shape) => isTicTac(shape) === ticTac).length;
-  return `${ticTac ? "Tic tac" : "Polygon"} ${number}`;
+  return `${ticTac ? "TicTac" : "Polygon"} ${number}`;
 }
 
 export function describe(shapes: readonly Shape[], row: number): string {

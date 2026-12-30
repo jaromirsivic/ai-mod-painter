@@ -1,6 +1,6 @@
 """What the Keypoints dialog has chosen, saved under names.
 
-A set holds the names that are not ticked and the polygons and tic tacs with their colors. Like
+A set holds the names that are not ticked and the polygons and TicTacs with their colors. Like
 the choice in use it keeps the unticked names, so a name that comes to the models later is ticked
 in every set. All sets are saved as one JSON text, without the ticks of points the user added to a
 model, as those points are not saved. Nothing here needs Qt.
@@ -26,7 +26,7 @@ class KeypointSet:
 
     unticked: frozenset[str] = frozenset()
     polygons: tuple[Shape, ...] = ()
-    """The polygons and tic tacs."""
+    """The polygons and TicTacs."""
 
 
 def dump_sets(sets: Mapping[str, KeypointSet]) -> str:

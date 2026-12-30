@@ -70,7 +70,7 @@ Z toho plyne:
 | Show rectangle | R | Obdélník kolem každého letadla, zelený nebo žlutý jako v aplikaci |
 | Show Keypoints | K | Body se stejnými barvami a názvy pod kurzorem |
 | **+** | | Okno s 3D modelem, viz níže |
-| **…** | | Výběr zobrazených bodů, polygony a tic tacy s barvami, uložené sady |
+| **…** | | Výběr zobrazených bodů, polygony a TicTacy s barvami, uložené sady |
 | Auto Focus | F | Přesně jako F6: přiblíží všechna letadla, zůstane zapnuté i pro další složky, další stisk ukáže celý obrázek |
 
 **Pravý panel, karta Info:** údaje o zobrazené složce z `index.json`, jen ke čtení. Nahoře letiště, místní čas ve scéně, dohlednost, slunce a oblačnost. Pod tím pro každé letadlo typ, potisk, operace a vzdálenost od kamery, hlavní letadlo první. Co scéna neuvádí, se vynechá. Zvolená karta zůstane i po přepnutí složky.
@@ -79,10 +79,10 @@ Z toho plyne:
 
 ## Rozhodnutí
 
-1. **Vlastní body, polygony, tic tacy a výběr bodů se ukládají do prohlížeče.** Zůstanou tam i po zavření stránky. Tlačítko **Forget all** je po potvrzení smaže. Platí jen pro daný prohlížeč a počítač; po přesunutí složky nebo vymazání dat prohlížeče se mohou ztratit. Do datasetu se nic nezapíše.
+1. **Vlastní body, polygony, TicTacy a výběr bodů se ukládají do prohlížeče.** Zůstanou tam i po zavření stránky. Tlačítko **Forget all** je po potvrzení smaže. Platí jen pro daný prohlížeč a počítač; po přesunutí složky nebo vymazání dat prohlížeče se mohou ztratit. Do datasetu se nic nezapíše.
 2. **Mantine ano, s jedním důsledkem.** Mantine je pro React a musí se sestavit nástrojem Vite. Zdrojový kód proto bude v nové složce `viewer-src/` a do `html/` se uloží jen hotový výsledek. Složka `html/` se tak dá celá zkopírovat a nepřibalí se do ní zdrojáky. Výsledek bude v gitu, takže Node.js potřebuje jen ten, kdo viewer mění. Export ani příjemce datasetu ho nepotřebují. Na tomto počítači je Node.js 23.3, což pro Vite 8 stačí.
 3. **3D okno bez další knihovny.** Aplikace už má vlastní ovládání kamery a jednoduché vykreslení modelu, přepíšu je do WebGL2. Bude se chovat stejně.
-4. **Polohy bodů v obrázku a jejich viditelnost se berou z exportu, nepočítají se znovu.** Ruční opravy bodů tak platí i tady. Znovu se promítají jen body přidané ve vieweru. Export k bodům přidává i jejich polohu na letadle, aby koule, tic tacy a polygony s bodem za kamerou měly přesně stejný tvar jako v aplikaci (upřesněno při implementaci).
+4. **Polohy bodů v obrázku a jejich viditelnost se berou z exportu, nepočítají se znovu.** Ruční opravy bodů tak platí i tady. Znovu se promítají jen body přidané ve vieweru. Export k bodům přidává i jejich polohu na letadle, aby koule, TicTacy a polygony s bodem za kamerou měly přesně stejný tvar jako v aplikaci (upřesněno při implementaci).
 5. **Obdélník a Auto Focus dostanou hodnoty z aplikace.** `focus_rectangle` v `index.json` vychází z viditelných pixelů masky, kdežto R a F6 z klíčových bodů. Aby se viewer choval „úplně stejně“, export uloží do `folders/<animace>.js` i obdélníky z bodů.
 6. **Texty jsou anglicky**, jako v aplikaci.
 
@@ -117,7 +117,7 @@ Z toho plyne:
 - Karta Info s údaji z indexu.
 - **Ověření:** test s jedním letadlem, se dvěma a s chybějícími údaji.
 
-### 5. Okno „…“: body, polygony, tic tacy a sady
+### 5. Okno „…“: body, polygony, TicTacy a sady
 
 - Přepis pravidel z `core/keypoint_polygons.py` a `core/keypoint_sets.py`, včetně pořadí kreslení od nejvzdálenějšího.
 - **Ověření:** testy na stejných příkladech jako v Pythonu.
@@ -168,7 +168,7 @@ Export 100 skutečných animací s 18 modely, z toho 30 se dvěma nebo více let
 
 | Co | Výsledek |
 |---|---|
-| Body, koule, polygony a tic tacy proti aplikaci (7011 bodů, 1100 tvarů, včetně vlastních bodů) | největší rozdíl 0,0005 px, viditelnost všude stejná |
+| Body, koule, polygony a TicTacy proti aplikaci (7011 bodů, 1100 tvarů, včetně vlastních bodů) | největší rozdíl 0,0005 px, viditelnost všude stejná |
 | Obrázek vieweru vedle obrázku z aplikace (jedna složka se dvěma letadly) | výřez, obdélníky, body a barvy na pohled stejné |
 | Chrome 159, Firefox 162 a Brave 159: seznam, šipky, stránkování, vrstvy, zoom, karty, panely, okna … a +, uložené sady, Forget all | v pořádku, bez chyb v konzoli |
 | Uložené body a polygony po zavření a otevření prohlížeče | zůstaly ve všech třech |

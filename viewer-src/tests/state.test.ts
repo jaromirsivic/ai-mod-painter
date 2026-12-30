@@ -82,12 +82,12 @@ describe("shapes", () => {
     shapes.push(withNames(newShape("polygon", shapes), ["A"]));
     expect([0, 1, 2].map((row) => describeShape(shapes, row))).toEqual([
       "Polygon 1  (0 points)",
-      "Tic tac 1  (0 spheres)",
+      "TicTac 1  (0 spheres)",
       "Polygon 2  (1 point)",
     ]);
   });
 
-  it("a tic tac has two spheres", () => {
+  it("a TicTac has two spheres", () => {
     expect(isFull(withNames(newShape("tictac", []), ["A", "B"]))).toBe(true);
     expect(isFull(withNames(newShape("polygon", []), ["A", "B"]))).toBe(false);
     const colors = { line: "#FFFF3B30", fill: "#4DFF3B30" };
