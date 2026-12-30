@@ -585,13 +585,18 @@ Every animation gets a folder of its name in `data`:
 
 | File | What |
 |---|---|
-| `render-photo.jxl` | `render-photo.png` of the first frame that has one, as JPEG XL (without its metadata) |
+| `render-photo.jxl` | `render-photo.png` of the first frame that has one, as JPEG XL (without its metadata, but see below) |
 | `render.z.jxl` | `render.z.png` of that frame. In clouds and haze it has their distance, not that of the aircraft behind them |
 | `mask.jxl` | The mask as **M** shows it, with its alpha (see [Aircraft mask](#aircraft-mask)) |
 | `scene.json` | The one of that frame, unchanged |
 | `keypoints2d.json` | The keypoints of that frame in the image, see below |
 | `scene-animation.json` | `{"scenes": […]}`: the `scene.json` of every frame that has one, also of those without images, in the order of the frames |
 | `keypoints2d-animation.json` | `{"frames": […]}`: a `keypoints2d.json` for each of them |
+
+All three images have in their metadata the copyright `www.pilandrome.com` (Exif `Copyright`, XMP `dc:rights`)
+and the license CC0 1.0 Universal with its address (XMP `xmpRights:UsageTerms`, `xmpRights:WebStatement` and
+`cc:license`; Exif has no field for it). Both are `RIGHTS` in `core/export.py`: change the license there and in
+`html/LICENSE.txt`.
 
 ```json
 {

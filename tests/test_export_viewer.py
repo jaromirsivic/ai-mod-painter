@@ -11,7 +11,7 @@ import pytest
 
 from ai_mod_painter.core import export_viewer
 from ai_mod_painter.core.custom_keypoints import CustomKeypoints
-from ai_mod_painter.core.export import LOG_FILE, Options, export_animations
+from ai_mod_painter.core.export import LOG_FILE, RIGHTS, Options, export_animations
 from ai_mod_painter.core.export_index import EXTENDED_FILE, INDEX_DIR, INDEX_FILE, ExportIndex
 from ai_mod_painter.core.export_viewer import NOT_BUILT, PART_SIZE
 from ai_mod_painter.core.keypoints import KeypointLibrary, aircraft_boxes, project, read_scene
@@ -80,6 +80,7 @@ def test_the_page_and_its_data_are_beside_the_dataset(root, models, options):
     for image in IMAGES:
         content = (data_of(options) / NAMES[0] / image).read_bytes()
         assert base64.b64decode(data(options, f"pixels/{NAMES[0]}/{image}")) == content
+        assert b"www.pilandrome.com\0" in content and RIGHTS.license_url.encode() in content
     assert data(options, "index") == read(target / "index", "index.json")
     assert data(options, "index-extended/0") == index_of(options)["folders"]
     assert data(options, "manifest") == {"projectName": "Jets", "license": "Do what\nyou want"}
@@ -261,7 +262,7 @@ def test_the_manifest_in_the_repository_names_the_files_of_an_export():
     assert manifest["index"] == f"./{INDEX_DIR}/{INDEX_FILE}"
     assert manifest["indexExtended"] == f"./{INDEX_DIR}/{EXTENDED_FILE}"
     assert manifest["projectName"]
-    assert "CC0 1.0 Universal" in (html / manifest["license"]).read_text(encoding="utf-8")
+    assert RIGHTS.license in (html / manifest["license"]).read_text(encoding="utf-8")
 
 
 def test_a_viewer_that_cannot_be_copied_is_reported(root, models, options, monkeypatch):

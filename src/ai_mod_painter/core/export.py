@@ -20,6 +20,8 @@ names in ``layer_presets.py`` and ``keypoints.py``)::
     scene-animation.json         {"scenes": [the scene of every frame with one]}
     keypoints2d-animation.json   {"frames": [the keypoints2d.json of each of them]}
 
+The images have the copyright and the license, ``RIGHTS``, in their metadata.
+
 The frame is the first one with a photo. All its images, the mask and the keypoints have the size
 the scene says. A smaller photo or depth image is filled up: its last column and then its last row
 are repeated. An animation that lacks anything is not exported, and the log says why.
@@ -73,7 +75,7 @@ from ai_mod_painter.core.export_viewer import (
 )
 from ai_mod_painter.core.frame_mask import FrameMask, frame_mask
 from ai_mod_painter.core.image_cache import decode
-from ai_mod_painter.core.jxl import encode
+from ai_mod_painter.core.jxl import Rights, encode
 from ai_mod_painter.core.keypoints import (
     MODEL_FILES,
     SCENE_FILE,
@@ -102,6 +104,12 @@ SCENES_FILE = "scene-animation.json"
 FRAMES_FILE = "keypoints2d-animation.json"
 LOG_FILE = "export-log.txt"
 DISK_FULL = "The disk is full"
+RIGHTS = Rights(
+    copyright="www.pilandrome.com",
+    license="CC0 1.0 Universal",
+    license_url="https://creativecommons.org/publicdomain/zero/1.0/",
+)
+"""In the metadata of every image. The license is the one in ``html/LICENSE.txt``."""
 
 DECIMALS = 3
 """Of a pixel and of a metre."""
@@ -424,9 +432,9 @@ def _content_of(
         mask.rectangles(QSize(*size)),
     )
     files = {
-        PHOTO_FILE: encode(photo, options.photo.level()),
-        DEPTH_FILE: encode(depth, options.depth.level()),
-        MASK_FILE: encode(_mask_pixels(mask, size), options.mask.level()),
+        PHOTO_FILE: encode(photo, options.photo.level(), RIGHTS),
+        DEPTH_FILE: encode(depth, options.depth.level(), RIGHTS),
+        MASK_FILE: encode(_mask_pixels(mask, size), options.mask.level(), RIGHTS),
         SCENE_COPY: (frame.path / SCENE_FILE).read_bytes(),
         POINTS_FILE: _lines(frame_points).encode(),
         SCENES_FILE: _json({"scenes": scenes}).encode(),
