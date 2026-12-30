@@ -12,8 +12,10 @@ import { makeOverlay } from "../geometry/overlay";
 import { atFrame, useAnimation } from "../state/animation";
 import { customOf, numbersIn } from "../state/custom";
 import { useMeshes } from "../state/meshes";
-import { pageOf, stepFrom } from "../state/pages";
-import { useSaved } from "../state/saved";
+import { keepLook, readLook } from "../state/look";
+import { PAGE_SIZE, pageOf, stepFrom } from "../state/pages";
+import { draggedWidth, type Side, WIDTHS } from "../state/panels";
+import { browserStorage, useSaved } from "../state/saved";
 import { useShownFolder } from "../state/shown";
 import { CustomWindow } from "./CustomWindow";
 import { FolderList } from "./FolderList";
@@ -22,6 +24,7 @@ import { Icon } from "./icons";
 import { ImageView } from "./ImageView";
 import { InfoCard } from "./InfoCard";
 import { KeypointsWindow } from "./KeypointsWindow";
+import { PanelEdge } from "./PanelEdge";
 import classes from "./viewer.module.css";
 
 const NO_JXL =
@@ -64,12 +67,13 @@ interface ViewerProps {
 }
 
 function Viewer({ index: { folders }, models, hasJxl }: ViewerProps) {
-  const [selected, setSelected] = useState<number | null>(null);
-  const [page, setPage] = useState(0);
+  /** `null` only in a dataset without folders. */
+  const [selected, setSelected] = useState(folders.length ? 0 : null);
+  const page = selected === null ? 0 : pageOf(selected);
   const [shown, setShown] = useState<Shown>(FIRST_SHOWN);
   const [card, setCard] = useState<string | null>("general");
-  const [isLeft, setLeft] = useState(true);
-  const [isRight, setRight] = useState(true);
+  const [isOpen, setPanel] = useState({ left: true, right: true });
+  const [widths, setWidths] = useState(() => readLook(browserStorage()).widths);
   const [open, setOpen] = useState({ custom: false, keypoints: false });
   /** How many frames after the photo the keypoints are shown. */
   const [step, setStep] = useState(0);
@@ -81,14 +85,13 @@ function Viewer({ index: { folders }, models, hasJxl }: ViewerProps) {
 
   const select = useCallback((index: number) => {
     setSelected(index);
-    setPage(pageOf(index));
     setStep(0);
   }, []);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (isTaken(event)) return;
       const by = { ArrowUp: -1, ArrowDown: 1 }[event.key] as 1 | -1 | undefined;
-      const next = by ? stepFrom(selected, page, by, folders.length) : null;
+      const next = by && selected !== null ? stepFrom(selected, by, folders.length) : null;
       const switched = event.repeat ? null : switchedBy(event.key, shown);
       if (next !== null) select(next);
       if (switched) setShown(switched);
@@ -96,7 +99,7 @@ function Viewer({ index: { folders }, models, hasJxl }: ViewerProps) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selected, page, folders.length, shown, select]);
+  }, [selected, folders.length, shown, select]);
 
   const data = folder?.data ?? null;
   const animation = useAnimation(folder?.entry ?? null, shown.keypoints);
@@ -158,19 +161,38 @@ function Viewer({ index: { folders }, models, hasJxl }: ViewerProps) {
 
   const problems = [...(hasJxl ? [] : [NO_JXL]), ...(folder?.problems ?? [])];
 
+  const panelStyle = (side: Side) => ({ width: widths[side], minWidth: WIDTHS[side].min });
+  const edge = (side: Side) => (
+    <div className={classes.edgePlace}>
+      <PanelEdge
+        side={side}
+        isOpen={isOpen[side]}
+        onDrag={(wanted) => {
+          const other = side === "left" ? "right" : "left";
+          const room = window.innerWidth - (isOpen[other] ? widths[other] : 0);
+          const width = draggedWidth(side, wanted, room);
+          setPanel({ ...isOpen, [side]: width !== null });
+          if (width !== null) setWidths({ ...widths, [side]: width });
+        }}
+        onEnd={() => keepLook(browserStorage(), { widths })}
+      />
+    </div>
+  );
+
   return (
     <div className={classes.page}>
-      {isLeft && (
-        <aside className={`${classes.panel} ${classes.left}`}>
+      {isOpen.left && (
+        <aside className={`${classes.panel} ${classes.left}`} style={panelStyle("left")}>
           <FolderList
             folders={folders}
             selected={selected}
             page={page}
             onSelect={select}
-            onPage={setPage}
+            onPage={(next) => select(next * PAGE_SIZE)}
           />
         </aside>
       )}
+      {edge("left")}
       <main className={classes.image}>
         {folder ? (
           <ImageView
@@ -185,9 +207,7 @@ function Viewer({ index: { folders }, models, hasJxl }: ViewerProps) {
           <>
             <Center flex={1}>
               <Text c="dimmed">
-                {!folders.length
-                  ? "The dataset has no folders."
-                  : selected === null && "Choose a folder on the left."}
+                {!folders.length && "The dataset has no folders."}
               </Text>
             </Center>
             <footer className={classes.status} aria-label="Status" />
@@ -200,11 +220,18 @@ function Viewer({ index: { folders }, models, hasJxl }: ViewerProps) {
             ))}
           </Alert>
         )}
-        <PanelToggle side="left" isOpen={isLeft} onClick={() => setLeft(!isLeft)} />
-        <PanelToggle side="right" isOpen={isRight} onClick={() => setRight(!isRight)} />
+        {(["left", "right"] as const).map((side) => (
+          <PanelToggle
+            key={side}
+            side={side}
+            isOpen={isOpen[side]}
+            onClick={() => setPanel({ ...isOpen, [side]: !isOpen[side] })}
+          />
+        ))}
       </main>
-      {isRight && (
-        <aside className={`${classes.panel} ${classes.right}`}>
+      {edge("right")}
+      {isOpen.right && (
+        <aside className={`${classes.panel} ${classes.right}`} style={panelStyle("right")}>
           <Tabs value={card} onChange={setCard} display="flex" flex={1} mih={0} style={{ flexDirection: "column" }}>
             <Tabs.List grow>
               <Tabs.Tab value="general">General</Tabs.Tab>
@@ -255,7 +282,7 @@ function Viewer({ index: { folders }, models, hasJxl }: ViewerProps) {
 }
 
 interface ToggleProps {
-  side: "left" | "right";
+  side: Side;
   isOpen: boolean;
   onClick: () => void;
 }

@@ -289,7 +289,6 @@ def test_the_dialog_decides_all_pages_and_the_rows_follow(qtbot, window, root, m
     qtbot.waitUntil(panel.are_reviews_loaded, timeout=5000)
     assert panel.marked_animations() == [root / CUT, root / EMPTY]
 
-    qtbot.keyClick(window.layers.list_widget, Qt.Key.Key_Down)
     qtbot.keyClick(window.layers.list_widget, Qt.Key.Key_D)  # the user decides otherwise
     assert read_review(root / GOOD) == Review(marked=True)
     assert list((window._queue_dir).iterdir()) == []

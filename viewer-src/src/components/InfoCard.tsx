@@ -22,7 +22,7 @@ function Facts({ facts }: { facts: Fact[] }) {
 }
 
 export function InfoCard({ folder }: { folder: FolderEntry | null }) {
-  if (!folder) return <Text c="dimmed">Choose a folder on the left.</Text>;
+  if (!folder) return <Text c="dimmed">The dataset has no folders.</Text>;
   const scene = sceneFacts(folder);
   return (
     <Stack gap="md">

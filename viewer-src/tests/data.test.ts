@@ -74,20 +74,14 @@ describe("pages", () => {
   ])("typed %j", (text, page) => expect(typedPage(text, 88)).toBe(page));
 
   it.each([
-    [null, 0, 1, 0],
-    [null, 1, -1, 199],
-    [null, 2, -1, 249], // the last page is not full
-    [5, 0, 1, 6],
-    [99, 0, 1, 100],
-    [100, 1, -1, 99],
-    [0, 0, -1, null],
-    [249, 2, 1, null],
-    [5, 1, 1, 100], // another page is shown
-  ] as const)("from %j on page %i by %i", (selected, page, by, next) =>
-    expect(stepFrom(selected, page, by, 250)).toBe(next),
+    [5, 1, 6],
+    [99, 1, 100],
+    [100, -1, 99],
+    [0, -1, null],
+    [249, 1, null],
+  ] as const)("from %i by %i", (selected, by, next) =>
+    expect(stepFrom(selected, by, 250)).toBe(next),
   );
-
-  it("nothing to step to in an empty dataset", () => expect(stepFrom(null, 0, 1, 0)).toBe(null));
 });
 
 describe("what the browser keeps", () => {

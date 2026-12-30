@@ -35,7 +35,8 @@ themselves.
 
 The pager under the list shows ``‹ [2] / 151 · 15007 animations ›``: the page number is a
 field. A number and Enter jump to that page; Esc, a number outside the pages or leaving
-the field put the current page back. Afterwards the focus goes to the list.
+the field put the current page back. Afterwards the focus goes to the list. A page the user goes
+to opens its first animation, and so does a folder.
 """
 
 from __future__ import annotations
@@ -618,6 +619,7 @@ class AnimationPanel(QWidget):
         self._page = 0
         self._fill()
         self.root_opened.emit(root)
+        self.select_row(0)  # with a filter ``refilter`` does it
         return True
 
     def browse_models(self) -> None:
@@ -660,8 +662,8 @@ class AnimationPanel(QWidget):
     def refilter(self) -> None:
         """Ask again which animations fit.
 
-        The selected one stays selected. When it does not fit, the first one that does is
-        selected (and so opened); without a selection none is.
+        The selected one stays selected. Without one, or when it does not fit, the first one that
+        does is selected (and so opened).
         """
         selected = self.selected_animation() or self._waiting_for
         self._waiting_for = None
@@ -670,11 +672,9 @@ class AnimationPanel(QWidget):
             self._page = self._animations.index(selected) // PAGE_SIZE
             self._fill(select=selected)
             return
-        self._page = min(self._page, self.page_total() - 1)
+        self._page = 0
         self._fill()
-        if selected is not None and self._animations:
-            self.set_page(0)
-            self.select_row(0)
+        self.select_row(0)
 
     def show_progress(self, done: int, total: int) -> None:
         """In place of the pages, while the filter waits for what it needs to know."""
@@ -725,7 +725,10 @@ class AnimationPanel(QWidget):
         self._fill(select=current)
 
     def reload_all(self) -> None:
-        """The Reload button: list the root again and go to page 1."""
+        """The Reload button: list the root again and go to page 1.
+
+        The selected one stays selected when it is there, else the first one is.
+        """
         if self._root is None:
             return
         current = self.selected_animation()
@@ -741,13 +744,22 @@ class AnimationPanel(QWidget):
         self._reviews.load(self._all)
         self._page = 0
         self._fill(select=current)
+        if self.selected_animation() is None:
+            self.select_row(0)
 
     def set_page(self, index: int) -> None:
+        """Go to a page and select (and so open) its first animation."""
+        if self._show_page(index):
+            self.select_row(0)
+
+    def _show_page(self, index: int) -> bool:
+        """Go to a page with nothing selected; ``False`` when it is shown already."""
         index = min(max(index, 0), self.page_total() - 1)
         if index == self._page:
-            return
+            return False
         self._page = index
         self._fill()
+        return True
 
     def selected_animation(self) -> Path | None:
         item = self._list.currentItem()
@@ -770,7 +782,6 @@ class AnimationPanel(QWidget):
         if not self.has_next_page():
             return False
         self.set_page(self._page + 1)
-        self.select_row(0)
         return True
 
     def toggle_approved(self, path: Path) -> None:
@@ -861,12 +872,12 @@ class AnimationPanel(QWidget):
         if target < 0:
             if self._page == 0:
                 return
-            self.set_page(self._page - 1)
+            self._show_page(self._page - 1)
             target = self._list.count() - 1
         elif target >= count:
             if self._page >= self.page_total() - 1:
                 return
-            self.set_page(self._page + 1)
+            self._show_page(self._page + 1)
             target = 0
         self._list.setCurrentRow(target)
         self._list.scrollToItem(self._list.item(target))
@@ -885,7 +896,7 @@ class AnimationPanel(QWidget):
         target = next((path for path in ahead if path in self._marked), None)
         if target is None:
             return
-        self.set_page(self._animations.index(target) // PAGE_SIZE)
+        self._show_page(self._animations.index(target) // PAGE_SIZE)
         self.select_animation(target)
 
     # --- internals ---------------------------------------------------------------------

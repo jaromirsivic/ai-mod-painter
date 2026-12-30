@@ -153,7 +153,8 @@ def test_the_dialog_applies_and_the_filter_holds_after_a_start(qtbot, make_windo
     again = make_window()
     again.restore_root()
     settle(qtbot, again)
-    assert listed(again) == [1, 4] and filled(again) and again.animation is None
+    assert listed(again) == [1, 4] and filled(again)
+    opened(qtbot, again, 1)
     again.choose_filter()
     dialog = again._filter_dialog
     assert dialog.main.chosen() == {BIG} and dialog.saved_row.combo.currentText() == "big"

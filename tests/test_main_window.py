@@ -128,6 +128,44 @@ def test_pagination_of_many_animations(qtbot, window, make_tree):
     assert panel.current_page == 2
 
 
+def test_the_first_animation_of_a_folder_and_of_a_page_opens(qtbot, window, make_tree, monkeypatch):
+    monkeypatch.setattr(animation_panel, "PAGE_SIZE", 3)
+    root = make_tree({f"a{i}/f0/base.png": {"size": (8, 4), "color": BLUE} for i in range(8)})
+    panel, opened = window.animations, []
+    panel.animation_selected.connect(lambda path: opened.append(path.name))
+
+    def shows(name):
+        qtbot.waitUntil(lambda: window.shown_index == 0, timeout=5000)
+        qtbot.waitUntil(lambda: window.animation.path.name == name, timeout=5000)
+        assert selected_name(window) == name
+
+    window.open_root(root)
+    shows("a0")
+    panel._next.click()
+    shows("a3")
+    panel.select_next(-1)  # over the edge of the page: nothing between is opened
+    shows("a2")
+    panel.select_next(1)
+    shows("a3")
+    field = panel.page_edit
+    field.selectAll()
+    qtbot.keyClicks(field, "3")
+    qtbot.keyClick(field, Qt.Key.Key_Return)
+    shows("a6")
+    window.reload()  # Ctrl+R keeps it
+    qtbot.waitUntil(lambda: not window._loading, timeout=5000)
+    shows("a6")
+    panel.reload_button.click()  # page 1 has not the open one
+    qtbot.waitUntil(lambda: not window._loading, timeout=5000)
+    shows("a0")
+    panel.select_row(1)
+    shows("a1")
+    panel.reload_button.click()
+    qtbot.waitUntil(lambda: not window._loading, timeout=5000)
+    shows("a1")
+    assert opened == ["a0", "a3", "a2", "a3", "a6", "a0", "a1"]
+
+
 def test_the_page_field_jumps_to_a_typed_page(qtbot, window, make_tree):
     root = make_tree({f"anim{i}/": None for i in range(250)})
     assert window.open_root(root)
@@ -624,7 +662,8 @@ def test_approve_writes_the_config_and_is_read_back(qtbot, window, make_tree):
     assert read_approved(root / "a1")
     assert panel.is_approved(root / "a1")
     assert not panel.is_approved(root / "a2")
-    assert panel.selected_animation() is None  # an icon click does not open the animation
+    click_icon(qtbot, panel, 1, thumb_rect)
+    assert selected_name(window) == "a1"  # an icon click does not open the animation
 
     assert window.open_root(root)  # read back from the file
     assert panel.is_approved(root / "a1")
@@ -754,6 +793,7 @@ def test_up_and_down_move_through_the_list_across_pages_and_stop_at_the_ends(
     panel = window.animations
     target = window.layers.list_widget  # keys work wherever the focus is
 
+    panel.select_row(-1)
     press(qtbot, target, Qt.Key.Key_Up)  # nothing selected: ↑ takes the last row
     assert panel.selected_animation().name == "anim99"
     press(qtbot, target, Qt.Key.Key_Down)  # last row of page 1 -> first row of page 2
@@ -795,7 +835,8 @@ def test_ctrl_up_and_down_move_between_the_marked_animations_across_pages(
         seen.append((selected_name(window), panel.current_page))
     assert seen == [("a2", 0), ("a1", 0), ("a1", 0)]
 
-    panel.set_page(1)  # nothing selected there: up looks from its last row
+    panel.set_page(1)
+    panel.select_row(-1)  # nothing selected there: up looks from its last row
     press(qtbot, target, Qt.Key.Key_Up, ctrl)
     assert (selected_name(window), panel.current_page) == ("a2", 0)
     assert [p.name for p in panel.marked_animations()] == ["a1", "a2", "a7"]
@@ -823,7 +864,7 @@ def test_ctrl_down_waits_until_the_marks_of_all_pages_are_read(
     wait_reviews(qtbot, window)
     monkeypatch.setattr(window.animations, "are_reviews_loaded", lambda: False)
     press(qtbot, window.layers.list_widget, Qt.Key.Key_Down, Qt.KeyboardModifier.ControlModifier)
-    assert window.animations.selected_animation() is None
+    assert selected_name(window) == "a1"
     assert "Still reading" in window.message_label.text()
 
 
@@ -911,6 +952,7 @@ def test_d_moves_on_to_the_next_page(qtbot, window, make_tree):
 def test_d_without_a_selection_does_nothing(qtbot, window, make_tree):
     root = make_tree({"a1/": None, "a2/": None})
     assert window.open_root(root)
+    window.animations.select_row(-1)
     press(qtbot, window.layers.list_widget, Qt.Key.Key_D)
     assert window.animations.selected_animation() is None
     assert row_state(window.animations, root / "a1") == (False, False)

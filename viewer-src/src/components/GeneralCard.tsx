@@ -53,8 +53,8 @@ export function GeneralCard(props: Props) {
   const toggle = (key: string, label: string, isOn: boolean) => (
     <Tooltip label={`Keyboard shortcut: ${key}`}>
       <Button
-        flex={1}
-        px="xs"
+        flex="auto"
+        px={6}
         variant={isOn ? "filled" : "default"}
         aria-pressed={isOn}
         onClick={() => onShown(switchedBy(key, shown)!)}

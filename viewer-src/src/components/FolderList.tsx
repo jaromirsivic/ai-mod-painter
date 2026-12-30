@@ -1,6 +1,13 @@
 /** The left panel: the folders of the dataset with their tags, a hundred on a page. */
 
-import { ActionIcon, Text, TextInput, UnstyledButton } from "@mantine/core";
+import {
+  ActionIcon,
+  SegmentedControl,
+  Text,
+  TextInput,
+  UnstyledButton,
+  useMantineColorScheme,
+} from "@mantine/core";
 import { useEffect, useRef, useState } from "react";
 import type { FolderEntry } from "../data/dataset";
 import { PAGE_SIZE, pageTotal, typedPage } from "../state/pages";
@@ -26,6 +33,13 @@ export function FolderList({ folders, selected, page, onSelect, onPage }: Props)
   const first = page * PAGE_SIZE;
   return (
     <>
+      <div className={classes.head}>
+        <SchemeSwitch />
+        <div className={classes.columns}>
+          <span>Name</span>
+          <span>Tag</span>
+        </div>
+      </div>
       <div className={classes.list} ref={list} role="listbox" aria-label="Folders">
         {folders.slice(first, first + PAGE_SIZE).map((folder, i) => (
           <UnstyledButton
@@ -49,6 +63,28 @@ export function FolderList({ folders, selected, page, onSelect, onPage }: Props)
       </div>
       <Pager page={page} total={pageTotal(folders.length)} onPage={onPage} />
     </>
+  );
+}
+
+function SchemeSwitch() {
+  const { colorScheme, setColorScheme } = useMantineColorScheme();
+  return (
+    <SegmentedControl
+      size="xs"
+      m={8}
+      display="flex"
+      aria-label="Colors of the page"
+      data={[
+        { value: "light", label: "Light" },
+        { value: "dark", label: "Dark" },
+      ]}
+      value={colorScheme}
+      onChange={(scheme) => {
+        setColorScheme(scheme as "light" | "dark");
+        // The arrows go through the folders again.
+        (document.activeElement as HTMLElement | null)?.blur();
+      }}
+    />
   );
 }
 

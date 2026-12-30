@@ -805,7 +805,9 @@ class MainWindow(QMainWindow):
         return answer == QMessageBox.StandardButton.Yes
 
     def _rescan_open(self) -> None:
-        if self._animation is not None:
+        """Read the open animation again, unless another one was selected and so replaces it."""
+        selected = self.animations.selected_animation()
+        if self._animation is not None and selected in (None, self._animation.path):
             self._scan_token += 1
             token = self._scan_token
             self._loading = True

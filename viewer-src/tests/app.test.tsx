@@ -7,6 +7,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../src/components/App";
 import { AskProvider } from "../src/components/ask";
+import { schemeManager } from "../src/state/look";
 import * as dataset from "../src/data/dataset";
 import type { FolderData, FolderEntry } from "../src/data/dataset";
 import type { Matrix } from "../src/geometry/matrix";
@@ -72,7 +73,7 @@ async function open() {
   root = createRoot(document.body.appendChild(document.createElement("div")));
   await act(async () =>
     root.render(
-      <MantineProvider env="test">
+      <MantineProvider env="test" colorSchemeManager={schemeManager} defaultColorScheme="dark">
         <AskProvider>
           <App />
         </AskProvider>
@@ -124,13 +125,76 @@ it("lists a hundred folders with their tags and goes through them", async () => 
   await press("ArrowUp");
   expect(chosen()).toBe("f99");
   await click(button("Next page"));
-  expect(chosen()).toBeUndefined();
-  expect(rows()[0].title).toBe("f100");
+  expect(chosen()).toBe("f100"); // the first one of the page
+  expect(rows()).toHaveLength(100);
+});
+
+it("shows the first folder at once", async () => {
+  await open();
+  expect(chosen()).toBe("f0");
+  expect(mocked.loadFolder.mock.calls.map(([{ path }]) => path)).toEqual(["./data/f0"]);
+});
+
+it("an empty dataset says so", async () => {
+  mocked.loadIndex.mockResolvedValue({ version: "1.0.0", folders: [] });
+  await open();
+  await press("ArrowDown");
+  expect(document.querySelector("main")!.textContent).toBe("The dataset has no folders.");
+});
+
+it("a panel is dragged wider, narrower and away, and the browser keeps the widths", async () => {
+  Element.prototype.setPointerCapture = () => {};
+  await open();
+  const edge = (side: string) =>
+    document.querySelector(`[role=separator][aria-label="Width of the ${side} panel"]`);
+  const widths = () => all("aside").map((panel) => panel.style.width);
+  const send = (side: string, type: string, clientX: number) =>
+    act(async () => {
+      const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX, button: 0 });
+      edge(side)!.dispatchEvent(event);
+    });
+  expect(window.innerWidth).toBe(1024);
+  expect(widths()).toEqual(["390px", "290px"]);
+  await send("left", "pointermove", 300); // not taken
+  expect(widths()).toEqual(["390px", "290px"]);
+  // Without a layout the edge is at 0 in jsdom, so the left one is taken there.
+  await send("left", "pointerdown", 0);
+  await send("left", "pointermove", 300);
+  expect(widths()).toEqual(["300px", "290px"]);
+  await send("left", "pointermove", 1000); // 200 px stay for the image
+  expect(widths()).toEqual(["534px", "290px"]);
+  await send("left", "pointermove", 219);
+  expect(widths()).toEqual(["290px"]);
+  await send("left", "pointermove", 240);
+  expect(widths()).toEqual(["240px", "290px"]);
+  await send("left", "pointermove", 100);
+  await send("left", "pointerup", 100);
+  expect([widths(), edge("left")]).toEqual([["290px"], null]);
+  await click(button("Show the left panel"));
+  expect(widths()).toEqual(["240px", "290px"]);
+  await act(async () => root.unmount());
+  await open();
+  expect(widths()).toEqual(["240px", "290px"]);
+});
+
+it("the page is light or dark, and the browser keeps it", async () => {
+  await open();
+  const scheme = () => document.documentElement.getAttribute("data-mantine-color-scheme");
+  const head = document.querySelector("aside")!.firstElementChild!;
+  expect(head.textContent).toBe("LightDarkNameTag");
+  expect(scheme()).toBe("dark");
+  const light = document.querySelector<HTMLInputElement>("input[type=radio][value=light]")!;
+  light.focus();
+  await click(light);
+  expect(scheme()).toBe("light");
+  expect(document.activeElement).toBe(document.body);
+  await act(async () => root.unmount());
+  await open();
+  expect(scheme()).toBe("light");
 });
 
 it("reads only the layers that are shown", async () => {
   await open();
-  await click(rows()[1]);
   const files = () => mocked.loadImage.mock.calls.map(([, file]) => file).sort();
   expect(files()).toEqual(["render-photo.jxl", "render.z.jxl"]);
   await press("m");
@@ -145,9 +209,10 @@ it("reads only the layers that are shown", async () => {
 it("the status bar goes with the folder and reads its pixels, the depth also when hidden", async () => {
   await open();
   const status = () => document.querySelector("[aria-label=Status]")!.textContent;
-  expect(status()).toBe("");
+  expect(status()).toContain("FOV 77°");
   await click(button("Hide render.z.jxl"));
   await click(rows()[1]);
+  mocked.loadPixels.mockClear();
   expect(status()).toMatch(/^zoom [\d.]+ % \| FOV 85°$/);
   const files = () => mocked.loadPixels.mock.calls.map(([{ path }, file]) => `${path} ${file}`);
   await vi.waitFor(() => expect(files()).toHaveLength(2));

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import {
   addCustom,
   changeCustom,
@@ -9,6 +9,8 @@ import {
   readCustom,
   removeCustom,
 } from "../src/state/custom";
+import { keepLook, readLook } from "../src/state/look";
+import { draggedWidth } from "../src/state/panels";
 import {
   cssColor,
   describe as describeShape,
@@ -116,3 +118,44 @@ describe("shapes", () => {
     expect(sameSet(sets.good, EMPTY_SET)).toBe(false);
   });
 });
+
+describe("the look of the page", () => {
+  const items = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => items.get(key) ?? null,
+    setItem: (key: string, value: string) => items.set(key, value),
+  } as unknown as Storage;
+  const FIRST = { scheme: "dark", widths: { left: 390, right: 290 } };
+  beforeEach(() => items.clear());
+
+  it("keeps one thing and leaves the others", () => {
+    expect(readLook(storage)).toEqual(FIRST);
+    keepLook(storage, { widths: { left: 500, right: 250 } });
+    keepLook(storage, { scheme: "light" });
+    expect(readLook(storage)).toEqual({ scheme: "light", widths: { left: 500, right: 250 } });
+  });
+
+  it.each(["{", "7", '{"scheme":"red","widths":{"left":5,"right":"x"}}'])("broken: %s", (text) => {
+    keepLook(storage, {});
+    items.set([...items.keys()][0], text);
+    expect(readLook(storage)).toEqual(FIRST);
+  });
+
+  it("may not be kept", () => {
+    expect(readLook(null)).toEqual(FIRST);
+    expect(() => keepLook(null, { scheme: "light" })).not.toThrow();
+  });
+});
+
+it.each([
+  ["left", 390, 1210, 390],
+  ["left", 220, 1210, 220],
+  ["left", 219, 1210, null],
+  ["left", 900, 1210, 700],
+  ["left", 900, 600, 400], // the image keeps its place
+  ["left", 300, 300, 220],
+  ["right", 239, 1100, null],
+  ["right", 600.4, 1100, 520],
+] as const)("the %s panel dragged to %i of %i px is %j wide", (side, wanted, room, width) =>
+  expect(draggedWidth(side, wanted, room)).toBe(width),
+);
