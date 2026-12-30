@@ -41,7 +41,6 @@
 .status {
   display: flex;
   flex: none;
-  gap: 16px;
   min-height: 24px;
   padding: 2px 6px;
   overflow: hidden;

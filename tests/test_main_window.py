@@ -303,7 +303,7 @@ def test_status_shows_pixel_under_cursor_and_zoom(qtbot, window, make_tree):
         if zoom >= 4:
             assert (point.x(), point.y()) == (0, 0)
         expected = "#00FF00FF" if (point.x(), point.y()) == (0, 0) else "#0000FFFF"
-        assert window.pixel_label.text() == f"{point.x()},{point.y()}  {expected}"
+        assert window.pixel_label.text() == f" | X: {point.x()}, Y: {point.y()} | {expected}"
         assert window.zoom_label.text() == f"zoom {zoom * 100:.0f} %"
     QApplication.sendEvent(view.viewport(), QEvent(QEvent.Type.Leave))
     assert window.pixel_label.text() == ""
@@ -313,18 +313,24 @@ def test_the_status_has_the_field_of_view_and_neither_size_nor_file(
     qtbot, window, make_tree, models_dir
 ):
     open_first(qtbot, window, keypoint_tree(make_tree))
-    assert window.fov_label.text() == "FOV 90° x 53.13°"
+    assert window.fov_label.text() == " | FOV 96°"
     status = window.fov_label.parentWidget()
     window.animations.set_models_folder(models_dir)
     window.animations.rectangle_button.click()
     hover(window, 0, 0)
     texts = [w.text() for w in sorted(status.findChildren(QLabel), key=lambda w: w.x()) if w.text()]
-    assert [text.split()[0] for text in texts] == ["zoom", "0,0", "FOV", "rectangle"]
+    assert "".join(texts).split(" | ") == [
+        "zoom 800 %",
+        "FOV 96°",
+        "X: 0, Y: 0",
+        "#00FF00FF",
+        window.box_label.toolTip(),
+    ]
     QApplication.processEvents()  # the zoom has another width now
-    place = window.fov_label.x()
+    place = window.box_label.x()
     QApplication.sendEvent(window.view.viewport(), QEvent(QEvent.Type.Leave))
     QApplication.processEvents()
-    assert window.pixel_label.text() == "" and window.fov_label.x() == place
+    assert window.pixel_label.text() == "" and window.box_label.x() == place
     window.master.slider.setValue(2)  # no scene.json there
     qtbot.waitUntil(lambda: window.shown_index == 2, timeout=5000)
     assert window.fov_label.text() == ""
@@ -367,9 +373,9 @@ def test_the_status_shows_the_distance_from_render_z_png(qtbot, window, make_tre
     open_first(qtbot, window, root)
     qtbot.waitUntil(lambda: window.animation.frames[0].files["render.z.png"] in window.cache)
     hover(window, 0, 0)
-    assert window.pixel_label.text() == "0,0  #0000FFFF  distance 2177.29 m from camera"
+    assert window.pixel_label.text() == " | X: 0, Y: 0 | #0000FFFF | distance 2177.29 m from camera"
     hover(window, 1, 0)
-    assert window.pixel_label.text() == "1,0  #0000FFFF  distance ∞ from camera"
+    assert window.pixel_label.text() == " | X: 1, Y: 0 | #0000FFFF | distance ∞ from camera"
     # The layer stays hidden: the image is the blue base.
     assert pixel(window, 0, 0) == BLUE
     assert not next(s for s in window.layers.states() if s.key == "render.z.png").visible
@@ -387,15 +393,15 @@ def test_a_smaller_render_z_png_is_scaled_to_the_image(qtbot, window, make_tree)
     open_first(qtbot, window, root)
     qtbot.waitUntil(lambda: window.animation.frames[0].files["render.z.png"] in window.cache)
     hover(window, 5, 2)
-    assert window.pixel_label.text().endswith("  distance 2177.29 m from camera")
+    assert window.pixel_label.text().endswith(" | distance 2177.29 m from camera")
     hover(window, 7, 3)
-    assert window.pixel_label.text().endswith("  distance ∞ from camera")
+    assert window.pixel_label.text().endswith(" | distance ∞ from camera")
 
 
 def test_without_render_z_png_the_status_shows_no_distance(qtbot, window, make_tree):
     open_first(qtbot, window, frame_tree(make_tree))
     hover(window, 0, 0)
-    assert window.pixel_label.text() == "0,0  #00FF00FF"
+    assert window.pixel_label.text() == " | X: 0, Y: 0 | #00FF00FF"
 
 
 def test_zoom_is_clamped(window):
@@ -2201,19 +2207,19 @@ def test_the_status_line_has_the_size_of_the_rectangle(qtbot, window, make_tree,
     window.animations.keypoints_button.click()
     assert window.box_label.text() == ""
     window.animations.rectangle_button.click()
-    assert window.box_label.text() == window.box_label.toolTip() == "rectangle 2 x 1 px"
+    assert window.box_label.toolTip() == "rectangle 2 x 1 px"
     window.view.set_zoom(16.0)
     window._update_keypoints()
-    assert window.box_label.text() == "rectangle 2 x 1 px"
+    assert window.box_label.text() == " | rectangle 2 x 1 px"
     drag_point(window, (4.0, 2.0), (-2.0, 0.0), release=False)
-    assert window.box_label.text() == "rectangle 4 x 1 px"  # while it is dragged too
+    assert window.box_label.text() == " | rectangle 4 x 1 px"  # while it is dragged too
     drag_point(window, (2.0, 2.0), (0.0, 0.0))
     window.master.slider.setValue(2)  # no scene.json there
     qtbot.waitUntil(lambda: window.shown_index == 2, timeout=5000)
     assert window.box_label.text() == ""
     window.master.slider.setValue(0)
     qtbot.waitUntil(lambda: window.shown_index == 0, timeout=5000)
-    assert window.box_label.text().startswith("rectangle ")
+    assert window.box_label.text().startswith(" | rectangle ")
     window.animations.rectangle_button.click()
     assert window.box_label.text() == ""
 

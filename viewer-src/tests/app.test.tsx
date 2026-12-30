@@ -27,7 +27,7 @@ const folder = (i: number): FolderEntry => ({
   tags: i === 0 ? [2, 5] : [],
   output_size_px: [100, 50],
   airport: `AP${i}`,
-  camera: { fov_deg: [70 + i, 40.5] },
+  camera: { fov_deg: [70 + 10 * i, 40.5] },
   weather: null,
   controls: null,
   aircraft: [],
@@ -126,12 +126,12 @@ it("the status bar goes with the folder and reads its pixels, the depth also whe
   expect(status()).toBe("");
   await click(button("Hide render.z.jxl"));
   await click(rows()[1]);
-  expect(status()).toMatch(/^zoom [\d.]+ %FOV 71° x 40.5°$/);
+  expect(status()).toMatch(/^zoom [\d.]+ % \| FOV 85°$/);
   const files = () => mocked.loadPixels.mock.calls.map(([{ path }, file]) => `${path} ${file}`);
   await vi.waitFor(() => expect(files()).toHaveLength(2));
   expect(files()).toEqual(["./data/f1 render-photo.jxl", "./data/f1 render.z.jxl"]);
   await press("ArrowDown");
-  expect(status()).toContain("FOV 72° x 40.5°");
+  expect(status()).toContain("FOV 94°");
 });
 
 it("keys switch the buttons, but not while typing or with Ctrl", async () => {

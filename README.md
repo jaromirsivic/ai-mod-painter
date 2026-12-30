@@ -59,7 +59,7 @@ command.
 | Bar above the image | **◧ / ◨** show or hide the side panels. **▶ / ■** plays the frames in a loop at 10 fps until Stop. The slider (up to 400 px wide) and its label show the current frame; a short colored line above a frame means a prompt was queued for it. The keypoint slider under it picks the frame whose keypoints are drawn (see Keypoints). The checkbox with two sliders simulates a focused camera (see [Camera focus](#camera-focus)). **F1** to **F5** zoom to an aircraft, **F6** to all of them (see [Zoom to an aircraft](#zoom-to-an-aircraft)). On the right, the prompt combo and **Add** put a prompt into the queue (see below). |
 | Image | Mouse wheel zooms (1/64×–64×) around the cursor, also in the gray area around the image. Drag with the left or middle button to pan, also beside the image (with Show Keypoints on only the middle one, see [Changing keypoints by hand](#changing-keypoints-by-hand)); F brings all of it back to the middle. |
 | Right panel | Layers, with the top row drawn on top. The combo next to the title shows **Default**, **Custom** or **Cycle** (see below). Drag a row to reorder. The **eye** shows or hides a layer, and **R** draws its opaque pixels red with their alpha kept, which works as a mask. Rows dim when the layer is missing from the current frame. **Mask (M)** at the right end of the title row fills every aircraft with a color of its own; its arrow picks **Mask 2**, which blinks (see [Aircraft mask](#aircraft-mask)). When the images of the animation are not all the same size (every image of every frame is compared), the whole panel turns dark red and its bottom line lists the sizes. |
-| Status line | The zoom, the pixel under the cursor (`x,y #RRGGBBAA`) with its distance from the camera when the frame has `render.z.png` (see below), and the horizontal and vertical field of view of the camera when it has `scene.json`: `zoom 59 %  836,470  #6E8FB4FF  distance 2177.29 m from camera  FOV 72.359° x 44.744°`. Then the size of the rectangles drawn (see [Keypoints](#keypoints)) and messages. The [viewer](#viewer) of an export has the same line. |
+| Status line | The zoom, the diagonal field of view of the camera in whole degrees when the frame has `scene.json`, and the pixel under the cursor: its place, its color (`#RRGGBBAA`) and, when the frame has `render.z.png`, its distance from the camera (see below). For example `zoom 59 % \| FOV 80° \| X: 836, Y: 470 \| #6E8FB4FF \| distance 2177.29 m from camera`. Then the size of the rectangles drawn (see [Keypoints](#keypoints)) and messages. The [viewer](#viewer) of an export has the same line. |
 
 Defaults and rules:
 
@@ -79,7 +79,7 @@ Defaults and rules:
   animation has that many frames, else it starts at the first frame. Ctrl+R and Reload keep the current frame.
 - **Distance from the camera:** when the frame shown has `render.z.png`, the status line
   adds the distance of the point under the cursor from the camera centre, in metres with
-  two decimals (`0,0  #6E8FB4FF  distance 2177.29 m from camera`), whether the layer is
+  two decimals (`X: 0, Y: 0 | #6E8FB4FF | distance 2177.29 m from camera`), whether the layer is
   shown or not. The renderer stores whole centimetres in RGB, highest byte first; a
   transparent pixel is infinity (`distance ∞ from camera`, the sky), and `FF FF FF` also
   stands for every larger distance (`distance ≥ 167772.15 m from camera`). A
@@ -247,7 +247,7 @@ without Show Keypoints: the smallest upright rectangle around all points of each
 **green** when all of them are inside the image, whether the aircraft hides them or not, and
 **yellow** when at least one is outside the image or behind the camera.
 
-The status line shows its width and height after the field of view, for example `rectangle 127 x 38 px`:
+The status line shows its width and height after the pixel under the cursor, for example `rectangle 127 x 38 px`:
 whole pixels of the image shown, at every zoom, with the part beside the image. With several
 aircraft it names the type of each, those in the image first and of them the nearest one first,
 and only counts those after the third (`+2`). In a narrow window the text is cut with `…`; its
@@ -665,7 +665,8 @@ It has one line for every folder. Here it is with more of them:
   `scene.json`, whose own `location` and `rotation` are relative to the camera's parent.
 - `fov_deg` is the field of view of the camera in degrees, horizontal and vertical, across the whole
   image. It comes from the `projection_matrix`; the first number is `FOV_deg` of the `controls` in
-  `scene.json`.
+  `scene.json`. The status line shows the diagonal one, which follows from them:
+  `2 · atan(√(tan²(horizontal / 2) + tan²(vertical / 2)))`, here 80°.
 - `aircraft` lists those **seen in the image**, the main one first, then by their distance.
   `rectangle` is around the visible pixels of one, `focus_rectangle` around those of all: left, top,
   right, bottom, the last two just outside. Without any it is `null`.
@@ -685,8 +686,8 @@ the page says so. It only reads: nothing in the dataset changes.
   hide both panels.
 - The wheel zooms at the mouse, dragging moves the image. The names of the keypoints near the mouse show
   beside it, each with `[visible]`, `[occluded]` or `[off-screen]` as in the app.
-- The bar under the image is the status line of the app: the zoom, the pixel under the mouse with its
-  color and distance from the camera, the field of view and the size of the rectangles. The color is that
+- The bar under the image is the status line of the app: the zoom, the diagonal field of view, the pixel under
+  the mouse with its color and distance from the camera, and the size of the rectangles. The color is that
   of the exported image, so in a lossy photo it can differ a little from the app.
 - The card **Info** has the airport, the local time, the weather and the aircraft from `index.json`.
 - The card **General** has the rest:

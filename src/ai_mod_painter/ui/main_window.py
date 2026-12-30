@@ -44,9 +44,10 @@ without showing them (``core/auto_approve.py``); it says how many it would appro
 writes nothing before the user goes through with it. An animation that is no longer approved,
 or marked for deletion, loses its prompt in the queue (``withdraw``).
 
-The status line (``core/status.py``) gives the zoom, the pixel under the cursor and, when the frame
-shown has ``render.z.png`` (loaded even while hidden), its distance from the camera, then the field
-of view of the camera and the size of the rectangles that are drawn. The web viewer has the same.
+The status line (``core/status.py``) gives the zoom, the field of view of the camera, the pixel
+under the cursor and, when the frame shown has ``render.z.png`` (loaded even while hidden), its
+distance from the camera, then the size of the rectangles that are drawn. The web viewer has the
+same.
 
 With the camera focus on (the checkbox in the bar) the composed image is refocused by the
 same distances (``core/focus.py``) on a worker thread, one job at a time: first a quick
@@ -207,6 +208,7 @@ from ai_mod_painter.core.resolution import describe_sizes, image_sizes, is_unifo
 from ai_mod_painter.core.review import delete_folder, prompt_marks
 from ai_mod_painter.core.status import (
     LONGEST_PIXEL,
+    following,
     format_boxes,
     format_fov,
     format_pixel,
@@ -535,18 +537,19 @@ class MainWindow(QMainWindow):
         self.view.menu_requested.connect(self._on_keypoint_menu)
 
         self.zoom_label = QLabel()
+        self.fov_label = QLabel()
         self.pixel_label = QLabel()
         width = self.pixel_label.fontMetrics().horizontalAdvance(LONGEST_PIXEL)
         self.pixel_label.setMinimumWidth(width)
-        self.fov_label = QLabel()
         self.box_label = ElidedLabel()
         self.message_label = QLabel()
         status = QHBoxLayout()
         status.setContentsMargins(6, 2, 6, 2)
-        status.setSpacing(16)
-        for label in (self.zoom_label, self.pixel_label, self.fov_label, self.box_label):
+        status.setSpacing(0)
+        for label in (self.zoom_label, self.fov_label, self.pixel_label, self.box_label):
             label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             status.addWidget(label)
+        status.addSpacing(16)
         status.addWidget(self.message_label, 1)
         status_bar = QWidget()
         status_bar.setLayout(status)
@@ -1453,7 +1456,7 @@ class MainWindow(QMainWindow):
         sizes = ""
         if boxes and image is not None:
             sizes = format_boxes(boxes, (image.width(), image.height()))
-        self.box_label.setText(sizes)
+        self.box_label.setText(following(sizes))
         self.box_label.setToolTip(sizes)
         self._set_note("keypoints", message)
         self._update_editing()
@@ -2437,7 +2440,7 @@ class MainWindow(QMainWindow):
         fov = None
         if self._image is not None and self._animation is not None:
             fov = camera_fov(self._animation.frames[self._index].path)
-        self.fov_label.setText(format_fov(fov) if fov is not None else "")
+        self.fov_label.setText(following(format_fov(fov)) if fov is not None else "")
         self._on_hover_changed(self.view.hover_point())
 
     def _on_zoom_changed(self, zoom: float) -> None:
@@ -2451,7 +2454,7 @@ class MainWindow(QMainWindow):
         color = straight_color(image, point.x(), point.y())
         text = format_pixel(point.x(), point.y(), color.getRgb())
         distance = self._distance_at(point.x(), point.y())
-        self.pixel_label.setText(f"{text}  {distance}" if distance else text)
+        self.pixel_label.setText(following(text) + following(distance))
 
     def _depth_path(self) -> Path | None:
         """``render.z.png`` of the frame shown, when it has one."""

@@ -4,6 +4,8 @@ import pytest
 
 from ai_mod_painter.core.keypoints import Box
 from ai_mod_painter.core.status import (
+    LONGEST_PIXEL,
+    following,
     format_boxes,
     format_fov,
     format_pixel,
@@ -21,15 +23,33 @@ def test_the_zoom(zoom, text):
 
 
 def test_a_pixel_and_its_distance():
-    assert format_pixel(836, 0, (110, 143, 180, 5)) == "836,0  #6E8FB405"
+    assert format_pixel(836, 0, (110, 143, 180, 5)) == "X: 836, Y: 0 | #6E8FB405"
     assert format_pixel_distance(217729) == "distance 2177.29 m from camera"
     assert format_pixel_distance(None) == "distance ∞ from camera"
     assert format_pixel_distance(0xFFFFFF) == "distance ≥ 167772.15 m from camera"
 
 
-def test_the_field_of_view_has_no_needless_zeros():
-    assert format_fov((72.359, 44.744)) == "FOV 72.359° x 44.744°"
-    assert format_fov((90.0, 60.5)) == "FOV 90° x 60.5°"
+def test_every_value_after_the_first_begins_with_a_separator():
+    assert following("") == ""
+    pixel = format_pixel(1671, 1000, (0xDD,) * 4)
+    text = following(pixel) + following(format_pixel_distance(1234567))
+    assert text == " | X: 1671, Y: 1000 | #DDDDDDDD | distance 12345.67 m from camera"
+    assert len(text) == len(LONGEST_PIXEL)
+
+
+@pytest.mark.parametrize(
+    ("fov", "diagonal"),
+    # Those of the renders.
+    [
+        ((67.548, 41.252), 75),
+        ((70.43, 43.33), 78),
+        ((72.359, 44.744), 80),
+        ((77.23, 48.41), 85),
+        ((112.957, 80.703), 120),
+    ],
+)
+def test_the_field_of_view_is_the_diagonal_one(fov, diagonal):
+    assert format_fov(fov) == f"FOV {diagonal}°"
 
 
 def test_the_sizes_of_several_rectangles_name_the_aircraft():

@@ -10,6 +10,10 @@ const BOXES_NAMED = 3;
 /** The largest distance a depth image holds; it also stands for every larger one. */
 const MAX_CM = 0xffffff;
 
+const SEPARATOR = " | ";
+/** The place kept for the pixel, so that what follows stays where it is as the mouse moves. */
+export const LONGEST_PIXEL = " | X: 0000, Y: 0000 | #DDDDDDDD | distance 00000.00 m from camera";
+
 /** Red, green, blue and alpha of a pixel, not premultiplied. */
 export type Rgba = readonly number[];
 
@@ -25,9 +29,13 @@ export function formatZoom(zoom: number): string {
   return `zoom ${text} %`;
 }
 
-export function formatPixel(x: number, y: number, rgba: Rgba): string {
-  const hex = rgba.map((value) => value.toString(16).padStart(2, "0")).join("");
-  return `${x},${y}  #${hex.toUpperCase()}`;
+/** A text to stand after another one: every value but the zoom begins with the separator. */
+export const following = (text: string): string => (text ? SEPARATOR + text : "");
+
+/** The color is `null` when it is not known. */
+export function formatPixel(x: number, y: number, rgba: Rgba | null): string {
+  const hex = rgba?.map((value) => value.toString(16).padStart(2, "0")).join("");
+  return `X: ${x}, Y: ${y}${following(hex ? `#${hex.toUpperCase()}` : "")}`;
 }
 
 /** What a pixel of the depth image says in centimetres; `null` for infinity. */
@@ -40,9 +48,11 @@ export function formatPixelDistance(cm: number | null): string {
   return `distance ${cm >= MAX_CM ? "≥ " : ""}${metres} from camera`;
 }
 
-/** The horizontal and the vertical field of view, in degrees with at most three decimals. */
-export const formatFov = (fov: readonly number[]): string =>
-  `FOV ${fov.map((angle) => `${Number(angle.toFixed(3))}°`).join(" x ")}`;
+/** The diagonal field of view in whole degrees, of the horizontal and the vertical one. */
+export function formatFov(fov: readonly [number, number]): string {
+  const [width, height] = fov.map((angle) => Math.tan((angle * Math.PI) / 360));
+  return `FOV ${Math.round((Math.atan(Math.hypot(width, height)) * 360) / Math.PI)}°`;
+}
 
 /** The sizes of the rectangles drawn: those in the image first, and of them the nearest one. */
 export function formatBoxes(boxes: readonly Box[], [width, height]: readonly number[]): string {

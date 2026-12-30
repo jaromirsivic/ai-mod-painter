@@ -2,10 +2,11 @@
 
 ::
 
-    zoom 59 %    836,470  #6E8FB4FF  distance 2177.29 m from camera    FOV 72.359° x 44.744°
+    zoom 59 % | FOV 80° | X: 836, Y: 470 | #6E8FB4FF | distance 2177.29 m from camera
 
-After them come the sizes of the rectangles drawn. The web viewer has the same line and its own
-copy of this module, ``viewer-src/src/data/status.ts``.
+After them come the sizes of the rectangles drawn. What is missing takes its separator with it:
+every value but the zoom begins with one (``following``). The web viewer has the same line and its
+own copy of this module, ``viewer-src/src/data/status.ts``.
 """
 
 from __future__ import annotations
@@ -18,7 +19,8 @@ from ai_mod_painter.core.keypoints import Box
 
 BOXES_NAMED = 3
 """Of more rectangles than this the status line only counts the rest."""
-LONGEST_PIXEL = "0000,0000  #DDDDDDDD  distance 00000.00 m from camera"
+SEPARATOR = " | "
+LONGEST_PIXEL = " | X: 0000, Y: 0000 | #DDDDDDDD | distance 00000.00 m from camera"
 """The place kept for the pixel, so that what follows stays where it is as the mouse moves."""
 
 
@@ -32,8 +34,14 @@ def format_zoom(zoom: float) -> str:
     return f"zoom {_whole(percent * 10) / 10 if percent < 10 else _whole(percent)} %"
 
 
+def following(text: str) -> str:
+    """A text to stand after another one."""
+    return SEPARATOR + text if text else ""
+
+
 def format_pixel(x: int, y: int, rgba: Sequence[int]) -> str:
-    return f"{x},{y}  #{''.join(f'{value:02X}' for value in rgba)}"
+    color = "".join(f"{value:02X}" for value in rgba)
+    return f"X: {x}, Y: {y}{SEPARATOR}#{color}"
 
 
 def format_pixel_distance(cm: int | None) -> str:
@@ -42,8 +50,9 @@ def format_pixel_distance(cm: int | None) -> str:
 
 
 def format_fov(fov: Sequence[float]) -> str:
-    """The horizontal and the vertical field of view, in degrees with at most three decimals."""
-    return "FOV " + " x ".join(f"{angle:.3f}".rstrip("0").rstrip(".") + "°" for angle in fov)
+    """The diagonal field of view in whole degrees, of the horizontal and the vertical one."""
+    width, height = (math.tan(math.radians(angle) / 2) for angle in fov)
+    return f"FOV {_whole(math.degrees(2 * math.atan(math.hypot(width, height))))}°"
 
 
 def format_boxes(boxes: Sequence[Box], image_size: tuple[int, int]) -> str:

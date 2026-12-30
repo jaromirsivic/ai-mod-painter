@@ -3,18 +3,17 @@
 import { DEPTH_FILE, type FolderData, type FolderEntry } from "../data/dataset";
 import {
   distanceCm,
+  following,
   formatBoxes,
   formatFov,
   formatPixel,
   formatPixelDistance,
   formatZoom,
+  LONGEST_PIXEL,
 } from "../data/status";
 import type { Point } from "../geometry/matrix";
 import { pixelOf, usePixels } from "../state/pixels";
 import classes from "./viewer.module.css";
-
-/** The place kept for the pixel, so that what follows stays where it is as the mouse moves. */
-const LONGEST_PIXEL = "0000,0000  #DDDDDDDD  distance 00000.00 m from camera";
 
 interface Props {
   /** Another one needs another `key`. */
@@ -34,24 +33,21 @@ export function StatusBar({ entry, files, boxes, zoom, at }: Props) {
     if (!at) return "";
     const color = pixelOf(files.map((file) => pixels[file]), ...at);
     const depth = pixelOf([pixels[DEPTH_FILE]], ...at);
-    const texts = [
-      color ? formatPixel(...at, color) : at.join(),
-      ...(depth ? [formatPixelDistance(distanceCm(depth))] : []),
-    ];
-    return texts.join("  ");
+    const distance = depth ? formatPixelDistance(distanceCm(depth)) : "";
+    return following(formatPixel(...at, color)) + following(distance);
   };
   const fov = entry.camera?.fov_deg;
   const sizes = formatBoxes(boxes, entry.output_size_px);
   return (
     <footer className={classes.status} aria-label="Status">
       <span>{formatZoom(zoom)}</span>
+      {fov && <span>{following(formatFov(fov))}</span>}
       <span className={classes.pixel} data-longest={LONGEST_PIXEL}>
         {pixelText()}
       </span>
-      {fov && <span>{formatFov(fov)}</span>}
       {sizes && (
         <span className={classes.sizes} title={sizes}>
-          {sizes}
+          {following(sizes)}
         </span>
       )}
     </footer>
