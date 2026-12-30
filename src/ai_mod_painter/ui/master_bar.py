@@ -191,7 +191,8 @@ class MasterBar(QWidget):
 
         self.keypoint_slider = QSlider(Qt.Orientation.Horizontal)
         self.keypoint_slider.setToolTip(
-            "The frame whose keypoints are drawn (Show Keypoints, Show rectangle); the image stays"
+            "The frame whose keypoints are drawn (Show Keypoints, Show rectangle); the image stays."
+            "\nKeyboard shortcut: ← and →"
         )
         self.keypoint_slider.setPageStep(1)
         self.keypoint_slider.setTracking(True)

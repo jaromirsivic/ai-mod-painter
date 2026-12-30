@@ -46,13 +46,15 @@ interface Props {
   models: Record<string, readonly string[]>;
   value: KeypointSet;
   onChange: (value: KeypointSet) => void;
+  /** The saved ones of the dataset, and those of the user. */
+  givenSets: Record<string, KeypointSet>;
   sets: Record<string, KeypointSet>;
   onSets: (sets: Record<string, KeypointSet>) => void;
   onClose: () => void;
 }
 
 export function KeypointsWindow(props: Props) {
-  const { names, spheres, models, value, onChange, sets, onSets, onClose } = props;
+  const { names, spheres, models, value, onChange, givenSets, sets, onSets, onClose } = props;
   const [model, setModel] = useState<string | null>(null);
   const [row, setRow] = useState(0);
   const [pointRow, setPointRow] = useState(0);
@@ -118,7 +120,8 @@ export function KeypointsWindow(props: Props) {
       </div>
       <Stack p="sm" gap="sm" flex={1} mih={0}>
         <SavedRow
-          sets={sets}
+          given={givenSets}
+          own={sets}
           current={value}
           onChoose={(set) => {
             onChange(set);

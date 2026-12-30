@@ -97,8 +97,7 @@ describe("what the browser keeps", () => {
         last: 4,
       },
     },
-    unticked: ["C"],
-    polygons: [shape],
+    chosen: { unticked: ["C"], polygons: [shape] },
     sets: { Wings: { unticked: [], polygons: [shape] } },
   };
   beforeEach(() => items.clear());

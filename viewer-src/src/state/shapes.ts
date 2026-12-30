@@ -91,18 +91,21 @@ export function readShapes(entries: unknown): Shape[] {
   return entries.map(readShape).filter((shape) => shape !== null);
 }
 
-export const readNames = (value: unknown): string[] => (isNames(value) ? value : []);
+/** `null` for one that cannot be read whole. */
+export function readSet(entry: unknown): KeypointSet | null {
+  if (!isObject(entry) || !isNames(entry.unticked) || !Array.isArray(entry.polygons)) return null;
+  const polygons = readShapes(entry.polygons);
+  if (polygons.length !== entry.polygons.length) return null;
+  return { unticked: entry.unticked, polygons };
+}
 
 /** The saved sets by their names; one that cannot be read whole is left out. */
 export function readSets(value: unknown): Record<string, KeypointSet> {
   if (!isObject(value)) return {};
   const sets: Record<string, KeypointSet> = {};
   for (const [name, entry] of Object.entries(value)) {
-    if (!isObject(entry) || !isNames(entry.unticked) || !Array.isArray(entry.polygons)) continue;
-    const polygons = readShapes(entry.polygons);
-    if (polygons.length === entry.polygons.length) {
-      sets[name] = { unticked: entry.unticked, polygons };
-    }
+    const set = readSet(entry);
+    if (set) sets[name] = set;
   }
   return sets;
 }

@@ -5,15 +5,19 @@ import { EMPTY_SET, type KeypointSet, sameSet } from "../state/shapes";
 import { useAsk } from "./ask";
 
 interface Props {
-  sets: Record<string, KeypointSet>;
+  /** Those of the dataset, which stay as they are. */
+  given: Record<string, KeypointSet>;
+  /** Those of the user; one with the name of a given one takes its place. */
+  own: Record<string, KeypointSet>;
   /** What the window shows now. */
   current: KeypointSet;
   onChoose: (set: KeypointSet) => void;
   onSets: (sets: Record<string, KeypointSet>) => void;
 }
 
-export function SavedRow({ sets, current, onChoose, onSets }: Props) {
+export function SavedRow({ given, own, current, onChoose, onSets }: Props) {
   const ask = useAsk();
+  const sets = { ...given, ...own };
   const names = Object.keys(sets).sort((a, b) => a.localeCompare(b));
   const name = names.find((one) => sameSet(sets[one], current)) ?? null;
 
@@ -31,11 +35,14 @@ export function SavedRow({ sets, current, onChoose, onSets }: Props) {
     if (Object.hasOwn(sets, wanted) && !(await ask.confirm("Keypoints", question, "Replace"))) {
       return;
     }
-    onSets({ ...sets, [wanted]: current });
+    onSets({ ...own, [wanted]: current });
   };
   const remove = async () => {
-    if (!(await ask.confirm("Keypoints", `Delete the saved keypoints “${name}”?`, "Delete"))) return;
-    onSets(Object.fromEntries(Object.entries(sets).filter(([one]) => one !== name)));
+    const back = Object.hasOwn(given, name!) ? " Those of the dataset come back." : "";
+    const question = `Delete the saved keypoints “${name}”?${back}`;
+    if (!(await ask.confirm("Keypoints", question, "Delete"))) return;
+    onSets(Object.fromEntries(Object.entries(own).filter(([one]) => one !== name)));
+    if (back) onChoose(given[name!]);
   };
   return (
     <Group gap="xs" wrap="nowrap">
@@ -53,7 +60,12 @@ export function SavedRow({ sets, current, onChoose, onSets }: Props) {
       <Button size="xs" variant="default" onClick={save}>
         Save as…
       </Button>
-      <Button size="xs" variant="default" disabled={name === null} onClick={remove}>
+      <Button
+        size="xs"
+        variant="default"
+        disabled={name === null || !Object.hasOwn(own, name)}
+        onClick={remove}
+      >
         Delete
       </Button>
     </Group>

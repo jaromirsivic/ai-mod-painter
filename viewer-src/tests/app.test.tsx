@@ -18,6 +18,7 @@ vi.mock("../src/data/dataset", async (original) => ({
   loadIndex: vi.fn(),
   loadDetails: vi.fn(),
   loadModels: vi.fn(),
+  loadSets: vi.fn(),
   loadFolder: vi.fn(),
   loadAnimation: vi.fn(),
   loadImage: vi.fn(),
@@ -105,6 +106,7 @@ beforeEach(() => {
     Array.from({ length: part ? 250 : 1000 }, (_, i) => detailsOf(part * 1000 + i)),
   );
   mocked.loadModels.mockResolvedValue({ models: { jet: ["A", "B"] }, spheres: ["B"] });
+  mocked.loadSets.mockRejectedValue(new Error("Cannot read it"));
   mocked.loadFolder.mockRejectedValue(new Error("Cannot read it"));
   mocked.loadAnimation.mockResolvedValue({ frames });
   mocked.loadImage.mockResolvedValue(document.createElement("img"));
@@ -379,13 +381,13 @@ it("the slider moves the keypoints through the frames of a folder", async () => 
   expect(document.querySelector("[role=alert]")).toBeNull();
 });
 
-it("← and → move the shown keypoints by a frame and stop at the ends", async () => {
+it("← and → show the keypoints, move them by a frame and stop at the ends", async () => {
   mocked.loadFolder.mockResolvedValue(DATA);
   await open();
   const now = () => document.querySelector("[role=slider]")!.getAttribute("aria-valuetext");
+  expect(isOn("Show Keypoints")).toBe("false");
   await press("ArrowRight");
-  await press("k");
-  expect(now()).toBe("0.0 s"); // they were not shown
+  expect([isOn("Show Keypoints"), now()]).toEqual(["true", "0.0 s"]);
   await press("ArrowRight");
   expect(now()).toBe("+0.1 s");
   for (let i = 0; i < 25; i++) await press("ArrowRight", document.body, { repeat: true });
@@ -393,9 +395,10 @@ it("← and → move the shown keypoints by a frame and stop at the ends", async
   for (let i = 0; i < 45; i++) await press("ArrowLeft", document.body, { repeat: true });
   expect(now()).toBe("−2.0 s");
   await press("ArrowRight", document.querySelector("[aria-label=Page]")!); // moves the cursor
-  await press("k");
-  await press("ArrowRight");
   expect([now(), chosen()]).toEqual(["−2.0 s", "f0"]);
+  await press("k");
+  await press("ArrowLeft");
+  expect([isOn("Show Keypoints"), now(), chosen()]).toEqual(["true", "0.0 s", "f0"]);
 });
 
 it.each([
@@ -418,12 +421,96 @@ it("what is chosen in the window … is kept", async () => {
   await click(button("Add A"));
   await click(button("Add B"));
   const saved = () => JSON.parse(localStorage.getItem("ai-mod-painter-viewer")!);
-  expect(saved().unticked).toEqual(["A"]);
-  expect(saved().polygons[0].points).toEqual(["A", "B"]);
+  expect(saved().chosen.unticked).toEqual(["A"]);
+  expect(saved().chosen.polygons[0].points).toEqual(["A", "B"]);
   await click(button("Move the point up"));
-  expect(saved().polygons[0].points).toEqual(["B", "A"]);
+  expect(saved().chosen.polygons[0].points).toEqual(["B", "A"]);
   await click(button("Remove"));
-  expect(saved().polygons[0].points).toEqual(["A"]);
+  expect(saved().chosen.polygons[0].points).toEqual(["A"]);
+});
+
+it("starts with the keypoints default of the dataset until the user changes them", async () => {
+  const shape = { points: ["A", "B"], line: "#FFFF3B30", fill: "#4DFF3B30", title: "wing" };
+  const sets = { default: { unticked: ["B"], polygons: [shape] }, basic: { unticked: ["A"], polygons: [] } };
+  mocked.loadSets.mockResolvedValue(sets);
+  const ticks = () => all("[role=dialog] input[type=checkbox]").map((one) => (one as HTMLInputElement).checked);
+  const name = () => document.querySelector<HTMLInputElement>("input[aria-label='Saved keypoints']")!.value;
+  const isOff = (label: string) => (button(label) as HTMLButtonElement).disabled;
+  const saved = () => JSON.parse(localStorage.getItem("ai-mod-painter-viewer") ?? "null");
+  /** The button of the window that asks. */
+  const answer = (label: string) =>
+    click([...document.querySelectorAll("[aria-modal=true] button")].find((b) => b.textContent === label)!);
+  // Of the rows with the same words, the one in the window.
+  const own = (label: string) => all("[aria-label=Keypoints] button").find((b) => b.textContent === label)!;
+
+  await open();
+  await click(button("Select keypoints"));
+  expect([name(), ticks(), own("Delete").hasAttribute("disabled")]).toEqual(["default", [true, false], true]);
+  expect(document.body.textContent).toContain("wing  (2 points)");
+  expect(saved()).toBeNull();
+
+  // Others under the same name, and back to those of the dataset.
+  await click(all("[role=dialog] input[type=checkbox]")[1]);
+  expect([name(), saved().chosen.unticked]).toEqual(["", []]);
+  await click(own("Save as…"));
+  const field = document.querySelector<HTMLInputElement>("[aria-modal=true] input")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "default");
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await answer("Save");
+  await answer("Replace");
+  expect([name(), Object.keys(saved().sets)]).toEqual(["default", ["default"]]);
+  await click(own("Delete"));
+  expect(document.querySelector("[aria-modal=true]")!.textContent).toContain("Those of the dataset");
+  await answer("Delete");
+  expect([name(), ticks()]).toEqual(["default", [true, false]]);
+  expect([saved().chosen, saved().sets]).toEqual([null, {}]);
+  expect(isOff("Save as…")).toBe(false);
+
+  // Unchanged, they are those of the next export.
+  await act(async () => root.unmount());
+  mocked.loadSets.mockResolvedValue({ default: sets.basic });
+  await open();
+  await click(button("Select keypoints"));
+  expect([name(), ticks()]).toEqual(["default", [false, true]]);
+});
+
+it("a window is dragged by its title and opens in the middle again", async () => {
+  Element.prototype.setPointerCapture = () => {};
+  await open({ welcomed: true });
+  const modal = () => document.querySelector<HTMLElement>("[aria-modal=true]")!;
+  const send = (target: Element, type: string, clientX: number, clientY: number) =>
+    act(async () => {
+      const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX, clientY });
+      target.dispatchEvent(event);
+    });
+  const drag = async (target: Element) => {
+    await send(target, "pointerdown", 10, 10);
+    await send(target, "pointermove", 60, 30);
+    await send(target, "pointerup", 60, 30);
+    await send(target, "pointermove", 200, 200);
+  };
+  const place = () => modal().style.translate;
+  expect(place()).toBe("0px 0px");
+  await drag(modal().querySelector("textarea")!);
+  expect(place()).toBe("0px 0px");
+  // Without a layout every box is at 0 in jsdom, so at least 80 px to the right stay.
+  await drag(modal().querySelector("h1")!);
+  expect(place()).toBe("80px 20px");
+  await click(button("OK"));
+  expect(place()).toBe("0px 0px");
+  await click(button("OK"));
+
+  await click(button("Custom keypoints"));
+  await drag(modal().querySelector("header")!);
+  expect(place()).toBe("80px 20px");
+  await drag(modal().querySelector("header button")!);
+  expect(place()).toBe("80px 20px");
+  await click(button("Point to space"));
+  const inner = all("[aria-modal=true]")[1];
+  await drag(inner.querySelector("header")!);
+  expect([inner.style.translate, place()]).toEqual(["80px 20px", "80px 20px"]); // not both twice
 });
 
 it("says what is wrong", async () => {

@@ -5,7 +5,7 @@ import type { Point, Vec3 } from "./matrix";
 
 const FIELD_OF_VIEW = (35 * Math.PI) / 180;
 const DEGREES_PER_PIXEL = 0.4;
-const MAX_PITCH = 89;
+const MAX_PITCH = 90;
 /** What one step of the wheel leaves of the distance. */
 const ZOOM_STEP = 0.85;
 /** The distances allowed, in radii of the model. */
@@ -13,6 +13,10 @@ const [CLOSEST, FARTHEST] = [0.05, 8];
 const OUTLINE_POINTS = 64;
 const TAN = Math.tan(FIELD_OF_VIEW / 2);
 
+/** The yaw and the pitch, in degrees. */
+export type View = readonly [yaw: number, pitch: number];
+
+const whole = (degrees: number) => ((degrees % 360) + 360) % 360;
 const radians = (degrees: number) => (degrees * Math.PI) / 180;
 const clamp = (value: number, low: number, high: number) => Math.min(Math.max(value, low), high);
 
@@ -31,7 +35,7 @@ export class Orbit {
   }
 
   /** To the right, up and forward as seen on screen. */
-  private axes(): [Vec3, Vec3, Vec3] {
+  axes(): [Vec3, Vec3, Vec3] {
     const [yaw, pitch] = [radians(this.yaw), radians(this.pitch)];
     const flat = Math.cos(pitch);
     const forward: Vec3 = [-flat * Math.cos(yaw), -flat * Math.sin(yaw), -Math.sin(pitch)];
@@ -48,8 +52,15 @@ export class Orbit {
   }
 
   turn(dx: number, dy: number): void {
-    this.yaw = (((this.yaw - dx * DEGREES_PER_PIXEL) % 360) + 360) % 360;
+    this.yaw = whole(this.yaw - dx * DEGREES_PER_PIXEL);
     this.pitch = clamp(this.pitch + dy * DEGREES_PER_PIXEL, -MAX_PITCH, MAX_PITCH);
+  }
+
+  /** Looks from so far on the shorter way from one view to another; 1 is the end of it. */
+  look(start: View, end: View, share: number): void {
+    const around = whole(end[0] - start[0] + 180) - 180;
+    this.yaw = whole(start[0] + around * share);
+    this.pitch = start[1] + (end[1] - start[1]) * share;
   }
 
   zoom(steps: number): void {

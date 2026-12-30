@@ -47,6 +47,7 @@ from ai_mod_painter.core.status import (
     format_pixel_distance,
     format_zoom,
 )
+from ai_mod_painter.core.view_cube import eased, seen_sides, view_from
 
 GOLDEN = Path(__file__).parents[1] / "viewer-src" / "tests" / "golden.json"
 SIZE = (1672, 941)
@@ -335,6 +336,26 @@ def _orbit() -> list[dict]:
     return steps
 
 
+def _cube() -> dict:
+    """The cube from some views, and the way between two of them."""
+    orbit, seen = Orbit((0, -7, -1.5), (12, 7, 1.5)), []
+    for view in ((215, 20), (180, 0), (0, 90), (180, -90), (37, -50), (270, 45)):
+        orbit.look(view, view, 1)
+        sides = [asdict(side) for side in seen_sides(orbit)]
+        seen.append({"view": view, "sides": sides})
+    cells = {(x, y, z) for x in (-1, 0, 1) for y in (-1, 0, 1) for z in (-1, 0, 1)}
+    ways = []
+    for start, end in (((215, 20), (0, 90)), ((350, -10), (45, 35)), ((0, 0), (180, 0))):
+        for share in (0, 0.25, 0.7, 1):
+            orbit.look(start, end, eased(share))
+            ways.append([start, end, share, [orbit.yaw, orbit.pitch]])
+    return {
+        "seen": seen,
+        "views": [[cell, view_from(cell)] for cell in sorted(cells - {(0, 0, 0)})],
+        "ways": ways,
+    }
+
+
 def _status() -> dict:
     """The texts of the status line, each after what it is made of."""
     zooms = [2 ** (i / 4) for i in range(-24, 25)] + [1 / 8, 1 / 16, 0.0999, 0.09996, 0.594]
@@ -380,6 +401,7 @@ def make() -> dict:
         "animation": animation,
         "surface": _surface(),
         "orbit": _orbit(),
+        "cube": _cube(),
         "status": _status(),
     }
 

@@ -597,7 +597,7 @@ def test_several_processes_give_the_same_as_one(root, models, options, tmp_path)
     done = []
     one = export_animations(animations, options, models, custom, workers=1)
     two = export_animations(
-        animations, other, models, custom, lambda s: done.append(s.done), workers=2
+        animations, other, models, custom, report=lambda s: done.append(s.done), workers=2
     )
     assert one == two and done == [1, 2, 3, 4, 5]
     assert index_of(options) == index_of(other)
@@ -850,7 +850,7 @@ def test_esc_while_checking_closes_the_dialog(qtbot, window, monkeypatch):
 
 
 def test_stop_ends_the_export_and_a_failure_is_shown(qtbot, window, options, monkeypatch):
-    def slow(animations, options, models, custom, report, is_cancelled, title):
+    def slow(animations, options, models, custom, sets, report, is_cancelled, title):
         while not is_cancelled():
             time.sleep(0.01)
         return export.Summary(done=1, exported=1, stopped=True)

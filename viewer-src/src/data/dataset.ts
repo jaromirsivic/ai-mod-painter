@@ -8,6 +8,7 @@
 import type { Matrix, Vec3 } from "../geometry/matrix";
 import type { MeshData } from "../geometry/mesh";
 import type { Rectangle } from "../geometry/view";
+import { type KeypointSet, readSets } from "../state/shapes";
 
 /** From the top to the bottom. */
 export const LAYERS = [
@@ -23,6 +24,9 @@ export type LayerId = (typeof LAYERS)[number]["id"];
 
 /** Folders in one part of the extended index, as `export_viewer.py` writes them. */
 export const PART_SIZE = 1000;
+
+/** The set of keypoints in use until the user chooses other ones. */
+export const FIRST_SET = "default";
 
 /** What the page shows first. */
 export interface Manifest {
@@ -163,6 +167,9 @@ export async function loadIndex(): Promise<FolderEntry[]> {
 /** The details of the folders from `part * PART_SIZE` on. */
 export const loadDetails = (part: number) => load<FolderDetails[]>(`index-extended/${part}`);
 export const loadModels = () => load<ModelNames>("models");
+/** The keypoints saved in the application, by their names; an older export has none. */
+export const loadSets = async (): Promise<Record<string, KeypointSet>> =>
+  readSets(await load<unknown>("sets"));
 export const loadMesh = (model: string) => load<MeshData>(`models/${model}`);
 export const loadFolder = (entry: FolderEntry) =>
   load<FolderData>(`folders/${entry.name}`);

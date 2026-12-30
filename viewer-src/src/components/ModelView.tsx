@@ -1,16 +1,19 @@
 /**
  * The 3D model of an aircraft with the custom keypoints on it. See `ui/model_view.py`.
  *
- * Dragging with the left button turns it, with the middle one moves it, and the wheel zooms.
+ * Dragging with the left button turns it, with the middle one moves it, and the wheel zooms. The
+ * cube in the corner looks at it from a side.
  */
 
 import { Center, Text } from "@mantine/core";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Point, Vec3 } from "../geometry/matrix";
 import type { Anchor, Surface } from "../geometry/mesh";
-import { Orbit } from "../geometry/orbit";
+import { Orbit, type View } from "../geometry/orbit";
+import { eased, TURN_MS, viewFrom } from "../geometry/viewCube";
 import { ModelRenderer } from "../model3d/renderer";
 import * as colors from "./colors";
+import { ViewCube } from "./ViewCube";
 import classes from "./viewer.module.css";
 
 const PROMPT = "Please click on the plane";
@@ -45,6 +48,8 @@ export function ModelView({ surface, points, chosen, isPlacing, onPlaced, hides 
   const [problem, setProblem] = useState("");
   /** Counts the changes of the orbit, which changes in place. */
   const [moves, setMoves] = useState(0);
+  /** Where the cube turns the model from and to; the mouse stops it. */
+  const [turn, setTurn] = useState<{ start: View; end: View } | null>(null);
   /** When the prompt was shown last, 0 for never. */
   const [prompted, setPrompted] = useState(0);
   const mouse = useRef<{ last: Point; pressed: Point | null } | null>(null);
@@ -63,19 +68,36 @@ export function ModelView({ surface, points, chosen, isPlacing, onPlaced, hides 
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
+    const view = element.parentElement!; // also over the cube
     const onWheel = (event: WheelEvent) => {
       event.preventDefault();
       orbit.zoom(-event.deltaY / NOTCH[event.deltaMode]);
       setMoves((count) => count + 1);
     };
-    element.addEventListener("wheel", onWheel, { passive: false });
+    view.addEventListener("wheel", onWheel, { passive: false });
     return () => {
       observer.disconnect();
-      element.removeEventListener("wheel", onWheel);
+      view.removeEventListener("wheel", onWheel);
       renderer.current?.release();
       renderer.current = null;
     };
   }, [orbit]);
+
+  useEffect(() => {
+    if (!turn) return;
+    let request = 0;
+    let since: number | null = null;
+    const onFrame = (now: number) => {
+      since ??= now;
+      const share = (now - since) / TURN_MS;
+      orbit.look(turn.start, turn.end, eased(share));
+      setMoves((count) => count + 1);
+      if (share < 1) request = requestAnimationFrame(onFrame);
+      else setTurn(null);
+    };
+    request = requestAnimationFrame(onFrame);
+    return () => cancelAnimationFrame(request);
+  }, [orbit, turn]);
 
   useEffect(() => setPrompted(isPlacing ? Date.now() : 0), [isPlacing]);
   useEffect(() => {
@@ -144,6 +166,7 @@ export function ModelView({ surface, points, chosen, isPlacing, onPlaced, hides 
           if (event.button > 1) return;
           event.preventDefault();
           event.currentTarget.setPointerCapture(event.pointerId);
+          setTurn(null);
           const at = place(event);
           mouse.current = { last: at, pressed: event.button === 0 ? at : null };
         }}
@@ -174,6 +197,14 @@ export function ModelView({ surface, points, chosen, isPlacing, onPlaced, hides 
         }}
       />
       <canvas ref={over} className={classes.overlay} />
+      {!problem && (
+        <ViewCube
+          orbit={orbit}
+          onLook={(from) =>
+            setTurn({ start: [orbit.yaw, orbit.pitch], end: viewFrom(from) })
+          }
+        />
+      )}
       {isPlacing && prompted > 0 && <div className={classes.prompt}>{PROMPT}</div>}
       {problem && (
         <Center pos="absolute" inset={0} p="xl">

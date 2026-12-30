@@ -1,9 +1,10 @@
 """The low-poly 3D model of an aircraft with the custom keypoints on it.
 
 Dragging with the left button turns it, with the middle one moves it, and the wheel zooms
-(``core/orbit.py``). While ``set_placing`` is on, a click that is not a drag tells with ``placed``
-where on the surface it was (``core/surface.py``). A yellow line at the top asks for that click for
-a while, and again after one beside the aircraft.
+(``core/orbit.py``). A click on the cube in the corner looks from there (``core/view_cube.py``).
+While ``set_placing`` is on, a click that is not a drag tells with ``placed`` where on the surface
+it was (``core/surface.py``). A yellow line at the top asks for that click for a while, and again
+after one beside the aircraft.
 
 OpenGL draws the surface, as painting up to 60 000 triangles without it takes a fifth of a second.
 The points and spheres are painted over it in the colors of the image view: a point behind the
@@ -16,9 +17,10 @@ from collections.abc import Callable, Sequence
 from functools import lru_cache
 
 import numpy as np
-from PySide6.QtCore import QPointF, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPointF, Qt, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import (
     QColor,
+    QFont,
     QMatrix4x4,
     QMouseEvent,
     QOffscreenSurface,
@@ -28,6 +30,7 @@ from PySide6.QtGui import (
     QPen,
     QPolygonF,
     QSurfaceFormat,
+    QTransform,
     QVector3D,
     QWheelEvent,
 )
@@ -41,8 +44,17 @@ from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 from ai_mod_painter.core.keypoints import Keypoint
-from ai_mod_painter.core.orbit import Orbit
+from ai_mod_painter.core.orbit import Orbit, View
 from ai_mod_painter.core.surface import Place, Surface
+from ai_mod_painter.core.view_cube import (
+    SIZE,
+    TURN_MS,
+    Direction,
+    Pixel,
+    eased,
+    seen_sides,
+    view_from,
+)
 from ai_mod_painter.ui.image_view import (
     BACKGROUND,
     BOX_PARTIAL,
@@ -67,6 +79,11 @@ PROMPT_MS = 5000
 PROMPT_SIZE = 24  # px, the letters
 PROMPT_TOP = 16
 MODEL_COLOR = QColor(184, 194, 209)
+CUBE_MARGIN = 8
+CUBE, CUBE_UNDER = QColor(214, 220, 228), QColor(77, 171, 247)
+CUBE_EDGE, CUBE_TEXT = QColor(84, 94, 108), QColor(30, 36, 44)
+CUBE_LETTERS = 0.36
+"""Their height, when the side of the cube goes from -1 to 1."""
 _FLOAT, _TRIANGLES, _DEPTH_TEST, _COLOR_AND_DEPTH = 0x1406, 0x0004, 0x0B71, 0x4100
 _STRIDE = 24
 """Bytes of a corner: its place and the normal of its triangle, three floats each."""
@@ -174,6 +191,7 @@ class _Canvas(QOpenGLWidget):
         painter = QPainter(self)
         self._view.paint_points(painter)
         self._view.paint_prompt(painter)
+        self._view.paint_cube(painter)
         painter.end()
 
 
@@ -199,6 +217,16 @@ class ModelView(QWidget):
         self._pressed: QPointF | None = None
         """Where the left button went down, until that becomes a drag."""
         self._last: QPointF | None = None
+        self._mouse: QPointF | None = None
+        self._pressed_cell: Direction | None = None
+        """The cell of the cube where the left button went down."""
+        self._turn: tuple[View, View] = ((0, 0), (0, 0))
+        self._turning = QVariantAnimation(self)
+        self._turning.setDuration(TURN_MS)
+        self._turning.setStartValue(0.0)
+        self._turning.setEndValue(1.0)
+        self._turning.valueChanged.connect(self._on_turning)
+        self.setMouseTracking(True)
         self._canvas = _Canvas(self) if opengl_works() else None
         self.message = QLabel()
         self.message.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -223,7 +251,8 @@ class ModelView(QWidget):
         self.orbit = Orbit(surface.low, surface.high) if surface is not None else None
         self._hides = hides
         self._colors = {}
-        self._pressed = self._last = None
+        self._turning.stop()
+        self._pressed = self._last = self._pressed_cell = None
         if self._canvas is not None:
             self._canvas.setVisible(surface is not None)
             self.message.setVisible(surface is None)
@@ -271,12 +300,22 @@ class ModelView(QWidget):
     # --- mouse -------------------------------------------------------------------------
 
     def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        self._pressed_cell = None
+        cell = self._cell_at(event.position())
+        if cell is not None:
+            if event.button() == Qt.MouseButton.LeftButton:
+                self._pressed_cell = cell
+            return
         if event.button() in (Qt.MouseButton.LeftButton, Qt.MouseButton.MiddleButton):
+            self._turning.stop()
             self._last = event.position()
             is_left = event.button() == Qt.MouseButton.LeftButton
             self._pressed = event.position() if is_left else None
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        before, self._mouse = self._mouse, event.position()
+        if self._last is None and (self._is_by_cube(before) or self._is_by_cube(self._mouse)):
+            self._redraw()  # what is under the mouse
         if self.orbit is None or self._last is None:
             return
         if self._pressed is not None:
@@ -292,6 +331,14 @@ class ModelView(QWidget):
         self._redraw()
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        cell, self._pressed_cell = self._pressed_cell, None
+        if cell is not None:
+            if (
+                event.button() == Qt.MouseButton.LeftButton
+                and self._cell_at(event.position()) == cell
+            ):
+                self._look_from(cell)
+            return
         clicked, self._pressed = self._pressed, None
         self._last = None
         if clicked is None or not self._placing or self.surface is None:
@@ -307,6 +354,65 @@ class ModelView(QWidget):
         if self.orbit is not None:
             self.orbit.zoom(event.angleDelta().y() / 120)
             self._redraw()
+
+    def leaveEvent(self, event: QEvent) -> None:  # noqa: N802
+        self._mouse = None
+        self._redraw()
+        super().leaveEvent(event)
+
+    # --- cube --------------------------------------------------------------------------
+
+    def _cube_corner(self) -> QPointF:
+        return QPointF(self.width() - CUBE_MARGIN - SIZE, CUBE_MARGIN)
+
+    def _is_by_cube(self, position: QPointF | None) -> bool:
+        if position is None:
+            return False
+        place = position - self._cube_corner()
+        return 0 <= place.x() <= SIZE and 0 <= place.y() <= SIZE
+
+    def _cell_at(self, position: QPointF | None) -> Direction | None:
+        """Where a click there would look from; ``None`` beside the cube."""
+        if self.orbit is None or not self.can_draw() or not self._is_by_cube(position):
+            return None
+        place = position - self._cube_corner()
+        for side in seen_sides(self.orbit):
+            for cell in side.cells:
+                if _polygon(cell.corners).containsPoint(place, Qt.FillRule.OddEvenFill):
+                    return cell.direction
+        return None
+
+    def _look_from(self, direction: Direction) -> None:
+        self._turning.stop()
+        self._turn = (self.orbit.yaw, self.orbit.pitch), view_from(direction)
+        self._turning.start()
+
+    def _on_turning(self, share: float) -> None:
+        if self.orbit is not None:
+            self.orbit.look(*self._turn, eased(share))
+            self._redraw()
+
+    def paint_cube(self, painter: QPainter) -> None:
+        is_dragging = self._last is not None
+        under = None if is_dragging else self._cell_at(self._mouse)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.save()
+        painter.translate(self._cube_corner())
+        edge = QPen(CUBE_EDGE, 1.5)
+        edge.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        for side in seen_sides(self.orbit):
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(CUBE)
+            painter.drawPolygon(_polygon(side.corners))
+            painter.setBrush(CUBE_UNDER)
+            for cell in side.cells:
+                if cell.direction == under:
+                    painter.drawPolygon(_polygon(cell.corners))
+            painter.setPen(edge)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawPolygon(_polygon(side.corners))
+            painter.fillPath(_written(side.name, side.centre, side.right, side.up), CUBE_TEXT)
+        painter.restore()
 
     # --- points ------------------------------------------------------------------------
 
@@ -362,3 +468,20 @@ class ModelView(QWidget):
                 for color, width in ((DOT_RIM, SELECTED_WIDTH + 2), (SELECTED, SELECTED_WIDTH)):
                     painter.setPen(QPen(color, width))
                     painter.drawEllipse(centre, SELECTED_RADIUS, SELECTED_RADIUS)
+
+
+def _polygon(corners: Sequence[Pixel]) -> QPolygonF:
+    return QPolygonF([QPointF(x, y) for x, y in corners])
+
+
+def _written(text: str, centre: Pixel, right: Pixel, up: Pixel) -> QPainterPath:
+    """A text on a side of the cube."""
+    font = QFont()
+    font.setBold(True)
+    font.setPixelSize(100)
+    path = QPainterPath()
+    path.addText(0, 0, font, text)
+    middle = path.boundingRect().center()
+    scale = CUBE_LETTERS / 100
+    onto = QTransform(right[0], right[1], -up[0], -up[1], *centre)
+    return onto.map(path.translated(-middle) * QTransform.fromScale(scale, scale))

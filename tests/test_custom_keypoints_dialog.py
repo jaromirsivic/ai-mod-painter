@@ -10,8 +10,9 @@ from PySide6.QtWidgets import QApplication
 
 from ai_mod_painter.core.custom_keypoints import MAX_CUSTOM
 from ai_mod_painter.core.keypoints import KeypointLibrary
+from ai_mod_painter.core.view_cube import seen_sides
 from ai_mod_painter.ui.custom_keypoints_dialog import CustomKeypointsDialog
-from ai_mod_painter.ui.model_view import NO_OPENGL, PROMPT, ModelView
+from ai_mod_painter.ui.model_view import CUBE_UNDER, NO_OPENGL, PROMPT, ModelView
 
 LEFT = Qt.MouseButton.LeftButton
 
@@ -222,6 +223,60 @@ def test_dragging_turns_moves_and_zooms_and_adds_nothing(qtbot, make_dialog):
     )
     QApplication.sendEvent(view, wheel)
     assert orbit.distance < distance
+
+
+def test_a_click_on_the_cube_turns_the_model_and_adds_nothing(qtbot, make_dialog):
+    dialog = make_dialog()
+    view, orbit = dialog.view, dialog.view.orbit
+    dialog.plane_button.click()
+    target, distance = orbit.target.copy(), orbit.distance
+
+    def on_cube(name):
+        """The middle of a side of the cube."""
+        side = next(side for side in seen_sides(orbit) if side.name == name)
+        return (view._cube_corner() + QPointF(*side.centre)).toPoint()
+
+    qtbot.mouseClick(view, LEFT, pos=on_cube("TOP"))
+    qtbot.waitUntil(lambda: view._turning.state() == view._turning.State.Stopped)
+    assert (orbit.yaw, orbit.pitch) == (0, 90)
+    assert orbit.target == pytest.approx(target) and orbit.distance == distance
+    assert names(dialog) == [] and view.is_placing()
+    # An edge of the only side seen leads on.
+    qtbot.mouseClick(view, LEFT, pos=on_cube("TOP") - QPoint(0, 25))
+    qtbot.waitUntil(lambda: view._turning.state() == view._turning.State.Stopped)
+    assert (orbit.yaw, orbit.pitch) == pytest.approx((180, 45))
+    # Pressed on the cube and released beside it is no click, and neither turns it.
+    qtbot.mousePress(view, LEFT, pos=on_cube("FRONT"))
+    _move(view, QPoint(50, 90), LEFT)
+    qtbot.mouseRelease(view, LEFT, pos=QPoint(50, 90))
+    assert (orbit.yaw, orbit.pitch) == pytest.approx((180, 45)) and names(dialog) == []
+    # Taking the model stops it on the way.
+    qtbot.mouseClick(view, LEFT, pos=on_cube("FRONT"))
+    qtbot.mousePress(view, LEFT, pos=QPoint(50, 90))
+    assert view._turning.state() == view._turning.State.Stopped
+    qtbot.mouseRelease(view, LEFT, pos=QPoint(300, 90))
+
+
+def test_the_cell_under_the_mouse_is_lit(qtbot, make_dialog):
+    view = make_dialog().view
+
+    def blue():
+        image = QImage(view.size(), QImage.Format.Format_ARGB32)
+        image.fill(0)
+        painter = QPainter(image)
+        view.paint_cube(painter)
+        painter.end()
+        return image.pixelColor(place) == CUBE_UNDER
+
+    top = next(side for side in seen_sides(view.orbit) if side.name == "TOP")
+    corner = next(cell for cell in top.cells if cell.direction == (1, 1, 1))
+    middle = np.mean(corner.corners, axis=0)
+    place = (view._cube_corner() + QPointF(*middle)).toPoint()
+    assert not blue()
+    _move(view, place, Qt.MouseButton.NoButton)
+    assert blue()
+    QApplication.sendEvent(view, QEvent(QEvent.Type.Leave))
+    assert not blue()
 
 
 def _move(view, pos, buttons):

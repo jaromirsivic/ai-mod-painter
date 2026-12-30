@@ -14,7 +14,7 @@ import numpy as np
 FIELD_OF_VIEW = math.radians(35)
 """From the bottom to the top of the view."""
 DEGREES_PER_PIXEL = 0.4
-MAX_PITCH = 89.0
+MAX_PITCH = 90.0
 ZOOM_STEP = 0.85
 """What one step of the wheel leaves of the distance."""
 CLOSEST, FARTHEST = 0.05, 8.0
@@ -22,6 +22,8 @@ CLOSEST, FARTHEST = 0.05, 8.0
 OUTLINE_POINTS = 64
 
 Size = tuple[float, float]
+View = tuple[float, float]
+"""The yaw and the pitch, in degrees."""
 _TAN = math.tan(FIELD_OF_VIEW / 2)
 
 
@@ -35,7 +37,7 @@ class Orbit:
         self.distance = 0.8 * self.radius / math.sin(FIELD_OF_VIEW / 2)
         self.yaw, self.pitch = 215.0, 20.0
 
-    def _axes(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    def axes(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """To the right, up and forward as seen on screen."""
         yaw, pitch = math.radians(self.yaw), math.radians(self.pitch)
         forward = -np.array(
@@ -46,7 +48,7 @@ class Orbit:
 
     @property
     def forward(self) -> np.ndarray:
-        return self._axes()[2]
+        return self.axes()[2]
 
     @property
     def eye(self) -> np.ndarray:
@@ -57,6 +59,12 @@ class Orbit:
         self.yaw = (self.yaw - dx * DEGREES_PER_PIXEL) % 360
         self.pitch = min(max(self.pitch + dy * DEGREES_PER_PIXEL, -MAX_PITCH), MAX_PITCH)
 
+    def look(self, start: View, end: View, share: float) -> None:
+        """Look from so far on the shorter way from one view to another; 1 is the end of it."""
+        around = (end[0] - start[0] + 180) % 360 - 180
+        self.yaw = (start[0] + around * share) % 360
+        self.pitch = start[1] + (end[1] - start[1]) * share
+
     def zoom(self, steps: float) -> None:
         """Come closer, or go away with negative steps."""
         distance = self.distance * ZOOM_STEP**steps
@@ -64,13 +72,13 @@ class Orbit:
 
     def move(self, dx: float, dy: float, size: Size) -> None:
         """Move the model with the mouse, moved by so many pixels."""
-        right, up, _forward = self._axes()
+        right, up, _forward = self.axes()
         metres = 2 * self.distance * _TAN / size[1]
         self.target = self.target + (up * dy - right * dx) * metres
 
     def matrix(self, size: Size) -> np.ndarray:
         """The 4x4 matrix (rows) from the model to the -1..1 cube of OpenGL."""
-        right, up, forward = self._axes()
+        right, up, forward = self.axes()
         view = np.eye(4)
         view[:3, :3] = right, up, -forward
         view[:3, 3] = -view[:3, :3] @ self.eye
@@ -85,14 +93,14 @@ class Orbit:
 
     def ray(self, x: float, y: float, size: Size) -> tuple[np.ndarray, np.ndarray]:
         """The eye, and the direction from it through a pixel."""
-        right, up, forward = self._axes()
+        right, up, forward = self.axes()
         half = size[1] / 2
         across, above = (x - size[0] / 2) / half * _TAN, (half - y) / half * _TAN
         return self.eye, forward + right * across + up * above
 
     def on_screen(self, places: np.ndarray, size: Size) -> np.ndarray | None:
         """Pixels of places ``(count, 3)``; ``None`` when one is not before the camera."""
-        right, up, forward = self._axes()
+        right, up, forward = self.axes()
         away = np.asarray(places, dtype=float) - self.eye
         depth = away @ forward
         if (depth <= self.distance * 1e-3).any():

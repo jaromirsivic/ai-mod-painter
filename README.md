@@ -272,10 +272,12 @@ or Show rectangle is on.
 Its label names the frame, for example `keypoints: frame7  (8 / 40)`.
 
 - It starts on the frame shown, and follows the frame slider: whenever another frame is
-  shown (dragging, arrow keys, playback, another animation), it moves to the same frame.
+  shown (dragging, `,` and `.`, playback, another animation), it moves to the same frame.
   When the frame shown has no `scene.json`, it stays where it is, nothing is drawn and
   the status line says why.
-- Dragging it alone keeps the image and draws the keypoints of the other frame over it.
+- Dragging it alone keeps the image and draws the keypoints of the other frame over it. **←** and **→**
+  do the same by one frame and stop at the ends. While the keypoints are hidden, the first press only
+  shows them, as K does. In [Cycle](#cycle) the arrows move only what it shows just then.
 
 ### Custom keypoints
 
@@ -289,6 +291,7 @@ surface that is shown.
 | Drag with the left button | Turns the model |
 | Drag with the middle button | Moves it |
 | Mouse wheel | Zooms |
+| Click on the cube in the top right corner | Looks from there: from the front, the back, the left, the right, the top or the bottom, and at an edge or a corner of the cube from between them. The place and the zoom stay |
 | Click, while **Point on plane** is pressed | Adds a point right there on the surface |
 | Esc | Releases **Point on plane**; else closes the window |
 
@@ -710,6 +713,7 @@ the page says so. It only reads: nothing in the dataset changes.
 
 - First it shows the name of the project with the license, and after **OK** the keys. Another **OK** and it can be
   used; the first image is read meanwhile.
+- Every window can be dragged by its title.
 - On the left are the folders with their tags, a hundred on a page. The first one of a page shows at
   once, a click shows another, **↑** and **↓** go to the one before and after, also on another page.
 - **Light** and **Dark** above them are the colors of the page. The place around the image stays dark.
@@ -732,8 +736,8 @@ the page says so. It only reads: nothing in the dataset changes.
 | Auto Focus | F | Zooms to all aircraft, also of the folders you open next; again: the whole image |
 | Show Keypoints | K | The keypoints with the changes by hand, in the colors of the app |
 | + | | [Custom keypoints](#custom-keypoints) on the 3D models. They show on every aircraft of the model in all folders |
-| … | | Which keypoints are drawn, polygons, TicTacs and saved sets of them, see [Keypoints](#keypoints) |
-| Keypoints animation | ←, → | While the keypoints are shown: moves them, with the polygons, TicTacs and spheres, through the frames before and after the photo, as a rule from 2 s before it to 1.9 s after it. The images, the rectangles and the status bar stay those of the photo. Another folder starts at the photo again |
+| … | | Which keypoints are drawn, polygons, TicTacs and saved sets of them, see [Keypoints](#keypoints). The sets saved in the app as **default** and **basic** are there from the export; until you change something, default is in use. You can save others under these names, and **Delete** brings back those of the dataset |
+| Keypoints animation | ←, → | Moves the keypoints, with the polygons, TicTacs and spheres, through the frames before and after the photo, as a rule from 2 s before it to 1.9 s after it. The images, the rectangles and the status bar stay those of the photo. Another folder starts at the photo again. While the keypoints are hidden, the first press of an arrow only shows them |
 
 A tooltip on a button tells its key.
 
@@ -753,6 +757,7 @@ as scripts too:
 | `pixels/<animation>/<image>.js` | The three `.jxl` images once more, in base64. A page opened from a folder may show an image file, but not read its pixels, which the status bar needs |
 | `models/<model>.js` | `mesh-simple.json` of the model |
 | `models.js` | The names of the keypoints of every model |
+| `sets.js` | The saved keypoints `default` and `basic`, as they were in the app at the last export. One that is not saved there is left out; without `default` the page starts with all keypoints |
 
 Animations exported before there was a viewer have no such file: the page shows their images, but no
 keypoints. Those exported before it had a status bar lack the color, the distance or the field of view
@@ -875,7 +880,8 @@ uv run python -m ai_mod_painter.tagging apply --out <the folder prepare printed>
 | Space | Play / Stop |
 | ↑ / ↓ | Previous / next animation (across pages; stops at the first and the last) |
 | Ctrl+↑ / Ctrl+↓ | Previous / next animation marked for deletion (red row; across pages, only those the filter lists); nothing when there is none in that direction. Right after opening a folder or Reload it only says so until the marks of all pages are read |
-| ← / → or `,` / `.` | Previous / next frame (wraps around) |
+| ← / → | The keypoints of the previous / next frame over the same image (the keypoint slider, stops at the ends); hidden keypoints are shown first |
+| `,` / `.` | Previous / next frame (wraps around) |
 | D | Trash of the selected animation (gray or green row turns red and its prompt leaves the queue, red turns gray), then the next animation |
 | S | Approve the selected animation (never takes an approval back), pick a random prompt for the season of the frame's `weather_time` (see [Prompt queue](#prompt-queue)) and Add it for the frame shown, then the next animation; without such a prompt, without `weather_time` or without `render.png` in the frame it only approves and moves on; an approved animation with a prompt gets no other one (use Add); while the animation is still loading it does nothing |
 | M | Show / hide the [aircraft mask](#aircraft-mask) |

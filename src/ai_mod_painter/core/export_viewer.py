@@ -12,6 +12,7 @@
         index-extended/<n>.js    the folders of index/index-extended.json, ``PART_SIZE`` in each
         models.js                the names of the keypoints of every model
         models/<model>.js        its mesh-simple.json
+        sets.js                  the saved keypoints ``EXPORTED_SETS``, see ``keypoint_sets.py``
         folders/<animation>.js   the scene of the photo with the keypoints, see ``folder_data``
         animations/<animation>.js   the keypoints before and after the photo, see ``animation_data``
         pixels/<animation>/<image>.js   the same as the .jxl in data, in base64
@@ -33,6 +34,7 @@ from pathlib import Path
 
 from ai_mod_painter.core.custom_keypoints import CustomKeypoints
 from ai_mod_painter.core.files import write_atomically
+from ai_mod_painter.core.keypoint_sets import KeypointSet, dump_sets
 from ai_mod_painter.core.keypoints import (
     MESH_FILE,
     KeypointLibrary,
@@ -46,7 +48,9 @@ VIEWER_SOURCE = Path(__file__).resolve().parents[3] / "html"
 PAGE = "viewer.html"
 DATA = Path("viewer") / "data"
 MANIFEST_FILE = "manifest.json"
-MANIFEST, INDEX, MODELS = "manifest", "index", "models"
+MANIFEST, INDEX, MODELS, SETS = "manifest", "index", "models", "sets"
+EXPORTED_SETS = ("default", "basic")
+"""The page starts with the first one; it has its name too."""
 PART_SIZE = 1000
 """Folders in one ``index-extended/<n>.js``: the page reads only those it lists. It has the number
 too."""
@@ -141,6 +145,11 @@ def write_models(
         _write(target, f"models/{model}", text)
     names = {"models": library.names_by_model(), "spheres": sorted(library.spheres())}
     _write(target, MODELS, _json(names))
+
+
+def write_sets(target: Path, saved: Mapping[str, KeypointSet]) -> None:
+    """Those of the saved keypoints the page offers; one that is not there is left out."""
+    _write(target, SETS, dump_sets({name: saved[name] for name in EXPORTED_SETS if name in saved}))
 
 
 def folder_data(

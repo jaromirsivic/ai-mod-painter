@@ -1,14 +1,15 @@
 /** What a visitor sees first: the project with its license, and then the keys. */
 
-import { Button, Group, Kbd, Modal, Stack, Text, Textarea, Title } from "@mantine/core";
+import { Button, Group, Kbd, Stack, Text, Textarea, Title } from "@mantine/core";
 import { Fragment, useEffect, useState } from "react";
 import type { Manifest } from "../data/dataset";
 import { Icon } from "./icons";
+import { DRAG_HANDLE, MovableModal } from "./MovableModal";
 import classes from "./viewer.module.css";
 
 const KEYS: [keys: string[], what: string][] = [
   [["↑", "↓"], "The previous and the next image"],
-  [["←", "→"], "Move the keypoints back and forward in time, while they are shown (K)"],
+  [["←", "→"], "Show the keypoints, and then move them back and forward in time"],
   [["F"], "Auto Focus: zoom to the aircraft, and back to the whole image"],
   [["K"], "Show and hide the keypoints"],
   [["R"], "Show and hide a rectangle around every aircraft"],
@@ -33,20 +34,20 @@ export function Welcome({ manifest }: { manifest: Manifest | null }) {
   }, [step, after]);
   return (
     // Only OK closes it: whoever clicks beside it would miss the tips.
-    <Modal
+    <MovableModal
+      // The next one opens in the middle again.
+      key={step}
       opened={step !== "done"}
       onClose={() => {}}
       closeOnClickOutside={false}
       closeOnEscape={false}
       withCloseButton={false}
-      centered
       size={isLicense ? 720 : 560}
       padding="lg"
-      transitionProps={{ duration: 0 }}
       aria-label={isLicense ? manifest.projectName : "Tips"}
     >
       <Stack>
-        <Title order={1} className={classes.welcomeTitle}>
+        <Title order={1} className={`${classes.welcomeTitle} ${DRAG_HANDLE}`}>
           {isLicense ? manifest.projectName : "Tips"}
         </Title>
         {isLicense ? (
@@ -60,13 +61,12 @@ export function Welcome({ manifest }: { manifest: Manifest | null }) {
           <Tips />
         )}
         <Group justify="flex-end">
-          {/* Another one in every step, so that each takes the focus. */}
-          <Button key={step} autoFocus data-autofocus miw={96} onClick={() => setStep(after)}>
+          <Button autoFocus data-autofocus miw={96} onClick={() => setStep(after)}>
             OK
           </Button>
         </Group>
       </Stack>
-    </Modal>
+    </MovableModal>
   );
 }
 

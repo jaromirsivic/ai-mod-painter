@@ -1087,14 +1087,21 @@ class MainWindow(QMainWindow):
             return
         self.cancel_batch()
         self.stop()
-        custom = copy.deepcopy(self._keypoint_library.custom)
+        custom, sets = copy.deepcopy(self._keypoint_library.custom), dict(self._saved_keypoints)
 
         def check(animations, report, is_cancelled) -> ModelCheck:
             return check_models(animations, models, report, is_cancelled)
 
         def export_all(animations, options, title, report, is_cancelled) -> ExportSummary:
             return export_animations(
-                animations, options, models, custom, report, is_cancelled, f"{title} in {root}"
+                animations,
+                options,
+                models,
+                custom,
+                sets,
+                report,
+                is_cancelled,
+                f"{title} in {root}",
             )
 
         options = load_options(self._settings.value("export", "", type=str))
@@ -1700,6 +1707,18 @@ class MainWindow(QMainWindow):
         if self._animation is None or not self._animation.frames:
             return
         self.set_frame((self._index + delta) % len(self._animation.frames))
+
+    def step_keypoints(self, delta: int) -> None:
+        """← and →: the keypoints of the frame before or after, over the same image.
+
+        Hidden ones are shown first, on the frame of the image, but not in Cycle, which shows and
+        hides them itself.
+        """
+        if not self.animations.is_keypoints_on():
+            self._click_overlay(self.animations.keypoints_button)
+            return
+        slider = self.master.keypoint_slider
+        slider.setValue(slider.value() + delta)
 
     def _refresh(self) -> None:
         """Show the current frame once its images are decoded; until then keep the old one."""
@@ -2427,8 +2446,8 @@ class MainWindow(QMainWindow):
         return {
             Qt.Key.Key_Up: lambda: self.animations.select_next(-1),
             Qt.Key.Key_Down: lambda: self.animations.select_next(1),
-            Qt.Key.Key_Left: lambda: self.step(-1),
-            Qt.Key.Key_Right: lambda: self.step(1),
+            Qt.Key.Key_Left: lambda: self.step_keypoints(-1),
+            Qt.Key.Key_Right: lambda: self.step_keypoints(1),
             Qt.Key.Key_A: _nothing,
             Qt.Key.Key_C: _nothing if event.isAutoRepeat() else self.toggle_cycle_pause,
             Qt.Key.Key_D: self.mark_and_next,

@@ -21,6 +21,12 @@ export const DOT_INNER = 3.1;
 export const DOT_OUTER = 4.7;
 export const SELECTED_RADIUS = 7;
 export const SELECTED_WIDTH = 1.6;
+export const CUBE = "rgb(214 220 228)";
+export const CUBE_UNDER = "rgb(77 171 247)";
+export const CUBE_EDGE = "rgb(84 94 108)";
+export const CUBE_TEXT = "rgb(30 36 44)";
+/** The height of the letters, when the side of the cube goes from -1 to 1. */
+export const CUBE_LETTERS = 0.36;
 export const BLINK_MS = 500;
 
 export function dotColor({ outside, hidden }: Pick<Dot, "outside" | "hidden">): string {

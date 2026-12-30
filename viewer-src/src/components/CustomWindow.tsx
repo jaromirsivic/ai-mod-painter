@@ -10,7 +10,6 @@ import {
   Center,
   Group,
   Loader,
-  Modal,
   Radio,
   Select,
   Slider,
@@ -35,6 +34,7 @@ import {
 import { Icon } from "./icons";
 import { MetresInput } from "./MetresInput";
 import { ModelView } from "./ModelView";
+import { MovableModal } from "./MovableModal";
 import classes from "./viewer.module.css";
 
 const NEW_RADIUS = 1;
@@ -111,14 +111,12 @@ export function CustomWindow(props: Props) {
   const [low, high] = mesh?.bends() ?? [0, 0];
 
   return (
-    <Modal
+    <MovableModal
       opened
       onClose={() => (isPlacing ? setPlacing(false) : onClose())}
       closeOnClickOutside={false}
       title="Custom keypoints"
       size="86vw"
-      centered
-      transitionProps={{ duration: 0 }}
     >
       <Group align="stretch" wrap="nowrap" h="calc(86vh - 80px)" gap="md">
         {surface ? (
@@ -269,7 +267,7 @@ export function CustomWindow(props: Props) {
           }}
         />
       )}
-    </Modal>
+    </MovableModal>
   );
 }
 
@@ -284,13 +282,11 @@ function SpaceWindow({ kind, onAdd, onClose }: SpaceProps) {
   const [place, setPlace] = useState({ x: 0, y: 0, z: 0 });
   const [radius, setRadius] = useState(NEW_RADIUS);
   return (
-    <Modal
+    <MovableModal
       opened
       onClose={onClose}
       title={`Add ${kind.toLowerCase()} to space`}
-      centered
       zIndex={300}
-      transitionProps={{ duration: 0 }}
     >
       <Group grow align="end">
         {AXES.map(([axis, label, tip]) => (
@@ -324,6 +320,6 @@ function SpaceWindow({ kind, onAdd, onClose }: SpaceProps) {
           Add
         </Button>
       </Group>
-    </Modal>
+    </MovableModal>
   );
 }

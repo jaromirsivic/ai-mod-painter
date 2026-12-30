@@ -1,12 +1,14 @@
 import { Alert, Center, Loader, Tabs, Text } from "@mantine/core";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  FIRST_SET,
   type FolderEntry,
   knowsJxl,
   LAYERS,
   loadIndex,
   loadManifest,
   loadModels,
+  loadSets,
   type Manifest,
   type ModelNames,
 } from "../data/dataset";
@@ -20,6 +22,7 @@ import { keepLook, readLook } from "../state/look";
 import { PAGE_SIZE, pageOf, stepFrom } from "../state/pages";
 import { draggedWidth, type Side, WIDTHS } from "../state/panels";
 import { browserStorage, useSaved } from "../state/saved";
+import { EMPTY_SET, type KeypointSet, sameSet } from "../state/shapes";
 import { useShownFolder } from "../state/shown";
 import { CustomWindow } from "./CustomWindow";
 import { FolderList } from "./FolderList";
@@ -48,6 +51,7 @@ export function App() {
   /** `null` when it cannot be read, `undefined` until then. */
   const [manifest, setManifest] = useState<Manifest | null>();
   const [models, setModels] = useState(NO_MODELS);
+  const [sets, setSets] = useState<Record<string, KeypointSet>>({});
   const [problem, setProblem] = useState("");
   const [hasJxl, setHasJxl] = useState(true);
   useEffect(() => {
@@ -56,6 +60,7 @@ export function App() {
     );
     loadManifest().then(setManifest, () => setManifest(null));
     loadModels().then(setModels, () => {}); // the windows then say that there are none
+    loadSets().then(setSets, () => {}); // all keypoints are then shown first
     knowsJxl().then(setHasJxl);
   }, []);
   if (problem) {
@@ -68,7 +73,7 @@ export function App() {
   return (
     <>
       {folders ? (
-        <Viewer folders={folders} models={models} hasJxl={hasJxl} />
+        <Viewer folders={folders} models={models} sets={sets} hasJxl={hasJxl} />
       ) : (
         <Center h="100vh">
           <Loader />
@@ -92,10 +97,12 @@ function isTaken(event: KeyboardEvent): boolean {
 interface ViewerProps {
   folders: readonly FolderEntry[];
   models: ModelNames;
+  /** Those of the dataset. */
+  sets: Record<string, KeypointSet>;
   hasJxl: boolean;
 }
 
-function Viewer({ folders, models, hasJxl }: ViewerProps) {
+function Viewer({ folders, models, sets, hasJxl }: ViewerProps) {
   /** `null` only in a dataset without folders. */
   const [selected, setSelected] = useState(folders.length ? 0 : null);
   const page = selected === null ? 0 : pageOf(selected);
@@ -109,6 +116,8 @@ function Viewer({ folders, models, hasJxl }: ViewerProps) {
   /** How many frames after the photo the keypoints are shown. */
   const [step, setStep] = useState(0);
   const { saved, change } = useSaved();
+  const first = sets[FIRST_SET] ?? EMPTY_SET;
+  const chosen = saved.chosen ?? first;
   const meshes = useMeshes();
 
   const files = LAYERS.filter(({ id }) => shown.layers[id]).map(({ file }) => file);
@@ -127,8 +136,10 @@ function Viewer({ folders, models, hasJxl }: ViewerProps) {
       const later = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
       if (later) {
         event.preventDefault();
-        const isThere = animation?.frames[animation.photo + step + later];
-        if (shown.keypoints && isThere) setStep(step + later);
+        if (!shown.keypoints) {
+          setShown({ ...shown, keypoints: true });
+          setStep(0);
+        } else if (animation?.frames[animation.photo + step + later]) setStep(step + later);
         return;
       }
       const by = { ArrowUp: -1, ArrowDown: 1 }[event.key] as 1 | -1 | undefined;
@@ -158,11 +169,11 @@ function Viewer({ folders, models, hasJxl }: ViewerProps) {
             step && frame ? atFrame(data, frame) : data,
             (model) => customOf(saved.custom, model).points,
             meshes.ready,
-            new Set(saved.unticked),
-            saved.polygons,
+            new Set(chosen.unticked),
+            chosen.polygons,
           )
         : null,
-    [shown.keypoints, data, step, frame, saved, meshes.ready],
+    [shown.keypoints, data, step, frame, saved.custom, chosen, meshes.ready],
   );
   // The lowest layer is drawn first.
   const images = useMemo(
@@ -309,8 +320,10 @@ function Viewer({ folders, models, hasJxl }: ViewerProps) {
           names={names}
           spheres={spheres}
           models={byModel}
-          value={{ unticked: saved.unticked, polygons: saved.polygons }}
-          onChange={change}
+          value={chosen}
+          // Without a change of the user the next export may start with another one.
+          onChange={(next) => change({ chosen: sameSet(next, first) ? null : next })}
+          givenSets={sets}
           sets={saved.sets}
           onSets={(sets) => change({ sets })}
           onClose={() => setOpen({ ...open, keypoints: false })}

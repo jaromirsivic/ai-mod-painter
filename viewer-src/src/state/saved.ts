@@ -1,8 +1,8 @@
 /** What the browser keeps for the user. Nothing of it is ever written to the dataset. */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { type CustomKeypoints, readCustom } from "./custom";
-import { type KeypointSet, readNames, readSets, readShapes, type Shape } from "./shapes";
+import { type KeypointSet, readSet, readSets } from "./shapes";
 
 const KEY = "ai-mod-painter-viewer";
 /** A record of another version is not read. */
@@ -10,12 +10,13 @@ const VERSION = 1;
 
 export interface Saved {
   custom: CustomKeypoints;
-  unticked: string[];
-  polygons: Shape[];
+  /** `null` while the user has not changed what the dataset starts with. */
+  chosen: KeypointSet | null;
+  /** Those of the dataset are not among them, unless the user saved others under their names. */
   sets: Record<string, KeypointSet>;
 }
 
-export const NOTHING: Saved = { custom: {}, unticked: [], polygons: [], sets: {} };
+export const NOTHING: Saved = { custom: {}, chosen: null, sets: {} };
 
 /** `null` when the browser does not let the page have it. */
 export function browserStorage(): Storage | null {
@@ -33,8 +34,7 @@ export function readSaved(storage: Storage | null): Saved {
     if (record?.version !== VERSION) return NOTHING;
     return {
       custom: readCustom(record.custom),
-      unticked: readNames(record.unticked),
-      polygons: readShapes(record.polygons),
+      chosen: readSet(record.chosen),
       sets: readSets(record.sets),
     };
   } catch {
@@ -59,23 +59,29 @@ export interface SavedState {
 
 export function useSaved(): SavedState {
   const [saved, setSaved] = useState(() => readSaved(browserStorage()));
+  /** Two changes may come before the next render. */
+  const latest = useRef(saved);
+  const keep = useCallback((next: Saved) => {
+    latest.current = next;
+    setSaved(next);
+  }, []);
   useEffect(() => {
     // Another tab with the viewer: without this the last one to write would undo the other.
     const onStorage = (event: StorageEvent) => {
-      if (event.key === KEY || event.key === null) setSaved(readSaved(browserStorage()));
+      if (event.key === KEY || event.key === null) keep(readSaved(browserStorage()));
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
-  }, []);
+  }, [keep]);
   return {
     saved,
     change: useCallback(
       (values) => {
-        const next = { ...saved, ...values };
-        setSaved(next);
+        const next = { ...latest.current, ...values };
+        keep(next);
         writeSaved(browserStorage(), next);
       },
-      [saved],
+      [keep],
     ),
   };
 }

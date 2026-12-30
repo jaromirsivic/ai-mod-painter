@@ -877,15 +877,14 @@ def test_down_opens_the_next_animation(qtbot, window, make_tree):
     assert window.animation.name == "a2"
 
 
-def test_left_and_right_step_through_the_frames_and_wrap(qtbot, window, make_tree):
+def test_the_frames_are_stepped_through_and_wrap(qtbot, window, make_tree):
     open_first(qtbot, window, frame_tree(make_tree, frames=3))
-    target = window.animations.list_widget
-    press(qtbot, target, Qt.Key.Key_Left)
-    assert window.frame_index == 2
-    press(qtbot, target, Qt.Key.Key_Right)
-    assert window.frame_index == 0
-    press(qtbot, target, Qt.Key.Key_Right)
-    assert window.frame_index == 1
+    actions = {a.shortcut().toString(): a for a in window.findChildren(QAction)}
+    seen = []
+    for key in (",", ".", "."):
+        actions[key].trigger()
+        seen.append(window.frame_index)
+    assert seen == [2, 0, 1]
 
 
 def selected_name(window):
@@ -2380,6 +2379,38 @@ def test_the_keypoint_slider_follows_the_frame_slider(qtbot, window, make_tree, 
     assert window.shown_index == 2
     assert dots(window) == [pytest.approx((4.8, 2.0)), pytest.approx((4.9, 2.0))]
     assert window.message_label.text() == ""
+
+
+def test_left_and_right_show_the_keypoints_and_then_move_them(qtbot, window, make_tree, models_dir):
+    open_first(qtbot, window, scene_only_tree(make_tree))
+    window.animations.set_models_folder(models_dir)
+    slider, target = window.master.keypoint_slider, window.animations.list_widget
+
+    def keys(*keys):
+        for key in keys:
+            press(qtbot, target, key)
+        return window.animations.is_keypoints_on(), slider.value()
+
+    left, right = Qt.Key.Key_Left, Qt.Key.Key_Right
+    assert keys(right) == (True, 0) and slider.isEnabled()
+    image = window.image
+    assert keys(right) == (True, 1)
+    assert dots(window) == [pytest.approx((4.8, 2.0)), pytest.approx((4.9, 2.0))]
+    assert keys(right, right, right) == (True, 2)  # it stops at the end
+    assert keys(left) == (True, 1)
+    assert keys(left, left) == (True, 0)
+    assert window.image is image and window.frame_index == 0
+    keys(right)
+    window.animations.keypoints_button.click()
+    assert keys(left) == (True, 0)  # again those of the image
+
+
+def test_left_and_right_without_a_models_folder_ask_for_one(qtbot, window, make_tree, monkeypatch):
+    asked = []
+    monkeypatch.setattr(QMessageBox, "information", lambda *args: asked.append(args[1]))
+    open_first(qtbot, window, scene_only_tree(make_tree))
+    press(qtbot, window.animations.list_widget, Qt.Key.Key_Right)
+    assert asked == ["Show Keypoints"] and not window.animations.is_keypoints_on()
 
 
 def test_without_scene_json_the_keypoint_slider_stays_disabled(
@@ -3938,6 +3969,18 @@ def test_k_and_r_do_nothing_in_cycle(cycling):
     assert phase(cycling) == before and not cycling.animations.is_rectangle_on()
     cycling._end_cycle()
     assert (cycling.animations.is_keypoints_on(), cycling.animations.is_rectangle_on()) == was
+
+
+def test_left_and_right_in_cycle_move_only_the_keypoints_it_shows(cycling):
+    slider = cycling.master.keypoint_slider
+    hidden = shown = 0
+    for _ in range(4):
+        at, is_on = slider.value(), cycling.animations.is_keypoints_on()
+        send_key(cycling, Qt.Key.Key_Left if at else Qt.Key.Key_Right)
+        assert (slider.value() != at) == is_on == cycling.animations.is_keypoints_on()
+        hidden, shown = hidden + (not is_on), shown + is_on
+        tick(cycling)
+    assert hidden and shown and cycling._cycle is not None
 
 
 def test_plus_without_a_model_with_a_surface_says_so(window, monkeypatch, tmp_path):

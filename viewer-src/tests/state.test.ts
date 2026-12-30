@@ -25,6 +25,7 @@ import {
   type Shape,
   withNames,
 } from "../src/state/shapes";
+import { reachable } from "../src/state/windows";
 
 const POINT = { x: 1, y: 2, z: 3, r: 0, onPlane: true };
 
@@ -159,3 +160,13 @@ it.each([
 ] as const)("the %s panel dragged to %i of %i px is %j wide", (side, wanted, room, width) =>
   expect(draggedWidth(side, wanted, room)).toBe(width),
 );
+
+it("the title of a dragged window stays in the page", () => {
+  // 400 x 300 in the middle of 1000 x 800, moved by 50 px to the right.
+  const box = { left: 350, right: 750, top: 250, bottom: 550 };
+  const title = { left: 350, right: 750, top: 250, bottom: 300 };
+  const drag = (x: number, y: number) => reachable([x, y], [50, 0], box, title, [1000, 800]);
+  expect(drag(-120, 33)).toEqual([-120, 33]);
+  expect(drag(-9999, -9999)).toEqual([-620, -250]);
+  expect(drag(9999, 9999)).toEqual([620, 500]);
+});

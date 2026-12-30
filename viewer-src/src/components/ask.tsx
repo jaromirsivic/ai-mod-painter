@@ -1,7 +1,8 @@
 /** Small windows that ask: for a yes, or for a name. */
 
-import { Button, Group, Modal, Text, TextInput } from "@mantine/core";
+import { Button, Group, Text, TextInput } from "@mantine/core";
 import { createContext, type ReactNode, useCallback, useContext, useState } from "react";
+import { MovableModal } from "./MovableModal";
 
 export interface Ask {
   confirm: (title: string, question: string, yes: string) => Promise<boolean>;
@@ -45,13 +46,11 @@ export function AskProvider({ children }: { children: ReactNode }) {
   return (
     <AskContext value={value}>
       {children}
-      <Modal
+      <MovableModal
         opened={question !== null}
         onClose={() => question?.answer(null)}
         title={question?.title}
         zIndex={1000}
-        centered
-        transitionProps={{ duration: 0 }}
       >
         {question && (
           <form
@@ -77,7 +76,7 @@ export function AskProvider({ children }: { children: ReactNode }) {
             </Group>
           </form>
         )}
-      </Modal>
+      </MovableModal>
     </AskContext>
   );
 }

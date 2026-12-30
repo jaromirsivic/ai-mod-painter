@@ -15,8 +15,9 @@ import {
 import type { Matrix, Point, Vec3 } from "../src/geometry/matrix";
 import { add } from "../src/geometry/matrix";
 import { Mesh, type MeshData } from "../src/geometry/mesh";
-import { Orbit } from "../src/geometry/orbit";
+import { Orbit, type View } from "../src/geometry/orbit";
 import { makeOverlay, type Overlay } from "../src/geometry/overlay";
+import { eased, seenSides, type Side, viewFrom } from "../src/geometry/viewCube";
 import { atFrame } from "../src/state/animation";
 import type { CustomKeypoint } from "../src/state/custom";
 import { readShapes } from "../src/state/shapes";
@@ -45,6 +46,11 @@ interface Golden {
     pixel: Point | null;
     outline: Point[] | null;
   }[];
+  cube: {
+    seen: { view: View; sides: Side[] }[];
+    views: [Vec3, View][];
+    ways: [start: View, end: View, share: number, view: View][];
+  };
   status: {
     zoom: [number, string][];
     pixel: [number, number, Rgba, string][];
@@ -168,5 +174,19 @@ it("the camera around a model moves the same", () => {
       outline: orbit.outline([5, 1, 0.5], 1.25, size),
     };
     expectClose(found, wanted, 1e-6, action);
+  }
+});
+
+it("the cube beside a model is the same", () => {
+  const orbit = new Orbit([0, -7, -1.5], [12, 7, 1.5]);
+  for (const { view, sides } of golden.cube.seen) {
+    orbit.look(view, view, 1);
+    expectClose(seenSides(orbit), sides, 1e-6, view.join());
+  }
+  expect(golden.cube.views).toHaveLength(26);
+  for (const [cell, view] of golden.cube.views) expectClose(viewFrom(cell), view, 1e-9);
+  for (const [start, end, share, view] of golden.cube.ways) {
+    orbit.look(start, end, eased(share));
+    expectClose([orbit.yaw, orbit.pitch], view, 1e-9);
   }
 });

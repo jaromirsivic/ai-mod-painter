@@ -14,6 +14,8 @@ from ai_mod_painter.core.custom_keypoints import CustomKeypoints
 from ai_mod_painter.core.export import LOG_FILE, RIGHTS, Options, export_animations
 from ai_mod_painter.core.export_index import EXTENDED_FILE, INDEX_DIR, INDEX_FILE, ExportIndex
 from ai_mod_painter.core.export_viewer import NOT_BUILT, PART_SIZE
+from ai_mod_painter.core.keypoint_polygons import KeypointPolygon, TicTac
+from ai_mod_painter.core.keypoint_sets import KeypointSet
 from ai_mod_painter.core.keypoints import KeypointLibrary, aircraft_boxes, project, read_scene
 from ai_mod_painter.core.manual_keypoints import Manual, ManualPoint, write_manual
 from tests.test_export import (  # noqa: F401  (fixtures)
@@ -73,6 +75,7 @@ def test_the_page_and_its_data_are_beside_the_dataset(root, models, options):
         "index.js",
         "index-extended/0.js",
         "models.js",
+        "sets.js",
         "models/jet.js",
         *(f"{kind}/{n}.js" for kind in ("folders", "animations") for n in NAMES[:2]),
         *(f"pixels/{n}/{image}.js" for n in NAMES[:2] for image in IMAGES),
@@ -86,6 +89,29 @@ def test_the_page_and_its_data_are_beside_the_dataset(root, models, options):
     assert data(options, "manifest") == {"projectName": "Jets", "license": "Do what\nyou want"}
     assert data(options, "models/jet") == read(models / "jet", "mesh-simple.json")
     assert data(options, "models") == {"models": {"jet": ["A", "B"]}, "spheres": []}
+
+
+def test_the_page_gets_the_saved_keypoints_default_and_basic(root, models, options):
+    shapes = (
+        KeypointPolygon(("A", "B"), "#FFFF3B30", "#4DFF3B30", "wing"),
+        TicTac(("A", "B"), "#FF00B7FF", "#4D00B7FF"),
+    )
+    default = KeypointSet(frozenset({"B", "A"}), shapes)
+    run(root, options, models, NAMES[0], sets={"mine": KeypointSet(), "default": default})
+    assert data(options, "sets") == {
+        "default": {
+            "unticked": ["A", "B"],
+            "polygons": [
+                {"points": ["A", "B"], "line": "#FFFF3B30", "fill": "#4DFF3B30", "title": "wing"},
+                {"spheres": ["A", "B"], "line": "#FF00B7FF", "fill": "#4D00B7FF", "title": ""},
+            ],
+        }
+    }
+    basic = KeypointSet(frozenset({"A"}))
+    run(root, options, models, NAMES[1], sets={"basic": basic, "default": KeypointSet()})
+    assert list(data(options, "sets")) == ["default", "basic"]
+    run(root, options, models, NAMES[1])
+    assert data(options, "sets") == {}
 
 
 def test_a_folder_has_the_points_of_the_export_and_the_rectangles_of_the_app(root, models, options):

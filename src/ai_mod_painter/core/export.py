@@ -72,10 +72,12 @@ from ai_mod_painter.core.export_viewer import (
     write_manifest,
     write_models,
     write_pixels,
+    write_sets,
 )
 from ai_mod_painter.core.frame_mask import FrameMask, frame_mask
 from ai_mod_painter.core.image_cache import decode
 from ai_mod_painter.core.jxl import Rights, encode
+from ai_mod_painter.core.keypoint_sets import KeypointSet
 from ai_mod_painter.core.keypoints import (
     MODEL_FILES,
     SCENE_FILE,
@@ -610,6 +612,7 @@ def export_animations(
     options: Options,
     models_dir: Path,
     custom: CustomKeypoints | None = None,
+    sets: Mapping[str, KeypointSet] | None = None,
     report: Callable[[Summary], None] = lambda _summary: None,
     is_cancelled: IsCancelled = lambda: False,
     title: str = "",
@@ -619,8 +622,9 @@ def export_animations(
 
     Several processes share the work, as projecting the keypoints is plain Python. When
     ``is_cancelled`` or on a full disk the animations being exported are finished and no more are
-    started. ``title`` says in the log which animations these are. Raises ``OSError`` when the
-    target cannot be created and ``ExportIndexError`` when its index cannot be added to.
+    started. ``sets`` are the saved keypoints, of which the viewer gets some. ``title`` says in the
+    log which animations these are. Raises ``OSError`` when the target cannot be created and
+    ``ExportIndexError`` when its index cannot be added to.
     """
     target = Path(options.target)
     index = ExportIndex(target)
@@ -675,7 +679,7 @@ def export_animations(
     try:
         summary.viewer_problem = copy_viewer(target) or write_manifest(target)
         summary.problem = _export_models(
-            animations, models_dir, target, custom, summary, is_cancelled
+            animations, models_dir, target, custom, sets or {}, summary, is_cancelled
         )
         if workers <= 1:
             library = KeypointLibrary(models_dir)
@@ -714,6 +718,7 @@ def _export_models(
     models_dir: Path,
     target: Path,
     custom: CustomKeypoints,
+    sets: Mapping[str, KeypointSet],
     summary: Summary,
     is_cancelled: IsCancelled,
 ) -> str:
@@ -738,6 +743,7 @@ def _export_models(
         copied.append(model)
     try:
         write_models(target, target / MODELS_DIR, copied, custom)
+        write_sets(target, sets)
     except OSError as error:
         if error.errno == errno.ENOSPC:
             return DISK_FULL
