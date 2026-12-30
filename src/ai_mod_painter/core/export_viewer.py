@@ -4,27 +4,31 @@
 
     viewer.html              the page, opened with a double click
     viewer/js, css, img/     what it is made of
+    manifest.json            the name of the project and where its license and the indexes are
+    LICENSE.txt              the license of the dataset
     viewer/data/             what this module writes for it
-        index.js                 the same as index.json
+        manifest.js              the name of the project and the text of the license
+        index.js                 the same as index/index.json
+        index-extended/<n>.js    the folders of index/index-extended.json, ``PART_SIZE`` in each
         models.js                the names of the keypoints of every model
         models/<model>.js        its mesh-simple.json
         folders/<animation>.js   the scene of the photo with the keypoints, see ``folder_data``
         animations/<animation>.js   the keypoints before and after the photo, see ``animation_data``
         pixels/<animation>/<image>.js   the same as the .jxl in data, in base64
 
-The page is made from ``viewer-src`` (``npm run build``) into ``html``, and an export copies all of
-that folder. A browser does not let a page opened from a folder read JSON files, but it may run
-scripts. So everything here is JSON put into a variable by a line of JavaScript; the page has the
-names of these files in ``viewer-src/src/data/dataset.ts``. The page can show the images in
-``data``, but the browser does not tell it their pixels, which its status bar needs: hence
-``pixels``.
+The page is made from ``viewer-src`` (``npm run build``) into ``html``, where the manifest and the
+license are written by hand, and an export copies all of that folder. A browser does not let a page
+opened from a folder read JSON files, but it may run scripts. So everything here is JSON put into a
+variable by a line of JavaScript; the page has the names of these files in
+``viewer-src/src/data/dataset.ts``. The page can show the images in ``data``, but the browser does
+not tell it their pixels, which its status bar needs: hence ``pixels``.
 """
 
 from __future__ import annotations
 
 import base64
 import json
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 
 from ai_mod_painter.core.custom_keypoints import CustomKeypoints
@@ -41,7 +45,11 @@ from ai_mod_painter.core.manual_keypoints import Key, ManualPoint
 VIEWER_SOURCE = Path(__file__).resolve().parents[3] / "html"
 PAGE = "viewer.html"
 DATA = Path("viewer") / "data"
-INDEX, MODELS = "index", "models"
+MANIFEST_FILE = "manifest.json"
+MANIFEST, INDEX, MODELS = "manifest", "index", "models"
+PART_SIZE = 1000
+"""Folders in one ``index-extended/<n>.js``: the page reads only those it lists. It has the number
+too."""
 NOT_BUILT = "The viewer is missing: run “npm run build” in viewer-src and export again"
 DECIMALS = 3
 
@@ -66,9 +74,37 @@ def copy_viewer(target: Path) -> str:
     return ""
 
 
-def write_index(target: Path, text: str) -> None:
-    """``text`` is that of index.json."""
-    _write(target, INDEX, text)
+def write_manifest(target: Path) -> str:
+    """The name of the project and its license, which the page shows first.
+
+    Returns why that is not possible, if so: the page then goes without them.
+    """
+    try:
+        manifest = _read(MANIFEST_FILE, json.loads)
+        name, license_file = (manifest[key] for key in ("projectName", "license"))
+        text = _read(license_file, str)
+    except OSError as error:
+        name = Path(error.filename or MANIFEST_FILE).name
+        return f"The viewer has no license: cannot read {name}: {error.strerror or error}"
+    except (ValueError, KeyError, TypeError):
+        return f"The viewer has no license: {MANIFEST_FILE} is not valid"
+    try:
+        _write(target, MANIFEST, _json({"projectName": str(name), "license": text}))
+    except OSError as error:
+        return f"Cannot copy the viewer: {error.strerror or error}"
+    return ""
+
+
+def _read[T](name: str, parse: Callable[[str], T]) -> T:
+    return parse((VIEWER_SOURCE / name).read_text(encoding="utf-8-sig"))
+
+
+def write_index(target: Path, index: Mapping, entries: Sequence[Mapping]) -> None:
+    """``index`` is what is in index.json, ``entries`` are the folders of index-extended.json."""
+    for start in range(0, len(entries), PART_SIZE):
+        part = entries[start : start + PART_SIZE]
+        _write(target, f"index-extended/{start // PART_SIZE}", _json(part))
+    _write(target, INDEX, _json(index))
 
 
 def write_folder(target: Path, name: str, data: Mapping) -> None:

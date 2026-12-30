@@ -35,6 +35,8 @@ from ai_mod_painter.core.export import (
     target_problem,
 )
 from ai_mod_painter.core.export_index import (
+    EXTENDED_FILE,
+    INDEX_DIR,
     INDEX_FILE,
     ExportIndex,
     ExportIndexError,
@@ -126,6 +128,9 @@ def built_viewer(tmp_path_factory, monkeypatch):
     (source / "viewer" / "js").mkdir(parents=True)
     (source / "viewer.html").write_text("<html>", encoding="utf-8")
     (source / "viewer" / "js" / "viewer.js").write_text("1", encoding="utf-8")
+    manifest = {"projectName": "Jets", "license": "LICENSE.txt"}
+    (source / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    (source / "LICENSE.txt").write_text("Do what\nyou want", encoding="utf-8")
     monkeypatch.setattr(export_viewer, "VIEWER_SOURCE", source)
     return source
 
@@ -145,7 +150,12 @@ def data_of(options):
 
 
 def index_of(options):
-    return read(options.target, INDEX_FILE)
+    """The extended one."""
+    return read(index_path(options).parent, EXTENDED_FILE)
+
+
+def index_path(options):
+    return Path(options.target) / INDEX_DIR / EXTENDED_FILE
 
 
 def content(folder):
@@ -431,8 +441,10 @@ def test_aircraft_that_are_not_seen_are_not_in_the_index(root, models, options):
 def test_another_export_replaces_only_its_entries(root, models, options):
     animations = [root / name for name in NAMES]
     export_animations(animations[1:4], options, models, workers=2)
-    path = Path(options.target) / INDEX_FILE
+    path = index_path(options)
     index = index_of(options)
+    small = {"version": "1.0.0", "pathPrefix": "./data/", "folders": NAMES[1:4]}
+    assert read(path.parent, INDEX_FILE) == small
     assert [e["original_folder_name"] for e in index["folders"]] == NAMES[1:4]
     assert len(path.read_text(encoding="utf-8").splitlines()) == 3 + 3 + 2  # a line for a folder
     index["note"] = "mine"
@@ -446,6 +458,7 @@ def test_another_export_replaces_only_its_entries(root, models, options):
     assert again["note"] == "mine"
     names = [e["original_folder_name"] for e in again["folders"]]
     assert names == [*NAMES[1:4], NAMES[0]]
+    assert read(path.parent, INDEX_FILE) == small | {"folders": names}
     assert again["folders"][0]["more"] == 1 and again["folders"][1]["tags"] == [3]
     assert again["folders"][2] == index["folders"][2]
     assert exported_names(options.target) == {n.casefold() for n in NAMES[:4]}
@@ -462,13 +475,14 @@ def test_another_export_replaces_only_its_entries(root, models, options):
     ],
 )
 def test_another_index_is_never_overwritten(root, models, options, text, why):
-    path = Path(options.target) / INDEX_FILE
-    path.parent.mkdir()
+    path = index_path(options)
+    path.parent.mkdir(parents=True)
     path.write_text(text, encoding="utf-8")
     assert why in index_problem(options.target)
     with pytest.raises(ExportIndexError, match=why):
         export_animations([root / NAMES[0]], options, models, workers=1)
-    assert content(options.target) == {INDEX_FILE: text.encode()}
+    assert content(path.parent) == {EXTENDED_FILE: text.encode()}
+    assert list(Path(options.target).iterdir()) == [path.parent]
 
 
 def test_no_index_yet_is_no_problem(tmp_path):
@@ -495,7 +509,7 @@ def test_the_index_is_written_meanwhile_and_a_failure_is_reported(
 
     monkeypatch.setattr(ExportIndex, "write", fail)
     summary = export_animations(animations, options, models, workers=1)
-    assert summary.exported == 3 and summary.problem == "Cannot write index.json: in use"
+    assert summary.exported == 3 and summary.problem == "Cannot write index-extended.json: in use"
 
 
 # --- the models in the target ------------------------------------------------------------
@@ -520,7 +534,8 @@ def test_only_the_models_used_are_copied(root, models, options):
     }
     assert all((models / "jet" / name).read_bytes() == data for name, data in copied.items())
     assert {p.name for p in Path(options.target).iterdir()} == {
-        *(DATA_DIR, MODELS_DIR, INDEX_FILE, LOG_FILE, "viewer", "viewer.html")
+        *(DATA_DIR, MODELS_DIR, INDEX_DIR, LOG_FILE, "viewer", "viewer.html"),
+        *("manifest.json", "LICENSE.txt"),
     }
 
 
@@ -808,12 +823,12 @@ def test_a_model_the_range_does_not_use_only_warns(qtbot, window, root, options)
 
 
 def test_a_target_with_another_index_disables_export(qtbot, window, options):
-    path = Path(options.target) / INDEX_FILE
-    path.parent.mkdir()
+    path = index_path(options)
+    path.parent.mkdir(parents=True)
     path.write_text("{", encoding="utf-8")
     dialog = open_dialog(qtbot, window)
     dialog.target.setText(options.target)
-    assert dialog.problem_label.text() == "index.json in this folder is not valid JSON"
+    assert dialog.problem_label.text() == "index-extended.json in this folder is not valid JSON"
     assert not dialog.export_button.isEnabled()
     path.unlink()
     dialog.target.setText(options.target + "2")

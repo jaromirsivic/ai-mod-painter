@@ -9,12 +9,14 @@ import { App } from "../src/components/App";
 import { AskProvider } from "../src/components/ask";
 import { schemeManager } from "../src/state/look";
 import * as dataset from "../src/data/dataset";
-import type { FolderData, FolderEntry } from "../src/data/dataset";
+import type { FolderData, FolderDetails } from "../src/data/dataset";
 import type { Matrix } from "../src/geometry/matrix";
 
 vi.mock("../src/data/dataset", async (original) => ({
   ...(await original<typeof dataset>()),
+  loadManifest: vi.fn(),
   loadIndex: vi.fn(),
+  loadDetails: vi.fn(),
   loadModels: vi.fn(),
   loadFolder: vi.fn(),
   loadAnimation: vi.fn(),
@@ -24,11 +26,10 @@ vi.mock("../src/data/dataset", async (original) => ({
 }));
 const mocked = vi.mocked(dataset);
 
-const folder = (i: number): FolderEntry => ({
-  path: `./data/f${i}`,
+const entry = (i: number) => ({ name: `f${i}`, path: `./data/f${i}` });
+const detailsOf = (i: number): FolderDetails => ({
   original_folder_name: `f${i}`,
   tags: i === 0 ? [2, 5] : [],
-  output_size_px: [100, 50],
   airport: `AP${i}`,
   camera: { fov_deg: [70 + 10 * i, 40.5] },
   weather: null,
@@ -69,7 +70,8 @@ const press = (key: string, target: Element = document.body, more = {}) =>
   });
 const click = (element: Element) => act(async () => (element as HTMLElement).click());
 
-async function open() {
+/** The windows that welcome the user are gone, unless they are `welcomed`. */
+async function open({ welcomed = false } = {}) {
   root = createRoot(document.body.appendChild(document.createElement("div")));
   await act(async () =>
     root.render(
@@ -80,6 +82,7 @@ async function open() {
       </MantineProvider>,
     ),
   );
+  while (!welcomed && document.querySelector("[aria-modal=true]")) await click(button("OK"));
 }
 
 beforeEach(() => {
@@ -96,8 +99,11 @@ beforeEach(() => {
     ({ matches: false, addEventListener() {}, removeEventListener() {} }) as never;
   Element.prototype.scrollIntoView = () => {};
   HTMLCanvasElement.prototype.getContext = () => null;
-  const folders = Array.from({ length: 250 }, (_, i) => folder(i));
-  mocked.loadIndex.mockResolvedValue({ version: "1.0.0", folders });
+  mocked.loadManifest.mockResolvedValue({ projectName: "Jets", license: "Do what\nyou want" });
+  mocked.loadIndex.mockResolvedValue(Array.from({ length: 1250 }, (_, i) => entry(i)));
+  mocked.loadDetails.mockImplementation(async (part) =>
+    Array.from({ length: part ? 250 : 1000 }, (_, i) => detailsOf(part * 1000 + i)),
+  );
   mocked.loadModels.mockResolvedValue({ models: { jet: ["A", "B"] }, spheres: ["B"] });
   mocked.loadFolder.mockRejectedValue(new Error("Cannot read it"));
   mocked.loadAnimation.mockResolvedValue({ frames });
@@ -136,10 +142,78 @@ it("shows the first folder at once", async () => {
 });
 
 it("an empty dataset says so", async () => {
-  mocked.loadIndex.mockResolvedValue({ version: "1.0.0", folders: [] });
+  mocked.loadIndex.mockResolvedValue([]);
   await open();
+  expect(mocked.loadDetails).not.toHaveBeenCalled();
   await press("ArrowDown");
   expect(document.querySelector("main")!.textContent).toBe("The dataset has no folders.");
+});
+
+it("welcomes with the license and then the keys, and only OK goes on", async () => {
+  await open({ welcomed: true });
+  const modal = () => document.querySelector("[aria-modal=true]");
+  const title = () => modal()!.querySelector("h1")!.textContent;
+  expect(title()).toBe("Jets");
+  const license = modal()!.querySelector("textarea")!;
+  expect([license.value, license.readOnly]).toEqual(["Do what\nyou want", true]);
+  expect(chosen()).toBe("f0"); // it is read meanwhile
+  await press("ArrowDown");
+  await press("k");
+  await press("Escape", modal()!);
+  expect([title(), chosen(), isOn("Show Keypoints")]).toEqual(["Jets", "f0", "false"]);
+  expect(document.activeElement).toBe(button("OK"));
+  await click(button("OK"));
+  expect(title()).toBe("Tips");
+  expect(document.activeElement).toBe(button("OK"));
+  const keys = [...modal()!.querySelectorAll("kbd")].map((key) => key.textContent);
+  expect(keys).toEqual(["↑", "↓", "←", "→", "F", "K", "R", "M"]);
+  await press("ArrowDown");
+  await press("Enter", document.body, { repeat: true }); // held since the first window
+  expect([title(), chosen()]).toEqual(["Tips", "f0"]);
+  await press("Enter"); // also without the focus
+  expect(modal()).toBeNull();
+  await press("ArrowDown");
+  expect(chosen()).toBe("f1");
+});
+
+it("without a manifest there are only the tips", async () => {
+  mocked.loadManifest.mockRejectedValue(new Error("Cannot read it"));
+  await open({ welcomed: true });
+  expect(document.querySelector("[aria-modal=true] h1")!.textContent).toBe("Tips");
+  await click(button("OK"));
+  expect(document.querySelector("[aria-modal=true]")).toBeNull();
+});
+
+it("reads the details in parts, only for the pages shown, and works without them", async () => {
+  let ready = (_: FolderDetails[]) => {};
+  mocked.loadDetails.mockImplementationOnce(() => new Promise((resolve) => (ready = resolve)));
+  await open();
+  const status = () => document.querySelector("[aria-label=Status]")!.textContent;
+  await click(all("[role=tab]")[1]);
+  const info = () => all("[role=tabpanel]").at(-1)!.textContent;
+  expect([rows()[0].textContent, info()]).toEqual(["f0", ""]);
+  expect(status()).not.toContain("FOV");
+  await act(async () => ready([detailsOf(0)]));
+  expect([rows()[0].textContent, info()]).toEqual(["f025", "AirportAP0"]);
+  expect(status()).toContain("FOV 77°");
+  await click(button("Next page"));
+  expect(mocked.loadDetails.mock.calls).toEqual([[0]]);
+
+  const page = async (number: string) => {
+    const field = document.querySelector<HTMLInputElement>("[aria-label=Page]")!;
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    await act(async () => {
+      set.call(field, number);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await press("Enter", field);
+  };
+  mocked.loadDetails.mockRejectedValueOnce(new Error("Cannot read it"));
+  await page("13");
+  expect([chosen(), info()]).toEqual(["f1200", "Cannot read what the index says."]);
+  await page("1");
+  expect([chosen(), info()]).toEqual(["f0", "AirportAP0"]);
+  expect(mocked.loadDetails.mock.calls).toEqual([[0], [1]]);
 });
 
 it("a panel is dragged wider, narrower and away, and the browser keeps the widths", async () => {
@@ -303,6 +377,25 @@ it("the slider moves the keypoints through the frames of a folder", async () => 
   expect([chosen(), isOff(), now()]).toEqual(["f2", false, "0.0 s"]);
   expect(mocked.loadAnimation).toHaveBeenCalledTimes(2);
   expect(document.querySelector("[role=alert]")).toBeNull();
+});
+
+it("← and → move the shown keypoints by a frame and stop at the ends", async () => {
+  mocked.loadFolder.mockResolvedValue(DATA);
+  await open();
+  const now = () => document.querySelector("[role=slider]")!.getAttribute("aria-valuetext");
+  await press("ArrowRight");
+  await press("k");
+  expect(now()).toBe("0.0 s"); // they were not shown
+  await press("ArrowRight");
+  expect(now()).toBe("+0.1 s");
+  for (let i = 0; i < 25; i++) await press("ArrowRight", document.body, { repeat: true });
+  expect(now()).toBe("+1.9 s");
+  for (let i = 0; i < 45; i++) await press("ArrowLeft", document.body, { repeat: true });
+  expect(now()).toBe("−2.0 s");
+  await press("ArrowRight", document.querySelector("[aria-label=Page]")!); // moves the cursor
+  await press("k");
+  await press("ArrowRight");
+  expect([now(), chosen()]).toEqual(["−2.0 s", "f0"]);
 });
 
 it.each([

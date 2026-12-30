@@ -4,8 +4,9 @@
 
     data/<animation>/   one folder for every animation
     aircraft/<model>/   the files of the models (``keypoints.MODEL_FILES``) the animations use
-    index.json          what is in the folders of data, see ``export_index.py``
+    index/              which folders data has and what is in them, see ``export_index.py``
     viewer.html         a page to look at it, with its files in viewer/, see ``export_viewer.py``
+    manifest.json       the name of the project and where the index and LICENSE.txt are
     export-log.txt      one entry for every export
 
 Every animation gets exactly these files; their names are known only here (what is read has its
@@ -66,6 +67,7 @@ from ai_mod_painter.core.export_viewer import (
     folder_data,
     write_animation,
     write_folder,
+    write_manifest,
     write_models,
     write_pixels,
 )
@@ -663,7 +665,7 @@ def export_animations(
 
     workers = min(default_workers() if workers is None else workers, len(animations))
     try:
-        summary.viewer_problem = copy_viewer(target)
+        summary.viewer_problem = copy_viewer(target) or write_manifest(target)
         summary.problem = _export_models(
             animations, models_dir, target, custom, summary, is_cancelled
         )

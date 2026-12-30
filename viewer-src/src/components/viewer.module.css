@@ -327,3 +327,57 @@
   height: 100%;
   pointer-events: none;
 }
+
+.welcomeTitle {
+  font-size: 34px;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.license {
+  height: min(420px, 50vh);
+  resize: none;
+  font-family: var(--mantine-font-family-monospace);
+  font-size: var(--mantine-font-size-xs);
+}
+
+.arrows {
+  display: grid;
+  grid-template: "x up y" 56px "left down right" 56px / 56px 56px 56px;
+  gap: 6px;
+  justify-content: center;
+}
+
+.arrow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--mantine-color-text);
+  background: var(--mantine-color-default);
+  border: 1px solid var(--mantine-color-default-border);
+  border-bottom-width: 4px;
+  border-radius: 8px;
+}
+
+.arrow[data-key="up"] {
+  grid-area: up;
+}
+
+.arrow[data-key="left"] {
+  grid-area: left;
+}
+
+.arrow[data-key="down"] {
+  grid-area: down;
+}
+
+.arrow[data-key="right"] {
+  grid-area: right;
+}
+
+.keys {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 10px 14px;
+  align-items: center;
+}

@@ -1,0 +1,7 @@
+{
+	"version": "1.0.0",
+	"projectName": "AAA-MD",
+	"license": "LICENSE.txt",
+	"index": "./index/index.json",
+	"indexExtended": "./index/index-extended.json"
+}

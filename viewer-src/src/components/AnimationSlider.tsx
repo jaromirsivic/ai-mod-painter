@@ -22,9 +22,11 @@ export function AnimationSlider({ animation, isOn, step, onStep }: Props) {
   const [min, max] = count ? [-photo, count - 1 - photo] : [-1, 1];
   const time = (at: number) => formatTime(frames[photo + at]?.time ?? 0);
   const marks = [...new Set(count ? [min, 0, max] : [0])];
-  const tip = isOn ? problem : "Turn on Show Keypoints first";
+  const tip = isOn
+    ? problem || "Keyboard shortcut: ← and →"
+    : "Turn on Show Keypoints first";
   return (
-    <Tooltip label={tip} disabled={!tip}>
+    <Tooltip label={tip}>
       <div>
         <Group justify="space-between">
           <Text size="sm" c={isOn && count ? undefined : "dimmed"}>

@@ -1,16 +1,20 @@
 import { Alert, Center, Loader, Tabs, Text } from "@mantine/core";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  type DatasetIndex,
+  type FolderEntry,
   knowsJxl,
   LAYERS,
   loadIndex,
+  loadManifest,
   loadModels,
+  type Manifest,
   type ModelNames,
 } from "../data/dataset";
 import { makeOverlay } from "../geometry/overlay";
+import type { Point } from "../geometry/matrix";
 import { atFrame, useAnimation } from "../state/animation";
 import { customOf, numbersIn } from "../state/custom";
+import { useDetails } from "../state/details";
 import { useMeshes } from "../state/meshes";
 import { keepLook, readLook } from "../state/look";
 import { PAGE_SIZE, pageOf, stepFrom } from "../state/pages";
@@ -25,29 +29,54 @@ import { ImageView } from "./ImageView";
 import { InfoCard } from "./InfoCard";
 import { KeypointsWindow } from "./KeypointsWindow";
 import { PanelEdge } from "./PanelEdge";
+import { Welcome } from "./Welcome";
 import classes from "./viewer.module.css";
 
 const NO_JXL =
   "This browser cannot show JPEG XL images. Please open this page in a current Firefox, Chrome or Brave.";
 const NO_MODELS: ModelNames = { models: {}, spheres: [] };
 
-/** Reads the index first, and then shows the viewer. */
+/** That of an image, when the data of the folder cannot be read. */
+const sizeOf = (images: Record<string, HTMLImageElement>): Point => {
+  const [image] = Object.values(images);
+  return [image?.naturalWidth || 1, image?.naturalHeight || 1];
+};
+
+/** Reads the index first, and then shows the viewer behind the windows that welcome the user. */
 export function App() {
-  const [index, setIndex] = useState<DatasetIndex | null>(null);
+  const [folders, setFolders] = useState<FolderEntry[] | null>(null);
+  /** `null` when it cannot be read, `undefined` until then. */
+  const [manifest, setManifest] = useState<Manifest | null>();
   const [models, setModels] = useState(NO_MODELS);
   const [problem, setProblem] = useState("");
   const [hasJxl, setHasJxl] = useState(true);
   useEffect(() => {
-    loadIndex().then(setIndex, (error: Error) =>
+    loadIndex().then(setFolders, (error: Error) =>
       setProblem(`${error.message}. Export the dataset again, or copy the whole folder.`),
     );
+    loadManifest().then(setManifest, () => setManifest(null));
     loadModels().then(setModels, () => {}); // the windows then say that there are none
     knowsJxl().then(setHasJxl);
   }, []);
-  if (!index) {
-    return <Center h="100vh">{problem ? <Text p="xl">{problem}</Text> : <Loader />}</Center>;
+  if (problem) {
+    return (
+      <Center h="100vh">
+        <Text p="xl">{problem}</Text>
+      </Center>
+    );
   }
-  return <Viewer index={index} models={models} hasJxl={hasJxl} />;
+  return (
+    <>
+      {folders ? (
+        <Viewer folders={folders} models={models} hasJxl={hasJxl} />
+      ) : (
+        <Center h="100vh">
+          <Loader />
+        </Center>
+      )}
+      {manifest !== undefined && <Welcome manifest={manifest} />}
+    </>
+  );
 }
 
 /** Keys belong to a field being typed in or an open window, and the arrows to a slider. */
@@ -61,15 +90,17 @@ function isTaken(event: KeyboardEvent): boolean {
 }
 
 interface ViewerProps {
-  index: DatasetIndex;
+  folders: readonly FolderEntry[];
   models: ModelNames;
   hasJxl: boolean;
 }
 
-function Viewer({ index: { folders }, models, hasJxl }: ViewerProps) {
+function Viewer({ folders, models, hasJxl }: ViewerProps) {
   /** `null` only in a dataset without folders. */
   const [selected, setSelected] = useState(folders.length ? 0 : null);
   const page = selected === null ? 0 : pageOf(selected);
+  const details = useDetails(selected === null ? null : page);
+  const selectedDetails = selected === null ? undefined : details.of.get(folders[selected].name);
   const [shown, setShown] = useState<Shown>(FIRST_SHOWN);
   const [card, setCard] = useState<string | null>("general");
   const [isOpen, setPanel] = useState({ left: true, right: true });
@@ -87,9 +118,19 @@ function Viewer({ index: { folders }, models, hasJxl }: ViewerProps) {
     setSelected(index);
     setStep(0);
   }, []);
+  const data = folder?.data ?? null;
+  const animation = useAnimation(folder?.entry ?? null, shown.keypoints);
+  const frame = animation?.frames[animation.photo + step];
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (isTaken(event)) return;
+      const later = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
+      if (later) {
+        event.preventDefault();
+        const isThere = animation?.frames[animation.photo + step + later];
+        if (shown.keypoints && isThere) setStep(step + later);
+        return;
+      }
       const by = { ArrowUp: -1, ArrowDown: 1 }[event.key] as 1 | -1 | undefined;
       const next = by && selected !== null ? stepFrom(selected, by, folders.length) : null;
       const switched = event.repeat ? null : switchedBy(event.key, shown);
@@ -99,11 +140,8 @@ function Viewer({ index: { folders }, models, hasJxl }: ViewerProps) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selected, folders.length, shown, select]);
+  }, [selected, folders.length, shown, select, animation, step]);
 
-  const data = folder?.data ?? null;
-  const animation = useAnimation(folder?.entry ?? null, shown.keypoints);
-  const frame = animation?.frames[animation.photo + step];
   const { load } = meshes;
   useEffect(() => {
     // They tell how the wing moves the custom keypoints and what hides them.
@@ -185,6 +223,7 @@ function Viewer({ index: { folders }, models, hasJxl }: ViewerProps) {
         <aside className={`${classes.panel} ${classes.left}`} style={panelStyle("left")}>
           <FolderList
             folders={folders}
+            details={details.of}
             selected={selected}
             page={page}
             onSelect={select}
@@ -197,6 +236,8 @@ function Viewer({ index: { folders }, models, hasJxl }: ViewerProps) {
         {folder ? (
           <ImageView
             entry={folder.entry}
+            imageSize={data?.image_size ?? sizeOf(folder.images)}
+            fov={details.of.get(folder.entry.name)?.camera?.fov_deg}
             images={images}
             focus={shown.autoFocus ? (data?.focus ?? null) : null}
             overlay={overlay}
@@ -232,7 +273,16 @@ function Viewer({ index: { folders }, models, hasJxl }: ViewerProps) {
       {edge("right")}
       {isOpen.right && (
         <aside className={`${classes.panel} ${classes.right}`} style={panelStyle("right")}>
-          <Tabs value={card} onChange={setCard} display="flex" flex={1} mih={0} style={{ flexDirection: "column" }}>
+          <Tabs
+            value={card}
+            onChange={setCard}
+            // The arrows move the keypoints again; one who came by the keyboard stays.
+            onPointerUp={(event) => (event.target as Element).closest<HTMLElement>("[role=tab]")?.blur()}
+            display="flex"
+            flex={1}
+            mih={0}
+            style={{ flexDirection: "column" }}
+          >
             <Tabs.List grow>
               <Tabs.Tab value="general">General</Tabs.Tab>
               <Tabs.Tab value="info">Info</Tabs.Tab>
@@ -249,7 +299,7 @@ function Viewer({ index: { folders }, models, hasJxl }: ViewerProps) {
               />
             </Tabs.Panel>
             <Tabs.Panel value="info" p="sm" style={{ overflowY: "auto" }}>
-              <InfoCard folder={selected === null ? null : folders[selected]} />
+              <InfoCard folder={selectedDetails} isMissing={details.isMissing} />
             </Tabs.Panel>
           </Tabs>
         </aside>
@@ -269,7 +319,7 @@ function Viewer({ index: { folders }, models, hasJxl }: ViewerProps) {
       {open.custom && (
         <CustomWindow
           models={Object.keys(models.models).sort()}
-          first={selected === null ? null : (folders[selected].aircraft[0]?.model_id ?? null)}
+          first={selectedDetails?.aircraft[0]?.model_id ?? null}
           meshes={meshes}
           custom={saved.custom}
           taken={taken}

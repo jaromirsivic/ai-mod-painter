@@ -1,6 +1,6 @@
 /** What the card Info says of a folder: what the scene does not state is left out. */
 
-import type { FolderEntry, IndexAircraft } from "./dataset";
+import type { FolderDetails, IndexAircraft } from "./dataset";
 
 export type Fact = [name: string, value: string];
 
@@ -26,7 +26,7 @@ function localTime(value: unknown): string {
 
 const known = (facts: Fact[]) => facts.filter(([, value]) => value !== "");
 
-export function sceneFacts({ airport, weather, controls }: FolderEntry): Fact[] {
+export function sceneFacts({ airport, weather, controls }: FolderDetails): Fact[] {
   const { visibility_km, sampled_local_time } = weather ?? {};
   const sun = controls ?? {};
   return known([

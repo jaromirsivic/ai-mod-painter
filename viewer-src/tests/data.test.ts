@@ -1,14 +1,12 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import type { FolderEntry } from "../src/data/dataset";
+import type { FolderDetails } from "../src/data/dataset";
 import { aircraftFacts, sceneFacts } from "../src/data/facts";
 import { pageTotal, stepFrom, typedPage } from "../src/state/pages";
 import { NOTHING, readSaved, type Saved, writeSaved } from "../src/state/saved";
 
-const ENTRY: FolderEntry = {
-  path: "./data/a",
+const ENTRY: FolderDetails = {
   original_folder_name: "a",
   tags: [1],
-  output_size_px: [1672, 941],
   airport: "EGLL",
   weather: { visibility_km: 72.666, sampled_local_time: "2020-11-25T09:41+00:00" },
   controls: {

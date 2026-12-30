@@ -1,7 +1,7 @@
 /** The card Info: what the index says of the folder shown. */
 
 import { Stack, Table, Text, Title } from "@mantine/core";
-import type { FolderEntry } from "../data/dataset";
+import type { FolderDetails } from "../data/dataset";
 import { aircraftFacts, type Fact, sceneFacts } from "../data/facts";
 
 function Facts({ facts }: { facts: Fact[] }) {
@@ -21,8 +21,15 @@ function Facts({ facts }: { facts: Fact[] }) {
   );
 }
 
-export function InfoCard({ folder }: { folder: FolderEntry | null }) {
-  if (!folder) return <Text c="dimmed">The dataset has no folders.</Text>;
+interface Props {
+  /** Not there until it is read. */
+  folder: FolderDetails | undefined;
+  /** It cannot be read. */
+  isMissing: boolean;
+}
+
+export function InfoCard({ folder, isMissing }: Props) {
+  if (!folder) return isMissing && <Text c="dimmed">Cannot read what the index says.</Text>;
   const scene = sceneFacts(folder);
   return (
     <Stack gap="md">

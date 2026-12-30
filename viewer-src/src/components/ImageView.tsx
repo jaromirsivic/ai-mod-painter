@@ -28,6 +28,10 @@ const NOTCH = [100, 3, 1];
 interface Props {
   /** Another one shows the image whole again, or its `focus`. */
   entry: FolderEntry;
+  /** Of its images, in pixels. */
+  imageSize: Point;
+  /** For the status bar. */
+  fov: Point | undefined;
   /** From the bottom to the top, by the names of their files. */
   images: readonly (readonly [file: string, image: HTMLImageElement])[];
   focus: Rectangle | null;
@@ -60,8 +64,8 @@ export function namesNear(labels: readonly Label[], view: View, at: Point, size:
 }
 
 export function ImageView(props: Props) {
-  const { entry, images, focus, overlay, boxes, blinks } = props;
-  const { path: name, output_size_px: imageSize } = entry;
+  const { entry, imageSize, fov, images, focus, overlay, boxes, blinks } = props;
+  const name = entry.path;
   const canvas = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState<Point | null>(null);
   const [view, setView] = useState<View>({ zoom: 1, centre: [0, 0] });
@@ -186,6 +190,8 @@ export function ImageView(props: Props) {
         entry={entry}
         files={images.map(([file]) => file)}
         boxes={boxes}
+        size={imageSize}
+        fov={fov}
         zoom={view.zoom}
         at={mouse && size && pixelAt(view, mouse, imageSize, size)}
       />

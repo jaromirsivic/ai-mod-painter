@@ -11,8 +11,9 @@ import pytest
 
 from ai_mod_painter.core import export_viewer
 from ai_mod_painter.core.custom_keypoints import CustomKeypoints
-from ai_mod_painter.core.export import LOG_FILE, export_animations
-from ai_mod_painter.core.export_viewer import NOT_BUILT
+from ai_mod_painter.core.export import LOG_FILE, Options, export_animations
+from ai_mod_painter.core.export_index import EXTENDED_FILE, INDEX_DIR, INDEX_FILE, ExportIndex
+from ai_mod_painter.core.export_viewer import NOT_BUILT, PART_SIZE
 from ai_mod_painter.core.keypoints import KeypointLibrary, aircraft_boxes, project, read_scene
 from ai_mod_painter.core.manual_keypoints import Manual, ManualPoint, write_manual
 from tests.test_export import (  # noqa: F401  (fixtures)
@@ -55,7 +56,9 @@ def test_the_page_and_its_data_are_beside_the_dataset(root, models, options):
         "aircraft",
         "viewer",
         "viewer.html",
-        "index.json",
+        "index",
+        "manifest.json",
+        "LICENSE.txt",
         LOG_FILE,
     }
     assert (target / "viewer.html").read_text(encoding="utf-8") == "<html>"
@@ -66,7 +69,9 @@ def test_the_page_and_its_data_are_beside_the_dataset(root, models, options):
         if "data" in p.parts
     }
     assert found == {
+        "manifest.js",
         "index.js",
+        "index-extended/0.js",
         "models.js",
         "models/jet.js",
         *(f"{kind}/{n}.js" for kind in ("folders", "animations") for n in NAMES[:2]),
@@ -75,7 +80,9 @@ def test_the_page_and_its_data_are_beside_the_dataset(root, models, options):
     for image in IMAGES:
         content = (data_of(options) / NAMES[0] / image).read_bytes()
         assert base64.b64decode(data(options, f"pixels/{NAMES[0]}/{image}")) == content
-    assert data(options, "index") == index_of(options)
+    assert data(options, "index") == read(target / "index", "index.json")
+    assert data(options, "index-extended/0") == index_of(options)["folders"]
+    assert data(options, "manifest") == {"projectName": "Jets", "license": "Do what\nyou want"}
     assert data(options, "models/jet") == read(models / "jet", "mesh-simple.json")
     assert data(options, "models") == {"models": {"jet": ["A", "B"]}, "spheres": []}
 
@@ -193,7 +200,7 @@ def test_unusual_names(make_tree, models, options, name):
     root = make_tree(animation(name))
     assert run(root, options, models, name).exported == 1
     assert data(options, f"folders/{name}")["image_size"] == list(SIZE)
-    assert data(options, "index")["folders"][0]["original_folder_name"] == name
+    assert data(options, "index")["folders"] == [name]
 
 
 @pytest.mark.parametrize("empty", [True, False])
@@ -211,6 +218,50 @@ def test_without_a_built_viewer_the_data_are_exported(
     assert NOT_BUILT in (Path(options.target) / LOG_FILE).read_text(encoding="utf-8")
     assert not (Path(options.target) / "viewer.html").exists()
     assert data(options, f"folders/{NAMES[0]}")
+
+
+def test_the_extended_index_is_in_parts(tmp_path):
+    index = ExportIndex(tmp_path)
+    names = [f"a{number}" for number in range(2 * PART_SIZE + 1)]
+    for name in names:
+        index.put({"path": f"./data/{name}", "original_folder_name": name})
+    index.write()
+    options = Options(str(tmp_path))
+    parts = [data(options, f"index-extended/{number}") for number in range(3)]
+    assert [len(part) for part in parts] == [PART_SIZE, PART_SIZE, 1]
+    assert [e["original_folder_name"] for part in parts for e in part] == names
+    assert data(options, "index")["folders"] == names
+
+
+@pytest.mark.parametrize(
+    ("file", "text", "why"),
+    [
+        ("manifest.json", None, "cannot read manifest.json"),
+        ("manifest.json", "{", "manifest.json is not valid"),
+        ("manifest.json", "[]", "manifest.json is not valid"),
+        ("manifest.json", '{"projectName": "Jets"}', "manifest.json is not valid"),
+        ("LICENSE.txt", None, "cannot read LICENSE.txt"),
+    ],
+)
+def test_without_a_manifest_or_a_license_the_rest_is_exported(
+    root, models, options, built_viewer, file, text, why
+):
+    path = built_viewer / file
+    path.write_text(text, encoding="utf-8") if text else path.unlink()
+    summary = run(root, options, models, NAMES[0])
+    assert (summary.exported, summary.problem) == (1, "") and why in summary.viewer_problem
+    target = Path(options.target)
+    assert (target / "viewer.html").is_file()
+    assert not (target / "viewer" / "data" / "manifest.js").exists()
+
+
+def test_the_manifest_in_the_repository_names_the_files_of_an_export():
+    html = Path(__file__).parents[1] / "html"
+    manifest = read(html, "manifest.json")
+    assert manifest["index"] == f"./{INDEX_DIR}/{INDEX_FILE}"
+    assert manifest["indexExtended"] == f"./{INDEX_DIR}/{EXTENDED_FILE}"
+    assert manifest["projectName"]
+    assert "CC0 1.0 Universal" in (html / manifest["license"]).read_text(encoding="utf-8")
 
 
 def test_a_viewer_that_cannot_be_copied_is_reported(root, models, options, monkeypatch):

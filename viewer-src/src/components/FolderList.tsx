@@ -9,20 +9,22 @@ import {
   useMantineColorScheme,
 } from "@mantine/core";
 import { useEffect, useRef, useState } from "react";
-import type { FolderEntry } from "../data/dataset";
+import type { FolderDetails, FolderEntry } from "../data/dataset";
 import { PAGE_SIZE, pageTotal, typedPage } from "../state/pages";
 import { Icon } from "./icons";
 import classes from "./viewer.module.css";
 
 interface Props {
   folders: readonly FolderEntry[];
+  /** By the names of the folders; their tags show as soon as they are here. */
+  details: ReadonlyMap<string, FolderDetails>;
   selected: number | null;
   page: number;
   onSelect: (index: number) => void;
   onPage: (page: number) => void;
 }
 
-export function FolderList({ folders, selected, page, onSelect, onPage }: Props) {
+export function FolderList({ folders, details, selected, page, onSelect, onPage }: Props) {
   const list = useRef<HTMLDivElement>(null);
   useEffect(() => {
     list.current!.scrollTop = 0;
@@ -49,11 +51,11 @@ export function FolderList({ folders, selected, page, onSelect, onPage }: Props)
             tabIndex={-1}
             aria-selected={first + i === selected}
             data-selected={first + i === selected || undefined}
-            title={folder.original_folder_name}
+            title={folder.name}
             onClick={() => onSelect(first + i)}
           >
-            <span className={classes.rowName}>{folder.original_folder_name}</span>
-            {folder.tags.map((tag) => (
+            <span className={classes.rowName}>{folder.name}</span>
+            {details.get(folder.name)?.tags.map((tag) => (
               <span key={tag} className={classes.tag} title={`Tag ${tag}`}>
                 {tag}
               </span>

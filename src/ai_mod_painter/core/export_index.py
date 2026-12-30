@@ -1,6 +1,10 @@
-"""``index.json`` in the folder of an export: what is in its folders, to search them quickly.
+"""The folder ``index`` of an export: which folders it has and what is in them.
 
-::
+``index.json`` is small, so that it is read quickly also with many thousands of folders::
+
+    {"version": "1.0.0", "pathPrefix": "./data/", "folders": ["<folder>", ...]}
+
+``index-extended.json`` has the same folders in the same order, to search them::
 
     {"version": "1.0.0",
      "folders": [{"path": "./data/<folder>", "original_folder_name": "<animation>", ...}, ...]}
@@ -11,9 +15,9 @@ has the value; only ``location`` and ``rotation`` of the camera are other values
 its ``original_folder_name``, so its entry is found again even when the folders themselves are named
 otherwise one day.
 
-``ExportIndex`` reads the file, replaces or adds entries and writes it whole, one folder per line.
-Everything else in the file stays as it is. A file that is no such index is never overwritten.
-The viewer gets the same as a script (``export_viewer.py``).
+``ExportIndex`` reads the extended file, replaces or adds entries and writes it whole, one folder
+per line. Everything else in it stays as it is. A file that is no such index is never overwritten.
+The small one is made from it. The viewer gets both as scripts (``export_viewer.py``).
 """
 
 from __future__ import annotations
@@ -26,7 +30,10 @@ from ai_mod_painter.core.export_viewer import write_index
 from ai_mod_painter.core.files import write_atomically
 from ai_mod_painter.core.keypoints import WorldFacts
 
+INDEX_DIR = "index"
 INDEX_FILE = "index.json"
+EXTENDED_FILE = "index-extended.json"
+PATH_PREFIX = "./data/"
 VERSION = "1.0.0"
 """Of a new file. One with another first number has another shape."""
 NAME_KEY = "original_folder_name"
@@ -36,7 +43,7 @@ Rectangle = tuple[int, int, int, int]
 
 
 class ExportIndexError(Exception):
-    """An ``index.json`` that is no index of an export; the message is for the user."""
+    """An ``index-extended.json`` that is no index of an export; the message is for the user."""
 
 
 def folder_entry(
@@ -97,7 +104,7 @@ class ExportIndex:
 
     def __init__(self, target: Path) -> None:
         """Raises ``ExportIndexError`` for a file that is no index, or cannot be read."""
-        self.path = Path(target) / INDEX_FILE
+        self.path = Path(target) / INDEX_DIR / EXTENDED_FILE
         self._data = _read(self.path)
         self._places = {
             str(entry[NAME_KEY]).casefold(): place
@@ -123,12 +130,23 @@ class ExportIndex:
         self.is_changed = True
 
     def write(self) -> None:
-        """Write the file and its copy for the viewer when something changed. Raises ``OSError``."""
+        """Write both files and those for the viewer when something changed. Raises ``OSError``."""
         if not self.is_changed:
             return
-        text = _dump(self._data)
-        write_atomically(self.path, text.encode("utf-8"))
-        write_index(self.path.parent, text)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        write_atomically(self.path, _dump(self._data).encode("utf-8"))
+        listed = [
+            entry
+            for entry in self._folders
+            if isinstance(entry, dict) and str(entry.get("path")).startswith(PATH_PREFIX)
+        ]
+        small = {
+            "version": VERSION,
+            "pathPrefix": PATH_PREFIX,
+            "folders": [entry["path"].removeprefix(PATH_PREFIX) for entry in listed],
+        }
+        write_atomically(self.path.with_name(INDEX_FILE), _dump(small).encode("utf-8"))
+        write_index(self.path.parent.parent, small, listed)
         self.is_changed = False
 
 
@@ -137,7 +155,7 @@ def index_problem(target: str) -> str:
     if not target.strip() or not Path(target).is_absolute():
         return ""
     try:
-        _read(Path(target) / INDEX_FILE)
+        _read(Path(target) / INDEX_DIR / EXTENDED_FILE)
     except ExportIndexError as error:
         return str(error)
     return ""
@@ -149,15 +167,15 @@ def _read(path: Path) -> dict:
     except FileNotFoundError:
         return {"version": VERSION, "folders": []}
     except OSError as error:
-        raise ExportIndexError(f"Cannot read {INDEX_FILE}: {error.strerror or error}") from None
+        raise ExportIndexError(f"Cannot read {EXTENDED_FILE}: {error.strerror or error}") from None
     except ValueError:
-        raise ExportIndexError(f"{INDEX_FILE} in this folder is not valid JSON") from None
+        raise ExportIndexError(f"{EXTENDED_FILE} in this folder is not valid JSON") from None
     if not isinstance(data, dict) or not isinstance(data.get("folders"), list):
-        raise ExportIndexError(f"{INDEX_FILE} in this folder is not an index of an export")
+        raise ExportIndexError(f"{EXTENDED_FILE} in this folder is not an index of an export")
     version = str(data.get("version", ""))
     if version.split(".")[0] != VERSION.split(".")[0]:
         raise ExportIndexError(
-            f"{INDEX_FILE} in this folder has the version {version or 'missing'}, not {VERSION}"
+            f"{EXTENDED_FILE} in this folder has the version {version or 'missing'}, not {VERSION}"
         )
     return data
 

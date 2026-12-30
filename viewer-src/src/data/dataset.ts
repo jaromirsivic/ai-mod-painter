@@ -2,7 +2,7 @@
  * The exported dataset beside the page: the names of its files, what is in them, how to read them.
  *
  * Only this module knows the names. `src/ai_mod_painter/core/export_viewer.py` writes the scripts;
- * the images and `index.json` are described in the README of the repository.
+ * the images and the two indexes are described in the README of the repository.
  */
 
 import type { Matrix, Vec3 } from "../geometry/matrix";
@@ -21,7 +21,17 @@ export const DEPTH_FILE = "render.z.jxl";
 
 export type LayerId = (typeof LAYERS)[number]["id"];
 
-/** An aircraft in `index.json`. */
+/** Folders in one part of the extended index, as `export_viewer.py` writes them. */
+export const PART_SIZE = 1000;
+
+/** What the page shows first. */
+export interface Manifest {
+  projectName: string;
+  /** The whole text. */
+  license: string;
+}
+
+/** An aircraft in `index-extended.json`. */
 export interface IndexAircraft {
   id: string;
   model_id: string;
@@ -31,23 +41,23 @@ export interface IndexAircraft {
   distance: number;
 }
 
-/** One of the `folders` in `index.json`, with what the viewer uses of it. */
+/** One of the folders in `index.json`. */
 export interface FolderEntry {
+  name: string;
+  /** From the page. */
   path: string;
+}
+
+/** One of the `folders` in `index-extended.json`, with what the viewer uses of it. */
+export interface FolderDetails {
   original_folder_name: string;
   tags: number[];
-  output_size_px: [number, number];
   airport: string | null;
   /** Degrees, horizontal and vertical; not there in the entry of an older export. */
   camera?: { fov_deg?: [number, number] };
   weather: Record<string, unknown> | null;
   controls: Record<string, unknown> | null;
   aircraft: IndexAircraft[];
-}
-
-export interface DatasetIndex {
-  version: string;
-  folders: FolderEntry[];
 }
 
 /** The keypoints every model has, and which of the names are spheres. */
@@ -142,14 +152,23 @@ function load<T>(name: string): Promise<T> {
   });
 }
 
-export const loadIndex = () => load<DatasetIndex>("index");
+export const loadManifest = () => load<Manifest>("manifest");
+
+/** All folders, by their names alone: that is quick also with many thousands of them. */
+export async function loadIndex(): Promise<FolderEntry[]> {
+  const { pathPrefix, folders } = await load<{ pathPrefix: string; folders: string[] }>("index");
+  return folders.map((name) => ({ name, path: pathPrefix + name }));
+}
+
+/** The details of the folders from `part * PART_SIZE` on. */
+export const loadDetails = (part: number) => load<FolderDetails[]>(`index-extended/${part}`);
 export const loadModels = () => load<ModelNames>("models");
 export const loadMesh = (model: string) => load<MeshData>(`models/${model}`);
 export const loadFolder = (entry: FolderEntry) =>
-  load<FolderData>(`folders/${entry.original_folder_name}`);
+  load<FolderData>(`folders/${entry.name}`);
 
 export const loadAnimation = (entry: FolderEntry) =>
-  load<AnimationData>(`animations/${entry.original_folder_name}`);
+  load<AnimationData>(`animations/${entry.name}`);
 
 /** The image of a layer, ready to be drawn. */
 export async function loadImage(entry: FolderEntry, file: string): Promise<HTMLImageElement> {
@@ -169,7 +188,7 @@ export async function loadImage(entry: FolderEntry, file: string): Promise<HTMLI
  * screen, which Firefox would apply, every value is as it was exported: a distance needs that.
  */
 export async function loadPixels(entry: FolderEntry, file: string): Promise<ImageBitmap> {
-  const text = atob(await load<string>(`pixels/${entry.original_folder_name}/${file}`));
+  const text = atob(await load<string>(`pixels/${entry.name}/${file}`));
   const bytes = Uint8Array.from(text, (char) => char.charCodeAt(0));
   return createImageBitmap(new Blob([bytes], { type: "image/jxl" }), {
     colorSpaceConversion: "none",

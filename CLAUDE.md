@@ -24,7 +24,8 @@ models' `keypoints-simple.json`, `keypoints-description.json` and `mesh-simple.j
 name and shape of `keypoints2d-manual.json` (the points changed by hand) only in
 `core/manual_keypoints.py`; the
 name and shape of `tags.json` (the tags of an image) only in `core/tags.py`; the names and shapes of
-the files Export writes only in `core/export.py`, of its `index.json` in `core/export_index.py` and of
+the files Export writes only in `core/export.py`, of its `index/index.json` and
+`index/index-extended.json` in `core/export_index.py` and of `manifest.json` and
 those for the web viewer in `core/export_viewer.py`; the viewer reads them only in
 `viewer-src/src/data/dataset.ts`. The folder model stays
 universal, and the app must keep working on trees without these names (generic layer
@@ -45,6 +46,8 @@ npm run check
 npm test
 npm run build
 ```
+
+`html/manifest.json` and `html/LICENSE.txt` are written by hand; the build leaves them as they are.
 
 A change of the keypoint computations in `core` or in `viewer-src/src/geometry` belongs to both, see
 `tests/viewer_golden.py`.

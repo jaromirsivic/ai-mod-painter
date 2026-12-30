@@ -21,12 +21,16 @@ interface Props {
   /** The images drawn, from the bottom to the top. */
   files: readonly string[];
   boxes: FolderData["boxes"];
+  /** Of the image. */
+  size: Point;
+  /** Degrees, horizontal and vertical, when they are known. */
+  fov: Point | undefined;
   zoom: number;
   /** The pixel of the image under the mouse. */
   at: Point | null;
 }
 
-export function StatusBar({ entry, files, boxes, zoom, at }: Props) {
+export function StatusBar({ entry, files, boxes, size, fov, zoom, at }: Props) {
   // The distance shows even while the depth is hidden.
   const pixels = usePixels(entry, [...new Set([...files, DEPTH_FILE])]);
   const pixelText = () => {
@@ -36,8 +40,7 @@ export function StatusBar({ entry, files, boxes, zoom, at }: Props) {
     const distance = depth ? formatPixelDistance(distanceCm(depth)) : "";
     return following(formatPixel(...at, color)) + following(distance);
   };
-  const fov = entry.camera?.fov_deg;
-  const sizes = formatBoxes(boxes, entry.output_size_px);
+  const sizes = formatBoxes(boxes, size);
   return (
     <footer className={classes.status} aria-label="Status">
       <span>{formatZoom(zoom)}</span>

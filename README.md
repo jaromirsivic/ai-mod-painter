@@ -555,7 +555,7 @@ Leave the depth image and the mask lossless: a distance is one number in three c
   exported.
 - A folder of the same name in `data` is **deleted and made again**; the dialog says how many there
   are. The new one takes its place only when it is complete. Other folders there stay.
-- An `index.json` that is not one of an export, or has another version, is never overwritten: **Export**
+- An `index-extended.json` that is not one of an export, or has another version, is never overwritten: **Export**
   is off and the dialog says why.
 - **Stop** or Esc finishes the animations being exported and starts no more. A full disk does the same.
 - The folder and the compression are remembered. Up to 8 processes work at once. As a rough guide,
@@ -568,9 +568,18 @@ The target folder then holds:
 |---|---|
 | `data/` | A folder for every animation, see below |
 | `aircraft/` | A folder for every aircraft model the exported animations use, with its `keypoints-simple.json`, `keypoints-description.json` and `mesh-simple.json`. An older one is deleted and made again, others stay |
-| `index.json` | What is in the folders of `data`, to search them quickly, see [below](#indexjson) |
+| `index/index.json` | The names of the folders in `data`, read quickly also with many thousands of them, see [below](#indexjson) |
+| `index/index-extended.json` | What is in those folders, to search them, see [below](#indexjson) |
+| `manifest.json` | The name of the project and the paths of the license and of both indexes |
+| `LICENSE.txt` | The license of the dataset |
 | `viewer.html`, `viewer/` | A page to look at the dataset in a browser, see [below](#viewer) |
 | `export-log.txt` | An entry for every export |
+
+`manifest.json` and `LICENSE.txt` are copied from the folder `html` of this repository, over older ones.
+**Change the name of the project and the license there**; the viewer shows both when it opens. The license is
+[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/): anybody may do anything with the dataset. It
+gives away only the rights you have, so not those to the 3D models or the logos of the airlines of others.
+The program and the viewer have the license in `LICENSE`.
 
 Every animation gets a folder of its name in `data`:
 
@@ -614,7 +623,20 @@ Every animation gets a folder of its name in `data`:
 
 #### index.json
 
-It has one line for every folder. Here it is with more of them:
+It is small, with one line for every folder. The path of one is `pathPrefix` and its name:
+
+```json
+{
+  "version": "1.0.0",
+  "pathPrefix": "./data/",
+  "folders": [
+    "2026-12-26-14-38-10-LKPR-takeoff"
+  ]
+}
+```
+
+`index-extended.json` has the same folders in the same order, also with one line for each. Here it is with
+more of them:
 
 ```json
 {
@@ -681,6 +703,8 @@ It has one line for every folder. Here it is with more of them:
 and nothing installed, only a current **Firefox, Chrome or Brave**; Edge cannot show JPEG XL images and
 the page says so. It only reads: nothing in the dataset changes.
 
+- First it shows the name of the project with the license, and after **OK** the keys. Another **OK** and it can be
+  used; the first image is read meanwhile.
 - On the left are the folders with their tags, a hundred on a page. The first one of a page shows at
   once, a click shows another, **↑** and **↓** go to the one before and after, also on another page.
 - **Light** and **Dark** above them are the colors of the page. The place around the image stays dark.
@@ -692,7 +716,7 @@ the page says so. It only reads: nothing in the dataset changes.
 - The bar under the image is the status line of the app: the zoom, the diagonal field of view, the pixel under
   the mouse with its color and distance from the camera, and the size of the rectangles. The color is that
   of the exported image, so in a lossy photo it can differ a little from the app.
-- The card **Info** has the airport, the local time, the weather and the aircraft from `index.json`.
+- The card **Info** has the airport, the local time, the weather and the aircraft from `index-extended.json`.
 - The card **General** has the rest:
 
 | Control | Key | What |
@@ -704,7 +728,7 @@ the page says so. It only reads: nothing in the dataset changes.
 | Show Keypoints | K | The keypoints with the changes by hand, in the colors of the app |
 | + | | [Custom keypoints](#custom-keypoints) on the 3D models. They show on every aircraft of the model in all folders |
 | … | | Which keypoints are drawn, polygons, TicTacs and saved sets of them, see [Keypoints](#keypoints) |
-| Keypoints animation | | While the keypoints are shown: moves them, with the polygons, TicTacs and spheres, through the frames before and after the photo, as a rule from 2 s before it to 1.9 s after it. The images, the rectangles and the status bar stay those of the photo. Another folder starts at the photo again |
+| Keypoints animation | ←, → | While the keypoints are shown: moves them, with the polygons, TicTacs and spheres, through the frames before and after the photo, as a rule from 2 s before it to 1.9 s after it. The images, the rectangles and the status bar stay those of the photo. Another folder starts at the photo again |
 
 A tooltip on a button tells its key.
 
@@ -716,7 +740,9 @@ as scripts too:
 
 | File in `viewer/data` | What |
 |---|---|
+| `manifest.js` | The name of the project and the text of the license |
 | `index.js` | The same as `index.json` |
+| `index-extended/<n>.js` | The folders of `index-extended.json`, a thousand in each. The page reads only those it lists, so the tags, the card Info and the field of view can come a moment after the image |
 | `folders/<animation>.js` | The keypoints in the image and in the aircraft, the camera and the rectangles |
 | `animations/<animation>.js` | Where the aircraft and their keypoints are in every frame, with its time from the photo (from `offset_ms` in the `scene.json`; without it there is no animation) |
 | `pixels/<animation>/<image>.js` | The three `.jxl` images once more, in base64. A page opened from a folder may show an image file, but not read its pixels, which the status bar needs |
