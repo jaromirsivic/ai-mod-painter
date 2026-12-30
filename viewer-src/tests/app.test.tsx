@@ -8,13 +8,15 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../src/components/App";
 import { AskProvider } from "../src/components/ask";
 import * as dataset from "../src/data/dataset";
-import type { FolderEntry } from "../src/data/dataset";
+import type { FolderData, FolderEntry } from "../src/data/dataset";
+import type { Matrix } from "../src/geometry/matrix";
 
 vi.mock("../src/data/dataset", async (original) => ({
   ...(await original<typeof dataset>()),
   loadIndex: vi.fn(),
   loadModels: vi.fn(),
   loadFolder: vi.fn(),
+  loadAnimation: vi.fn(),
   loadImage: vi.fn(),
   loadPixels: vi.fn(),
   knowsJxl: vi.fn(),
@@ -32,6 +34,25 @@ const folder = (i: number): FolderEntry => ({
   controls: null,
   aircraft: [],
 });
+
+const MATRIX = [0, 1, 2, 3].map((row) =>
+  [0, 1, 2, 3].map((column) => Number(row === column)),
+) as unknown as Matrix;
+const DATA: FolderData = {
+  image_size: [100, 50],
+  camera: MATRIX,
+  projection: MATRIX,
+  focus: null,
+  boxes: [],
+  aircraft: [],
+};
+/** Forty frames like those of the renders; the photo is the 21st. */
+const frames = Array.from({ length: 40 }, (_, i) => ({
+  time: (i - 20) / 10,
+  camera: MATRIX,
+  projection: MATRIX,
+  aircraft: [],
+}));
 
 let root: Root;
 const all = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)];
@@ -78,6 +99,7 @@ beforeEach(() => {
   mocked.loadIndex.mockResolvedValue({ version: "1.0.0", folders });
   mocked.loadModels.mockResolvedValue({ models: { jet: ["A", "B"] }, spheres: ["B"] });
   mocked.loadFolder.mockRejectedValue(new Error("Cannot read it"));
+  mocked.loadAnimation.mockResolvedValue({ frames });
   mocked.loadImage.mockResolvedValue(document.createElement("img"));
   mocked.loadPixels.mockRejectedValue(new Error("Cannot read it"));
   mocked.knowsJxl.mockResolvedValue(true);
@@ -167,9 +189,72 @@ it("panels hide, and the chosen card stays", async () => {
   expect(document.body.textContent).toContain("AP2");
 });
 
-it("what is chosen in the window … is kept until it is forgotten", async () => {
+it("the buttons are in two parts and tell their keys", async () => {
   await open();
-  expect((button("Forget all") as HTMLButtonElement).disabled).toBe(true);
+  const panel = document.querySelector("[role=tabpanel]")!;
+  const parts = [...panel.querySelectorAll("[role=separator], button[aria-pressed]")];
+  expect(parts.slice(3).map((one) => one.textContent)).toEqual([
+    "",
+    "Show Rectangle",
+    "Auto Focus",
+    "",
+    "Show Keypoints",
+  ]);
+  expect(panel.textContent).not.toMatch(/Forget|saved in this browser/);
+  for (const [name, key] of [["Show Rectangle", "R"], ["Auto Focus", "F"], ["Show Keypoints", "K"]]) {
+    const hover = (type: string) =>
+      act(async () => button(name).dispatchEvent(new MouseEvent(type, { bubbles: true })));
+    await hover("mouseenter");
+    expect(all("[role=tooltip]").map((tip) => tip.textContent)).toEqual([
+      `Keyboard shortcut: ${key}`,
+    ]);
+    await hover("mouseleave");
+  }
+});
+
+it("the slider moves the keypoints through the frames of a folder", async () => {
+  mocked.loadFolder.mockResolvedValue(DATA);
+  await open();
+  const slider = () => document.querySelector("[role=slider]")!;
+  const isOff = () => slider().closest("[data-disabled]") !== null;
+  const now = () => slider().getAttribute("aria-valuetext");
+  await click(rows()[1]);
+  expect(isOff()).toBe(true);
+  expect(mocked.loadAnimation).not.toHaveBeenCalled();
+  await press("k");
+  expect(isOff()).toBe(false);
+  expect(now()).toBe("0.0 s");
+  await press("ArrowLeft", slider());
+  expect(now()).toBe("−0.1 s");
+  await press("ArrowUp", slider()); // it belongs to the slider
+  await press("End", slider());
+  expect([now(), chosen()]).toEqual(["+1.9 s", "f1"]);
+  await press("Home", slider());
+  expect(now()).toBe("−2.0 s");
+  await press("k", slider()); // letters do not
+  expect([isOff(), now()]).toEqual([true, "−2.0 s"]);
+  await press("k");
+  await press("ArrowDown");
+  expect([chosen(), isOff(), now()]).toEqual(["f2", false, "0.0 s"]);
+  expect(mocked.loadAnimation).toHaveBeenCalledTimes(2);
+  expect(document.querySelector("[role=alert]")).toBeNull();
+});
+
+it.each([
+  ["exported before", () => mocked.loadAnimation.mockRejectedValue(new Error("Cannot read"))],
+  ["without times", () => mocked.loadAnimation.mockResolvedValue({ frames: [] })],
+])("a folder %s has no animation", async (_, prepare) => {
+  mocked.loadFolder.mockResolvedValue(DATA);
+  prepare();
+  await open();
+  await press("k");
+  await click(rows()[1]);
+  expect(document.querySelector("[role=slider]")!.closest("[data-disabled]")).not.toBeNull();
+  expect(document.querySelector("[role=alert]")).toBeNull();
+});
+
+it("what is chosen in the window … is kept", async () => {
+  await open();
   await click(button("Select keypoints"));
   await click(all("[role=dialog] input[type=checkbox]")[0]);
   await click(button("Add A"));
@@ -181,10 +266,6 @@ it("what is chosen in the window … is kept until it is forgotten", async () =>
   expect(saved().polygons[0].points).toEqual(["B", "A"]);
   await click(button("Remove"));
   expect(saved().polygons[0].points).toEqual(["A"]);
-  await click(button("Forget all"));
-  expect(saved()).not.toBeNull();
-  await click(all("[aria-modal=true] button[type=submit]")[0]);
-  expect(saved()).toBeNull();
 });
 
 it("says what is wrong", async () => {

@@ -147,6 +147,8 @@ class Scene:
     main: int | None = None
     """Which of them is the main one, the one the camera was placed for."""
     image_size: tuple[int, int] | None = None
+    offset_ms: float | None = None
+    """When it is, from the first frame of the animation."""
 
 
 @dataclass(frozen=True)
@@ -392,6 +394,7 @@ def read_scene(frame_folder: Path) -> Scene | None:
             aircraft=aircraft,
             main=_main_index(data),
             image_size=_image_size(data),
+            offset_ms=_offset_ms(data),
         )
     except (KeyError, TypeError, ValueError, AttributeError):
         raise KeypointError(f"{SCENE_FILE} lacks the camera or aircraft data") from None
@@ -559,6 +562,11 @@ def _image_size(data: dict) -> tuple[int, int] | None:
         case [int(width), int(height)] if width > 0 and height > 0:
             return width, height
     return None
+
+
+def _offset_ms(data: dict) -> float | None:
+    offset = data.get("offset_ms")
+    return offset if type(offset) in (int, float) else None
 
 
 def read_scene_facts(frame_folder: Path) -> SceneFacts | None:

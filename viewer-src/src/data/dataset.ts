@@ -89,6 +89,30 @@ export interface FolderData {
   aircraft: FolderAircraft[];
 }
 
+/** An aircraft of `FolderData` in another frame. */
+export interface MovedAircraft {
+  matrix: Matrix;
+  bend: number;
+  /** In the order of its `keypoints`; `null` behind the camera. */
+  points: ([x: number, y: number, visible: boolean] | null)[];
+  /** Of all of them, when the wing is not bent as in the photo. */
+  places?: Vec3[];
+}
+
+export interface AnimationFrame {
+  /** Seconds from the photo. */
+  time: number;
+  camera: Matrix;
+  projection: Matrix;
+  /** In the order of `FolderData.aircraft`; `null` for one that is not there. */
+  aircraft: (MovedAircraft | null)[];
+}
+
+export interface AnimationData {
+  /** By their time, the one of the photo too; none when the scenes do not tell the time. */
+  frames: AnimationFrame[];
+}
+
 declare global {
   interface Window {
     aiModViewer?: Record<string, unknown>;
@@ -123,6 +147,9 @@ export const loadModels = () => load<ModelNames>("models");
 export const loadMesh = (model: string) => load<MeshData>(`models/${model}`);
 export const loadFolder = (entry: FolderEntry) =>
   load<FolderData>(`folders/${entry.original_folder_name}`);
+
+export const loadAnimation = (entry: FolderEntry) =>
+  load<AnimationData>(`animations/${entry.original_folder_name}`);
 
 /** The image of a layer, ready to be drawn. */
 export async function loadImage(entry: FolderEntry, file: string): Promise<HTMLImageElement> {

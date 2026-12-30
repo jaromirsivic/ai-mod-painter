@@ -61,8 +61,10 @@ from PySide6.QtGui import QImage
 from ai_mod_painter.core.custom_keypoints import CustomKeypoints
 from ai_mod_painter.core.export_index import ExportIndex, folder_entry
 from ai_mod_painter.core.export_viewer import (
+    animation_data,
     copy_viewer,
     folder_data,
+    write_animation,
     write_folder,
     write_models,
     write_pixels,
@@ -309,10 +311,11 @@ def export_animation(animation: Path, options: Options, library: KeypointLibrary
     Raises ``ExportError`` when something is missing and ``OSError`` when a file cannot be written;
     an older folder stays then.
     """
-    files, exported, seen = _content_of(animation, options, library)
+    files, exported, seen, moving = _content_of(animation, options, library)
     target = Path(options.target)
     _put_folder(target / DATA_DIR, animation.name, files)
     write_folder(target, animation.name, seen)
+    write_animation(target, animation.name, moving)
     images = {name: files[name] for name in (PHOTO_FILE, DEPTH_FILE, MASK_FILE)}
     write_pixels(target, animation.name, images)
     return exported
@@ -375,9 +378,9 @@ def _rename(path: Path, to: Path) -> None:
 
 def _content_of(
     animation: Path, options: Options, library: KeypointLibrary
-) -> tuple[dict[str, bytes], Exported, dict]:
+) -> tuple[dict[str, bytes], Exported, dict, dict]:
     """Everything the folder of an animation gets, by the names of the files, what it is, and what
-    the viewer needs of it."""
+    the viewer needs of its photo and of all its frames."""
     try:
         frames = scan_animation(animation).frames
     except OSError as error:
@@ -399,11 +402,12 @@ def _content_of(
     size = frame_scene.image_size or (depth.shape[1], depth.shape[0])
     missing = (size[0] - photo.shape[1], size[1] - photo.shape[0])
     depth, photo = filled_up(depth, size, DEPTH_LAYER), filled_up(photo, size, PHOTO_LAYER)
-    scenes, points = [], []
+    scenes, points, frames = [], [], []
     for name, folder in scene_frames(animation):
         try:
             points.append(_points_of(folder, size, library))
             scenes.append(json.loads((folder / SCENE_FILE).read_text(encoding="utf-8")))
+            frames.append((read_scene(folder), points[-1]))
         except (KeypointError, ManualError) as error:
             raise ExportError(f"{name}: {error}") from None
         if folder == frame.path:
@@ -431,6 +435,7 @@ def _content_of(
         files,
         Exported(entry, missing),
         folder_data(frame_scene, library, size, manual, frame_points),
+        animation_data(frame_scene, frames, library),
     )
 
 

@@ -11,6 +11,19 @@ import {
   toScreen,
   zoomed,
 } from "../src/geometry/view";
+import { formatTime } from "../src/state/animation";
+
+it("tells the time from the photo", () => {
+  const times = [-2, -0.1, 0, 1.9, 0.04, 0.30000000000000004];
+  expect(times.map(formatTime)).toEqual([
+    "−2.0 s",
+    "−0.1 s",
+    "0.0 s",
+    "+1.9 s",
+    "+0.04 s",
+    "+0.3 s",
+  ]);
+});
 
 const IMAGE: Point = [1672, 941];
 const SIZE: Point = [1000, 600];

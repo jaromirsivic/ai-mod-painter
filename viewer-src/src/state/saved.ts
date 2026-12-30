@@ -45,8 +45,7 @@ export function readSaved(storage: Storage | null): Saved {
 /** Whether the browser took it. */
 export function writeSaved(storage: Storage | null, saved: Saved): boolean {
   try {
-    if (saved === NOTHING) storage!.removeItem(KEY);
-    else storage!.setItem(KEY, JSON.stringify({ version: VERSION, ...saved }));
+    storage!.setItem(KEY, JSON.stringify({ version: VERSION, ...saved }));
     return true;
   } catch {
     return false;
@@ -56,18 +55,10 @@ export function writeSaved(storage: Storage | null, saved: Saved): boolean {
 export interface SavedState {
   saved: Saved;
   change: (values: Partial<Saved>) => void;
-  forget: () => void;
-  /** Changes last only until the page is closed. */
-  isLost: boolean;
 }
 
 export function useSaved(): SavedState {
   const [saved, setSaved] = useState(() => readSaved(browserStorage()));
-  const [isLost, setLost] = useState(() => browserStorage() === null);
-  const set = useCallback((next: Saved) => {
-    setSaved(next);
-    setLost(!writeSaved(browserStorage(), next));
-  }, []);
   useEffect(() => {
     // Another tab with the viewer: without this the last one to write would undo the other.
     const onStorage = (event: StorageEvent) => {
@@ -78,8 +69,13 @@ export function useSaved(): SavedState {
   }, []);
   return {
     saved,
-    change: useCallback((values) => set({ ...saved, ...values }), [saved, set]),
-    forget: useCallback(() => set(NOTHING), [set]),
-    isLost,
+    change: useCallback(
+      (values) => {
+        const next = { ...saved, ...values };
+        setSaved(next);
+        writeSaved(browserStorage(), next);
+      },
+      [saved],
+    ),
   };
 }

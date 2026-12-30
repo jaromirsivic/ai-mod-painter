@@ -9,12 +9,12 @@ import {
   type ModelNames,
 } from "../data/dataset";
 import { makeOverlay } from "../geometry/overlay";
+import { atFrame, useAnimation } from "../state/animation";
 import { customOf, numbersIn } from "../state/custom";
 import { useMeshes } from "../state/meshes";
 import { pageOf, stepFrom } from "../state/pages";
-import { NOTHING, useSaved } from "../state/saved";
+import { useSaved } from "../state/saved";
 import { useShownFolder } from "../state/shown";
-import { useAsk } from "./ask";
 import { CustomWindow } from "./CustomWindow";
 import { FolderList } from "./FolderList";
 import { FIRST_SHOWN, GeneralCard, type Shown, switchedBy } from "./GeneralCard";
@@ -47,12 +47,13 @@ export function App() {
   return <Viewer index={index} models={models} hasJxl={hasJxl} />;
 }
 
-/** Keys belong to a field being typed in, a slider or an open window. */
+/** Keys belong to a field being typed in or an open window, and the arrows to a slider. */
 function isTaken(event: KeyboardEvent): boolean {
   if (event.ctrlKey || event.altKey || event.metaKey || event.defaultPrevented) return true;
   if (document.querySelector("[aria-modal=true]")) return true;
   const target = event.target as Element | null;
-  const fields = "input:not([type=checkbox]), textarea, [role=slider], [role=menu], [role=menu] *";
+  if (target?.matches?.("[role=slider]")) return event.key.startsWith("Arrow");
+  const fields = "input:not([type=checkbox]), textarea, [role=menu], [role=menu] *";
   return target?.matches?.(fields) ?? false;
 }
 
@@ -70,9 +71,10 @@ function Viewer({ index: { folders }, models, hasJxl }: ViewerProps) {
   const [isLeft, setLeft] = useState(true);
   const [isRight, setRight] = useState(true);
   const [open, setOpen] = useState({ custom: false, keypoints: false });
-  const { saved, change, forget, isLost } = useSaved();
+  /** How many frames after the photo the keypoints are shown. */
+  const [step, setStep] = useState(0);
+  const { saved, change } = useSaved();
   const meshes = useMeshes();
-  const ask = useAsk();
 
   const files = LAYERS.filter(({ id }) => shown.layers[id]).map(({ file }) => file);
   const folder = useShownFolder(selected === null ? null : folders[selected], files);
@@ -80,6 +82,7 @@ function Viewer({ index: { folders }, models, hasJxl }: ViewerProps) {
   const select = useCallback((index: number) => {
     setSelected(index);
     setPage(pageOf(index));
+    setStep(0);
   }, []);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -96,6 +99,8 @@ function Viewer({ index: { folders }, models, hasJxl }: ViewerProps) {
   }, [selected, page, folders.length, shown, select]);
 
   const data = folder?.data ?? null;
+  const animation = useAnimation(folder?.entry ?? null, shown.keypoints);
+  const frame = animation?.frames[animation.photo + step];
   const { load } = meshes;
   useEffect(() => {
     // They tell how the wing moves the custom keypoints and what hides them.
@@ -108,14 +113,15 @@ function Viewer({ index: { folders }, models, hasJxl }: ViewerProps) {
     () =>
       shown.keypoints && data
         ? makeOverlay(
-            data,
+            // The frame of the photo is in the data themselves.
+            step && frame ? atFrame(data, frame) : data,
             (model) => customOf(saved.custom, model).points,
             meshes.ready,
             new Set(saved.unticked),
             saved.polygons,
           )
         : null,
-    [shown.keypoints, data, saved, meshes.ready],
+    [shown.keypoints, data, step, frame, saved, meshes.ready],
   );
   // The lowest layer is drawn first.
   const images = useMemo(
@@ -151,11 +157,6 @@ function Viewer({ index: { folders }, models, hasJxl }: ViewerProps) {
   };
 
   const problems = [...(hasJxl ? [] : [NO_JXL]), ...(folder?.problems ?? [])];
-  const forgetAll = async () => {
-    const question =
-      "Delete all custom keypoints, polygons, TicTacs, ticks and saved sets kept in this browser? The dataset does not change.";
-    if (await ask.confirm("Forget all", question, "Forget all")) forget();
-  };
 
   return (
     <div className={classes.page}>
@@ -215,9 +216,9 @@ function Viewer({ index: { folders }, models, hasJxl }: ViewerProps) {
                 onShown={setShown}
                 onAdd={() => setOpen({ ...open, custom: true })}
                 onSelect={() => setOpen({ ...open, keypoints: true })}
-                canForget={saved !== NOTHING}
-                onForget={forgetAll}
-                isLost={isLost}
+                animation={animation}
+                step={step}
+                onStep={setStep}
               />
             </Tabs.Panel>
             <Tabs.Panel value="info" p="sm" style={{ overflowY: "auto" }}>

@@ -9,6 +9,7 @@
         models.js                the names of the keypoints of every model
         models/<model>.js        its mesh-simple.json
         folders/<animation>.js   the scene of the photo with the keypoints, see ``folder_data``
+        animations/<animation>.js   the keypoints before and after the photo, see ``animation_data``
         pixels/<animation>/<image>.js   the same as the .jxl in data, in base64
 
 The page is made from ``viewer-src`` (``npm run build``) into ``html``, and an export copies all of
@@ -23,7 +24,7 @@ from __future__ import annotations
 
 import base64
 import json
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from ai_mod_painter.core.custom_keypoints import CustomKeypoints
@@ -72,6 +73,10 @@ def write_index(target: Path, text: str) -> None:
 
 def write_folder(target: Path, name: str, data: Mapping) -> None:
     _write(target, f"folders/{name}", _json(data))
+
+
+def write_animation(target: Path, name: str, data: Mapping) -> None:
+    _write(target, f"animations/{name}", _json(data))
 
 
 def write_pixels(target: Path, name: str, images: Mapping[str, bytes]) -> None:
@@ -171,6 +176,56 @@ def folder_data(
         ],
         "aircraft": aircraft,
     }
+
+
+def animation_data(
+    photo: Scene, frames: Sequence[tuple[Scene, Mapping]], library: KeypointLibrary
+) -> dict:
+    """How the ``aircraft`` of ``folder_data`` move: what differs in every frame from the photo.
+
+    ``frames`` are the scenes with their ``keypoints2d.json``. ``time`` is in seconds from the
+    photo. An aircraft of the photo that a frame lacks is ``None`` there. ``points`` are in the
+    order of its keypoints: ``[x, y, visible]``, or ``None`` behind the camera. ``places`` are only
+    there when the wing is bent in another way. Without the times there are no frames.
+    """
+    if photo.offset_ms is None or any(scene.offset_ms is None for scene, _ in frames):
+        return {"frames": []}
+    still = [library.points(plane.model_id, plane.bend) for plane in photo.aircraft]
+    found = []
+    for scene, points in frames:
+        moved = {
+            (plane.id, plane.model_id): (plane, entry["keypoints"])
+            for plane, entry in zip(scene.aircraft, points["aircraft"], strict=True)
+        }
+        aircraft: list[dict | None] = []
+        for plane, own in zip(photo.aircraft, still, strict=True):
+            if (plane.id, plane.model_id) not in moved:
+                aircraft.append(None)
+                continue
+            now, keypoints = moved[plane.id, plane.model_id]
+            in_image = {point["name"]: point for point in keypoints}
+            entry = {
+                "matrix": now.matrix,
+                "bend": now.bend,
+                "points": [
+                    [point["x"], point["y"], point["visible"]] if point else None
+                    for point in (in_image.get(one.name) for one in own)
+                ],
+            }
+            bent = {point.name: point for point in library.points(now.model_id, now.bend)}
+            places = [bent.get(point.name, point) for point in own]
+            if places != own:
+                entry["places"] = [[point.x, point.y, point.z] for point in places]
+            aircraft.append(entry)
+        found.append(
+            {
+                "time": round((scene.offset_ms - photo.offset_ms) / 1000, DECIMALS),
+                "camera": scene.camera,
+                "projection": scene.projection,
+                "aircraft": aircraft,
+            }
+        )
+    return {"frames": sorted(found, key=lambda frame: frame["time"])}
 
 
 def _json(data: object) -> str:

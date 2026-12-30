@@ -117,13 +117,6 @@ describe("what the browser keeps", () => {
     expect(readSaved(storage)).toEqual(SAVED);
   });
 
-  it("is gone when it is forgotten", () => {
-    writeSaved(storage, SAVED);
-    writeSaved(storage, NOTHING);
-    expect(items.size).toBe(0);
-    expect(readSaved(storage)).toBe(NOTHING);
-  });
-
   it.each(["", "{", "null", "7", '{"version":2,"unticked":["A"]}'])("broken: %j", (text) => {
     writeSaved(storage, SAVED);
     items.set([...items.keys()][0], text);

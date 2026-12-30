@@ -1,7 +1,9 @@
 /** The card General: what of the folder is shown and what is drawn over it. */
 
-import { ActionIcon, Button, Divider, Group, Kbd, Stack, Text } from "@mantine/core";
+import { ActionIcon, Button, Divider, Group, Kbd, Stack, Text, Tooltip } from "@mantine/core";
 import { LAYERS, type LayerId } from "../data/dataset";
+import type { Animation } from "../state/animation";
+import { AnimationSlider } from "./AnimationSlider";
 import { Icon } from "./icons";
 
 export interface Shown {
@@ -39,26 +41,27 @@ interface Props {
   onShown: (shown: Shown) => void;
   onAdd: () => void;
   onSelect: () => void;
-  /** Something is saved in the browser. */
-  canForget: boolean;
-  onForget: () => void;
-  isLost: boolean;
+  /** Of the folder shown; `null` until it is read. */
+  animation: Animation | null;
+  /** How many frames after the photo the keypoints are shown. */
+  step: number;
+  onStep: (step: number) => void;
 }
 
 export function GeneralCard(props: Props) {
-  const { shown, onShown, onAdd, onSelect, canForget, onForget, isLost } = props;
-  const toggle = (key: string, label: string, isOn: boolean, tip: string) => (
-    <Button
-      fullWidth
-      variant={isOn ? "filled" : "default"}
-      aria-pressed={isOn}
-      title={tip}
-      justify="space-between"
-      rightSection={<Kbd size="xs">{key}</Kbd>}
-      onClick={() => onShown(switchedBy(key, shown)!)}
-    >
-      {label}
-    </Button>
+  const { shown, onShown, onAdd, onSelect, animation, step, onStep } = props;
+  const toggle = (key: string, label: string, isOn: boolean) => (
+    <Tooltip label={`Keyboard shortcut: ${key}`}>
+      <Button
+        flex={1}
+        px="xs"
+        variant={isOn ? "filled" : "default"}
+        aria-pressed={isOn}
+        onClick={() => onShown(switchedBy(key, shown)!)}
+      >
+        {label}
+      </Button>
+    </Tooltip>
   );
   return (
     <Stack gap="sm">
@@ -86,9 +89,13 @@ export function GeneralCard(props: Props) {
         })}
       </Stack>
       <Divider />
-      {toggle("R", "Show Rectangle", shown.rectangle, "A rectangle around every aircraft")}
       <Group gap={6} wrap="nowrap">
-        {toggle("K", "Show Keypoints", shown.keypoints, "The keypoints of every aircraft")}
+        {toggle("R", "Show Rectangle", shown.rectangle)}
+        {toggle("F", "Auto Focus", shown.autoFocus)}
+      </Group>
+      <Divider />
+      <Group gap={6} wrap="nowrap">
+        {toggle("K", "Show Keypoints", shown.keypoints)}
         <ActionIcon
           size={36}
           variant="default"
@@ -108,16 +115,12 @@ export function GeneralCard(props: Props) {
           <Icon name="more" />
         </ActionIcon>
       </Group>
-      {toggle("F", "Auto Focus", shown.autoFocus, "Zoom to the aircraft of every folder")}
-      <Divider />
-      <Text size="xs" c={isLost ? "orange" : "dimmed"}>
-        {isLost
-          ? "This browser does not let the page save: your keypoints, polygons and TicTacs last until you close it."
-          : "Your keypoints, polygons and TicTacs are saved in this browser only, never in the dataset."}
-      </Text>
-      <Button variant="default" size="xs" disabled={!canForget} onClick={onForget}>
-        Forget all…
-      </Button>
+      <AnimationSlider
+        animation={animation}
+        isOn={shown.keypoints}
+        step={step}
+        onStep={onStep}
+      />
     </Stack>
   );
 }

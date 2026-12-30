@@ -69,7 +69,7 @@ def test_the_page_and_its_data_are_beside_the_dataset(root, models, options):
         "index.js",
         "models.js",
         "models/jet.js",
-        *(f"folders/{n}.js" for n in NAMES[:2]),
+        *(f"{kind}/{n}.js" for kind in ("folders", "animations") for n in NAMES[:2]),
         *(f"pixels/{n}/{image}.js" for n in NAMES[:2] for image in IMAGES),
     }
     for image in IMAGES:
@@ -117,6 +117,37 @@ def test_a_folder_has_the_points_of_the_export_and_the_rectangles_of_the_app(roo
     near = aircraft_boxes(scene, library, SIZE)[0]  # it holds the farther one; without the change
     expected = [near.left, near.top, near.right, near.bottom]
     assert folder["focus"] == pytest.approx(expected, abs=1e-3)
+
+
+def test_the_animation_has_the_points_of_every_frame(root, models, options):
+    for name, offset in (("frame3", 300), ("frame20", 2000), ("frame100", 3900)):
+        path = root / NAMES[0] / name / "scene.json"
+        scene = {**read(path.parent, path.name), "offset_ms": offset}
+        if name == "frame100":
+            del scene["aircraft"][0]
+        path.write_text(json.dumps(scene), encoding="utf-8")
+    run(root, options, models, NAMES[0])
+    frames = data(options, f"animations/{NAMES[0]}")["frames"]
+    folder = data(options, f"folders/{NAMES[0]}")
+    exported = read(data_of(options) / NAMES[0], "keypoints2d-animation.json")["frames"]
+    assert [frame["time"] for frame in frames] == [-1.7, 0, 1.9]
+    assert frames[2]["aircraft"][0] is None and len(exported[2]["aircraft"]) == 1
+    for frame, points in zip(frames, exported, strict=True):
+        assert frame["camera"] == folder["camera"]
+        there = [aircraft for aircraft in frame["aircraft"] if aircraft]
+        for aircraft, entry in zip(there, points["aircraft"], strict=True):
+            assert "places" not in aircraft  # nothing bends
+            assert aircraft["points"] == [
+                [point["x"], point["y"], point["visible"]] for point in entry["keypoints"]
+            ]
+    photo = [aircraft["matrix"] for aircraft in folder["aircraft"]]
+    assert [aircraft["matrix"] for aircraft in frames[1]["aircraft"]] == photo
+    assert frames[0]["aircraft"][0]["matrix"] != photo[0]
+
+
+def test_scenes_without_times_are_no_animation(root, models, options):
+    run(root, options, models, NAMES[0])
+    assert data(options, f"animations/{NAMES[0]}") == {"frames": []}
 
 
 def test_a_point_behind_the_camera_has_only_its_place(root, models, options):

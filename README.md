@@ -697,14 +697,16 @@ the page says so. It only reads: nothing in the dataset changes.
 | `mask.jxl` | M | The eye shows and hides the layer; at the start it is hidden |
 | `render-photo.jxl`, `render.z.jxl` | | The same. The depth lies under the photo, so hide the photo to see it |
 | Show Rectangle | R | A rectangle around every aircraft, as in the app |
+| Auto Focus | F | Zooms to all aircraft, also of the folders you open next; again: the whole image |
 | Show Keypoints | K | The keypoints with the changes by hand, in the colors of the app |
 | + | | [Custom keypoints](#custom-keypoints) on the 3D models. They show on every aircraft of the model in all folders |
 | … | | Which keypoints are drawn, polygons, TicTacs and saved sets of them, see [Keypoints](#keypoints) |
-| Auto Focus | F | Zooms to all aircraft, also of the folders you open next; again: the whole image |
+| Keypoints animation | | While the keypoints are shown: moves them, with the polygons, TicTacs and spheres, through the frames before and after the photo, as a rule from 2 s before it to 1.9 s after it. The images, the rectangles and the status bar stay those of the photo. Another folder starts at the photo again |
+
+A tooltip on a button tells its key.
 
 Your keypoints, polygons, ticks and sets are kept **in that browser** (its `localStorage`), not in the
-dataset. They can get lost when the folder moves or the data of the browser are deleted. **Forget all…**
-deletes them.
+dataset. They can get lost when the folder moves or the data of the browser are deleted.
 
 Browsers do not let a page opened from a folder read JSON, so the export writes what the page needs
 as scripts too:
@@ -713,13 +715,14 @@ as scripts too:
 |---|---|
 | `index.js` | The same as `index.json` |
 | `folders/<animation>.js` | The keypoints in the image and in the aircraft, the camera and the rectangles |
+| `animations/<animation>.js` | Where the aircraft and their keypoints are in every frame, with its time from the photo (from `offset_ms` in the `scene.json`; without it there is no animation) |
 | `pixels/<animation>/<image>.js` | The three `.jxl` images once more, in base64. A page opened from a folder may show an image file, but not read its pixels, which the status bar needs |
 | `models/<model>.js` | `mesh-simple.json` of the model |
 | `models.js` | The names of the keypoints of every model |
 
 Animations exported before there was a viewer have no such file: the page shows their images, but no
 keypoints. Those exported before it had a status bar lack the color, the distance or the field of view
-there. Export them again.
+there, and those before it had an animation cannot move the keypoints. Export them again.
 
 ### Filter
 

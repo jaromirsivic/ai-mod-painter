@@ -22,7 +22,7 @@ import numpy as np
 
 from ai_mod_painter.core.custom_keypoints import CustomKeypoints
 from ai_mod_painter.core.export import _points_of
-from ai_mod_painter.core.export_viewer import folder_data
+from ai_mod_painter.core.export_viewer import animation_data, folder_data
 from ai_mod_painter.core.keypoint_polygons import (
     KeypointPolygon,
     TicTac,
@@ -136,7 +136,7 @@ def _matrix(place, yaw=0.0, pitch=0.0, roll=0.0, scale=1.0) -> list[list[float]]
     return matrix.tolist()
 
 
-def make_scene(aircraft: list[tuple[list, float]]) -> dict:
+def make_scene(aircraft: list[tuple[list, float]], offset_ms: int = 2000) -> dict:
     """The camera is 30 m above the ground at x = 100 and looks along -x, a little down."""
     camera = np.array(_matrix((100, 5, 30)))
     camera[:3, :3] = np.array([[0, 0, 1], [1, 0, 0], [0, 1, 0]]) @ np.array(
@@ -163,6 +163,7 @@ def make_scene(aircraft: list[tuple[list, float]]) -> dict:
             for i, (matrix, bend) in enumerate(aircraft)
         ],
         "output_size_px": list(SIZE),
+        "offset_ms": offset_ms,
     }
 
 
@@ -175,6 +176,14 @@ SCENES = {
     "partly behind the camera": [(_matrix((95, 3, 28), 0.1, 0.05, 0.0), 0.0)],
     "behind the camera": [(_matrix((150, 0, 30)), 0.0)],
 }
+OTHER_FRAMES = [
+    [
+        (_matrix((62, 20, 27), 2.0, -0.1, 0.2), -1.0),
+        (_matrix((22, -9, 21), -0.7, 0.0, 0.2, 1.5), -1.6),
+    ],
+    [(_matrix((98, 4, 29), 0.3, 0.05, 0.0), 0.5)],
+]
+"""Of the second scene, 100 ms and 200 ms after it. The last one lacks an aircraft."""
 MOVED = {
     "two, one of them partly outside": {
         ("aircraft-0", "MOTOR_0"): ManualPoint(700.5, 300.25, True),
@@ -220,25 +229,39 @@ def _overlay(scene, library: KeypointLibrary, manual) -> dict:
     }
 
 
-def _overlays(folder: Path) -> list[dict]:
+def _overlays(folder: Path) -> tuple[list[dict], dict]:
+    """Of the scenes, and of the other frames of the second one."""
     model = folder / "models" / "plane"
     model.mkdir(parents=True)
     (model / "keypoints-simple.json").write_text(json.dumps(make_samples()), encoding="utf-8")
     (model / "mesh-simple.json").write_text(json.dumps(make_mesh()), encoding="utf-8")
     own, with_custom = KeypointLibrary(model.parent), KeypointLibrary(model.parent)
     with_custom.custom = make_custom()
-    found = []
-    for number, (name, aircraft) in enumerate(SCENES.items()):
-        frame = folder / f"frame{number}"
+
+    def seen(frame: Path, scene: dict, moved: dict) -> tuple:
         frame.mkdir()
-        (frame / "scene.json").write_text(json.dumps(make_scene(aircraft)), encoding="utf-8")
-        if name in MOVED:
-            write_manual(frame, Manual(SIZE, MOVED[name]))
-        scene, manual = read_scene(frame), read_manual(frame, SIZE).points_in(SIZE)
-        data = folder_data(scene, own, SIZE, manual, _points_of(frame, SIZE, own))
-        overlay = _overlay(scene, with_custom, manual)
+        (frame / "scene.json").write_text(json.dumps(scene), encoding="utf-8")
+        if moved:
+            write_manual(frame, Manual(SIZE, moved))
+        manual = read_manual(frame, SIZE).points_in(SIZE)
+        overlay = _overlay(read_scene(frame), with_custom, manual)
+        return read_scene(frame), manual, _points_of(frame, SIZE, own), overlay
+
+    found, frames = [], []
+    for number, (name, aircraft) in enumerate(SCENES.items()):
+        moved = MOVED.get(name, {})
+        scene, manual, points, overlay = seen(folder / f"{number}", make_scene(aircraft), moved)
+        data = folder_data(scene, own, SIZE, manual, points)
         found.append({"name": name, "folder": data, "overlay": overlay})
-    return found
+        if number == 1:
+            frames.append((scene, points, overlay))
+    for number, aircraft in enumerate(OTHER_FRAMES, 1):
+        moved = {("aircraft-0", "TAIL"): ManualPoint(640.0, 333.0, True)} if number == 1 else {}
+        scene = make_scene(aircraft, 2000 + 100 * number)
+        scene, _, points, overlay = seen(folder / f"other{number}", scene, moved)
+        frames.append((scene, points, overlay))
+    moving = animation_data(frames[0][0], [frame[:2] for frame in frames], own)
+    return found, {**moving, "overlays": [overlay for *_, overlay in frames]}
 
 
 def _surface() -> dict:
@@ -343,7 +366,7 @@ def _status() -> dict:
 
 def make() -> dict:
     with tempfile.TemporaryDirectory() as folder:
-        overlays = _overlays(Path(folder))
+        overlays, animation = _overlays(Path(folder))
     custom = make_custom().points("plane")
     return {
         "mesh": make_mesh(),
@@ -354,6 +377,7 @@ def make() -> dict:
         "unticked": UNTICKED,
         "shapes": plain_polygons(SHAPES),
         "overlays": overlays,
+        "animation": animation,
         "surface": _surface(),
         "orbit": _orbit(),
         "status": _status(),

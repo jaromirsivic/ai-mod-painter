@@ -1,7 +1,7 @@
 /** The same results as the application; `tests/viewer_golden.py` in the repository makes them. */
 
 import { describe, expect, it } from "vitest";
-import type { FolderData } from "../src/data/dataset";
+import type { AnimationFrame, FolderData } from "../src/data/dataset";
 import {
   type Box,
   distanceCm,
@@ -17,6 +17,7 @@ import { add } from "../src/geometry/matrix";
 import { Mesh, type MeshData } from "../src/geometry/mesh";
 import { Orbit } from "../src/geometry/orbit";
 import { makeOverlay, type Overlay } from "../src/geometry/overlay";
+import { atFrame } from "../src/state/animation";
 import type { CustomKeypoint } from "../src/state/custom";
 import { readShapes } from "../src/state/shapes";
 import json from "./golden.json";
@@ -27,6 +28,8 @@ interface Golden {
   unticked: string[];
   shapes: unknown[];
   overlays: { name: string; folder: FolderData; overlay: Overlay }[];
+  /** Of the second of the folders in `overlays`; its first frame is the photo. */
+  animation: { frames: AnimationFrame[]; overlays: Overlay[] };
   surface: {
     bends: Point;
     box: [Vec3, Vec3];
@@ -69,16 +72,32 @@ function expectClose(found: unknown, wanted: unknown, tolerance: number, where =
   }
 }
 
+const overlayOf = (folder: FolderData) =>
+  makeOverlay(
+    folder,
+    () => golden.custom,
+    new Map([["plane", mesh]]),
+    new Set(golden.unticked),
+    readShapes(golden.shapes),
+  );
+
 describe("what is drawn over the image", () => {
   it.each(golden.overlays)("$name", ({ folder, overlay }) => {
-    const found = makeOverlay(
-      folder,
-      () => golden.custom,
-      new Map([["plane", mesh]]),
-      new Set(golden.unticked),
-      readShapes(golden.shapes),
-    );
-    expectClose(found, overlay, 0.01);
+    expectClose(overlayOf(folder), overlay, 0.01);
+  });
+
+  it("is the same in the other frames", () => {
+    const { folder } = golden.overlays[1];
+    const { frames, overlays } = golden.animation;
+    expect(frames.map(({ time }) => time)).toEqual([0, 0.1, 0.2]);
+    expect(atFrame(folder, frames[0])).toEqual(folder);
+    frames.forEach((frame, i) => {
+      expectClose(overlayOf(atFrame(folder, frame)), overlays[i], 0.01, `frame ${i}`);
+    });
+    // The wing of one bends, and the other is missing at the end.
+    expect(frames[1].aircraft.map((one) => !!one?.places)).toEqual([true, false]);
+    expect(frames[2].aircraft[1]).toBeNull();
+    expect(atFrame(folder, frames[2]).aircraft).toHaveLength(1);
   });
 
   it("covers what it should", () => {
