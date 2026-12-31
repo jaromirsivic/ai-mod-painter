@@ -399,6 +399,9 @@ def test_only_the_moving_vertices_move():
         {"samples": [{"bend_deg": 0, "vertices": [[0, 0, 0]]}]},
         {"samples": [{"bend_deg": 0, "vertices": []}, {"bend_deg": 0, "vertices": []}]},
         {"samples": None},
+        {"see_through": [99]},
+        {"see_through": [-1]},
+        {"see_through": 1},
     ],
 )
 def test_an_invalid_mesh_leaves_the_points_unknown_with_a_note(models, change):
@@ -408,6 +411,26 @@ def test_an_invalid_mesh_leaves_the_points_unknown_with_a_note(models, change):
     result = project(scene_of(plane(), plane()), library, SIZE)
     assert hidden(result) == [None, None]
     assert result.notes == ["jet: mesh-simple.json has an unexpected shape"]
+
+
+def test_spinning_blades_are_drawn_but_hide_nothing(models):
+    models("jet", [sample(0.0, ("P", 0, 0, 0, 0))])
+    blades, body = wall(5), wall(3)
+    count, first = len(blades["triangles"]), len(blades["vertices"])
+    both = wall(5)
+    both["vertices"] = blades["vertices"] + body["vertices"]
+    both["triangles"] = blades["triangles"] + [[i + first for i in t] for t in body["triangles"]]
+
+    def found(mesh):
+        models.mesh("jet", mesh)
+        library = KeypointLibrary(models.folder)
+        assert len(library.surface("jet").corners) == len(mesh["triangles"])  # all are drawn
+        return hidden(project(scene_of(plane()), library, SIZE))
+
+    marked = {"see_through": list(range(count))}
+    assert found(blades) == [True]
+    assert found(blades | marked) == [False]
+    assert found(both | marked) == [True]  # the body behind the blades still hides
 
 
 def test_a_rewritten_mesh_is_read_again_and_a_kept_one_is_not(models):
@@ -469,6 +492,16 @@ def test_read_scene(tmp_path):
         ("atr 72 600 v2", 0.75),
     ]
     assert scene.camera == IDENTITY
+
+
+def test_the_bend_of_a_helicopter_is_the_tilt_of_its_rotor(tmp_path):
+    controls = {"Rotor_bend_deg": 4.0, "Rotor_tilt_deg": 3.4, "Gear": 1.0}  # the first is fixed
+    place = [list(row) for row in translation(0, 0, -50)]
+    write_scene(
+        tmp_path / "frame0",
+        aircraft=[{"model_id": "H225", "position": place, "rig_controls": controls}],
+    )
+    assert [a.bend for a in read_scene(tmp_path / "frame0").aircraft] == [3.4]
 
 
 def test_read_scene_rejects_bad_files(tmp_path):
@@ -1008,6 +1041,32 @@ def test_the_surface_bends_as_the_points_on_it_do(wing):
     wing.custom.add("jet", *wing.surface("jet").at(anchor), 0, True)
     assert place_of(wing, "Custom 01", 10) == pytest.approx((1, 3.2, 0))
     assert place_of(wing, "Custom 01", 0) == pytest.approx((1, 0.2, 0))
+
+
+def test_a_model_says_that_its_bend_is_the_tilt_of_a_rotor(models):
+    for name, more in (("jet", {}), ("H225", {"bend_control": "Rotor_tilt_deg"})):
+        models(name, [sample(0.0, ("NOSE", 0, 0, 0, 0))])
+        models.mesh(name, {**bending_wing(), **more})
+    library = KeypointLibrary(models.folder)
+    assert not library.tilts_rotor("jet") and library.tilts_rotor("H225")
+    assert library.bends("H225") == (0, 10)
+    assert (library.surface("H225", 5).corners == library.surface("jet", 5).corners).all()
+
+
+def test_the_tilted_blades_of_a_scene_hide_nothing_but_carry_their_points(models):
+    """The whole wall before the point is blades."""
+    models("H225", [sample(tilt / 4, ("P", 0, 0, -1, 0)) for tilt in range(17)])
+    blades = {**bending_wall(), "bend_control": "Rotor_tilt_deg"}
+    found = []
+    for see_through in ([], list(range(len(blades["triangles"])))):
+        models.mesh("H225", {**blades, "see_through": see_through})
+        library = KeypointLibrary(models.folder)
+        found.append(hidden(project(scene_of(plane("H225", bend=0.25)), library, SIZE)))
+    assert found == [[True], [False]]
+    x, y, z = blades["vertices"][0]
+    library.custom.add("H225", x, y, z, 0, True)
+    (_own, custom) = library.points("H225", 2.1)  # rounded to 2, and every degree lifts by 1 m
+    assert (custom.x, custom.y, custom.z) == pytest.approx((x, y + 2, z))
 
 
 def test_a_model_without_samples_does_not_bend(models):

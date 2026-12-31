@@ -68,7 +68,10 @@ def _lift(y: float, bend: float) -> float:
 
 
 def make_mesh() -> dict:
-    """A tube of 12 m along x and a wing of 14 m across it, which bends beside the tube."""
+    """A tube of 12 m along x and a wing of 14 m across it, which bends beside the tube.
+
+    The left end of the wing is see-through, as the blades of a propeller are.
+    """
     rings, sides = 9, 12
     vertices = [
         [12 * i / (rings - 1), 1.5 * math.cos(a) * r, 1.5 * math.sin(a) * r]
@@ -97,7 +100,13 @@ def make_mesh() -> dict:
         }
         for bend in BENDS[::4]
     ]
-    return {"triangles": triangles, "vertices": vertices, "moving": moving, "samples": samples}
+    return {
+        "triangles": triangles,
+        "vertices": vertices,
+        "moving": moving,
+        "samples": samples,
+        "see_through": list(range(len(triangles) - 20, len(triangles))),
+    }
 
 
 def make_samples() -> list[dict]:

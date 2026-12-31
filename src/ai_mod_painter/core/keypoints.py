@@ -8,7 +8,8 @@ names. A frame folder may hold ``scene.json`` (written by the renderer):
   whole render (and so the whole shown image, whatever its size);
 - ``aircraft[]``: ``model_id`` (a folder name in the models folder), ``position`` (the
   aircraft root's 4x4 world matrix) and ``rig_controls`` with the wing bend
-  (``Bend_both_deg`` or ``Wing flex``);
+  (``Bend_both_deg`` or ``Wing flex``) or, of a helicopter, the forward tilt of its main rotor
+  (``Rotor_tilt_deg``), which is its bend everywhere here;
 - ``random.weather_time``: the UTC time of the weather and sun (``2020-02-01T14:37Z``), or
   an empty string when the sun was not drawn at random. ``read_weather_time`` reads it for
   the season of the prompt (see ``prompt_queue.py``).
@@ -31,12 +32,14 @@ and the radius of a sphere. The sample used is the scene's bend rounded to 0.25 
 ``<models folder>/<model_id>/mesh-simple.json`` (from the same tool) is the simplified outer
 surface of the aircraft in the same coordinates: ``triangles`` (vertex numbers), ``vertices``
 at bend 0, ``moving`` (the numbers of the vertices the bend moves) and ``samples`` with
-``{"bend_deg", "vertices"}`` of only those, between which the positions are interpolated. A
-point is hidden when that surface crosses the line from the camera more than
-``HIDDEN_TOLERANCE`` before it (``occlusion.py``). ``keypoints-description.json`` beside them is
-only copied by the export. Only the point's own aircraft counts, with
-its flaps, gear and rudders as saved in the model. Without the file the points are drawn as
-unknown.
+``{"bend_deg", "vertices"}`` of only those, between which the positions are interpolated.
+``bend_control`` is ``Rotor_tilt_deg`` when the bend is the tilt of a rotor.
+``see_through`` (only with a rotor or a propeller) are the numbers of the triangles of its
+blades: they spin and are blurred, so they are drawn but hide nothing. A point is hidden when
+the rest of that surface crosses the line from the camera more than ``HIDDEN_TOLERANCE``
+before it (``occlusion.py``). ``keypoints-description.json`` beside them is only copied by the
+export. Only the point's own aircraft counts, with its flaps, gear and rudders as saved in the
+model. Without the file the points are drawn as unknown.
 
 The projection matrix has ``w = z`` in camera space, which is negative in front of the
 camera, so image points are ``clip.xyz / -w``. Points behind the camera are left out. Points
@@ -97,7 +100,8 @@ CONTROL_FACTS = (
 )
 OPERATIONS = {"flight": "flyby"}
 """Operations of the scene that are called otherwise in the names of the animations."""
-BEND_CONTROLS = ("Bend_both_deg", "Wing flex")
+ROTOR_TILT = "Rotor_tilt_deg"
+BEND_CONTROLS = ("Bend_both_deg", "Wing flex", ROTOR_TILT)
 BEND_STEP = 0.25
 SPHERE_SEGMENTS = 96
 HIDDEN_TOLERANCE = 0.3
@@ -724,6 +728,15 @@ class Mesh:
     moving: list[int]
     samples: list[tuple[float, list[tuple[float, float, float]]]]
     """``(bend_deg, positions of the moving vertices)`` sorted by bend."""
+    see_through: frozenset[int] = frozenset()
+    """The triangles of spinning blades, which hide nothing."""
+    tilts_rotor: bool = False
+    """The bend is the tilt of a helicopter's main rotor."""
+
+    @cached_property
+    def hiding(self) -> list[tuple[int, int, int]]:
+        """The triangles that hide what is behind them."""
+        return [t for i, t in enumerate(self.triangles) if i not in self.see_through]
 
     @cached_property
     def _places(self) -> dict[int, int]:
@@ -806,19 +819,22 @@ def parse_mesh(data: object) -> Mesh:
             )
             for sample in data["samples"]  # type: ignore[index]
         ]
-    except (KeyError, TypeError, ValueError):
+        see_through = frozenset(int(i) for i in data.get("see_through", []))  # type: ignore[attr-defined]
+        tilts_rotor = data.get("bend_control") == ROTOR_TILT  # type: ignore[attr-defined]
+    except (AttributeError, KeyError, TypeError, ValueError):
         raise KeypointError(f"{MESH_FILE} has an unexpected shape") from None
     numbers = [i for triangle in triangles for i in triangle] + moving
     if (
         not triangles
         or min(numbers) < 0
         or max(numbers) >= len(vertices)
+        or not all(0 <= i < len(triangles) for i in see_through)
         or any(len(positions) != len(moving) for _bend, positions in samples)
         or len({bend for bend, _positions in samples}) != len(samples)
     ):
         raise KeypointError(f"{MESH_FILE} has an unexpected shape")
     samples.sort(key=lambda sample: sample[0])
-    return Mesh(triangles, vertices, moving, samples)
+    return Mesh(triangles, vertices, moving, samples, see_through, tilts_rotor)
 
 
 class KeypointLibrary:
@@ -925,6 +941,10 @@ class KeypointLibrary:
         """How far the surface of a model bends. Raises ``KeypointError`` without a usable one."""
         return self._mesh(model_id)[1].bends()
 
+    def tilts_rotor(self, model_id: str) -> bool:
+        """Is the bend of a model the tilt of its rotor? Raises as ``bends``."""
+        return self._mesh(model_id)[1].tilts_rotor
+
     def surface(self, model_id: str, bend: float = 0.0) -> Surface:
         """The surface of a model at a bend. Raises ``KeypointError`` without a usable one.
 
@@ -1005,13 +1025,13 @@ class KeypointLibrary:
         return found
 
     def occluder(self, model_id: str, bend: float) -> Occluder:
-        """The surface of a model at ``bend`` rounded to 0.25 degrees, as its keypoints."""
+        """What hides points of a model at ``bend`` rounded to 0.25 degrees, as its keypoints."""
         mtime, mesh = self._mesh(model_id)
         rounded = round(bend / BEND_STEP) * BEND_STEP if mesh.samples else 0.0
         key = (model_id, mtime, rounded)
         occluder = self._occluders.get(key)
         if occluder is None:
-            occluder = Occluder(mesh.vertices_at(rounded), mesh.triangles)
+            occluder = Occluder(mesh.vertices_at(rounded), mesh.hiding)
             self._occluders[key] = occluder
             if len(self._occluders) > MAX_OCCLUDERS:
                 self._occluders.popitem(last=False)

@@ -1,5 +1,5 @@
 /**
- * The simplified surface of an aircraft, at any bend of its wings.
+ * The simplified surface of an aircraft, at any bend of its wings or tilt of its rotor.
  *
  * See `Mesh` in `core/keypoints.py` and `core/surface.py`. The places of the triangles, in metres
  * in the coordinates of the aircraft, change with the bend; their order does not.
@@ -14,9 +14,13 @@ export const BEND_STEP = 0.25;
 export interface MeshData {
   triangles: [number, number, number][];
   vertices: Vec3[];
-  /** The vertices that move when the wings bend. */
+  /** `Rotor_tilt_deg` when the bend is the tilt of a helicopter's main rotor. */
+  bend_control?: string;
+  /** The vertices that move when the wings bend or the rotor tilts. */
   moving: number[];
   samples: { bend_deg: number; vertices: Vec3[] }[];
+  /** The triangles of spinning blades: drawn, but they hide nothing. */
+  see_through?: number[];
 }
 
 /** A place on the surface: a triangle, and how much of each of its corners. */
@@ -31,6 +35,8 @@ export const roundBend = (bend: number) => roundEven(bend / BEND_STEP) * BEND_ST
 
 export class Mesh {
   readonly triangles: MeshData["triangles"];
+  readonly tiltsRotor: boolean;
+  private readonly hiding: MeshData["triangles"];
   private readonly samples: MeshData["samples"];
   private readonly places: Map<number, number>;
   private occluders = new Map<number, Occluder>();
@@ -38,6 +44,9 @@ export class Mesh {
 
   constructor(private readonly data: MeshData) {
     this.triangles = data.triangles;
+    this.tiltsRotor = data.bend_control === "Rotor_tilt_deg";
+    const seeThrough = new Set(data.see_through);
+    this.hiding = data.triangles.filter((_, i) => !seeThrough.has(i));
     this.samples = [...data.samples].sort((a, b) => a.bend_deg - b.bend_deg);
     this.places = new Map(data.moving.map((vertex, i) => [vertex, i]));
   }
@@ -60,7 +69,7 @@ export class Mesh {
     let occluder = this.occluders.get(rounded);
     if (!occluder) {
       if (this.occluders.size >= 8) this.occluders.clear();
-      occluder = new Occluder(this.verticesAt(rounded), this.triangles);
+      occluder = new Occluder(this.verticesAt(rounded), this.hiding);
       this.occluders.set(rounded, occluder);
     }
     return occluder;

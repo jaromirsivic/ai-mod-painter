@@ -18,6 +18,7 @@ vi.mock("../src/data/dataset", async (original) => ({
   loadIndex: vi.fn(),
   loadDetails: vi.fn(),
   loadModels: vi.fn(),
+  loadMesh: vi.fn(),
   loadSets: vi.fn(),
   loadFolder: vi.fn(),
   loadAnimation: vi.fn(),
@@ -106,6 +107,7 @@ beforeEach(() => {
     Array.from({ length: part ? 250 : 1000 }, (_, i) => detailsOf(part * 1000 + i)),
   );
   mocked.loadModels.mockResolvedValue({ models: { jet: ["A", "B"] }, spheres: ["B"] });
+  mocked.loadMesh.mockRejectedValue(new Error("Cannot read it"));
   mocked.loadSets.mockRejectedValue(new Error("Cannot read it"));
   mocked.loadFolder.mockRejectedValue(new Error("Cannot read it"));
   mocked.loadAnimation.mockResolvedValue({ frames });
@@ -511,6 +513,36 @@ it("a window is dragged by its title and opens in the middle again", async () =>
   const inner = all("[aria-modal=true]")[1];
   await drag(inner.querySelector("header")!);
   expect([inner.style.translate, place()]).toEqual(["80px 20px", "80px 20px"]); // not both twice
+});
+
+it("the slider of a helicopter tilts its rotor, that of others bends them", async () => {
+  const mesh = {
+    triangles: [[0, 1, 2]] as [number, number, number][],
+    vertices: [[0, 0, 0], [8, 0, 0], [8, 4, 0]] as [number, number, number][],
+    moving: [2],
+    samples: [0, 6].map((bend_deg) => ({
+      bend_deg,
+      vertices: [[8, 4, bend_deg]] as [number, number, number][],
+    })),
+  };
+  mocked.loadModels.mockResolvedValue({ models: { H225: ["A"], jet: ["A"] }, spheres: [] });
+  mocked.loadMesh.mockImplementation(async (model) =>
+    model === "H225" ? { ...mesh, bend_control: "Rotor_tilt_deg", see_through: [0] } : mesh,
+  );
+  await open();
+  await click(button("Custom keypoints"));
+  const slider = () => document.querySelector<HTMLElement>("[aria-modal=true] [role=slider]")!;
+  const seen = () => [slider().ariaLabel, slider().ariaValueMin, slider().ariaValueMax];
+  expect(seen()).toEqual(["Rotor tilt", "0", "6"]);
+  expect(document.querySelector("[title^='Tilts the rotor']")).not.toBeNull();
+  await press("ArrowRight", slider());
+  expect(slider().ariaValueNow).toBe("0.25");
+  expect(document.querySelector("[aria-modal=true]")?.textContent).toContain("Rotor tilt0.25°");
+
+  await click(document.querySelector("[aria-modal=true] input[aria-haspopup=listbox]")!);
+  await click(all("[role=option]").find((option) => option.textContent === "jet")!);
+  expect([...seen(), slider().ariaValueNow]).toEqual(["Bend", "0", "6", "0"]);
+  expect(document.querySelector("[title^='Bends the model']")).not.toBeNull();
 });
 
 it("says what is wrong", async () => {

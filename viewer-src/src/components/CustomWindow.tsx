@@ -109,6 +109,10 @@ export function CustomWindow(props: Props) {
   const change = (values: Parameters<typeof changeCustom>[3]) =>
     onChange(changeCustom(custom, model, point.name, values));
   const [low, high] = mesh?.bends() ?? [0, 0];
+  const bendTitle = mesh?.tiltsRotor ? "Rotor tilt" : "Bend";
+  const bendTip = mesh?.tiltsRotor
+    ? "Tilts the rotor of the model shown here"
+    : "Bends the model shown here";
 
   return (
     <MovableModal
@@ -150,19 +154,19 @@ export function CustomWindow(props: Props) {
           />
           <div>
             <Group justify="space-between">
-              <Text size="xs">Bend</Text>
+              <Text size="xs">{bendTitle}</Text>
               <Text size="xs">{bend.toFixed(2)}°</Text>
             </Group>
             <Slider
               size="sm"
-              thumbLabel="Bend"
+              thumbLabel={bendTitle}
               label={null}
               min={Math.ceil(low / BEND_STEP) * BEND_STEP}
               max={Math.floor(high / BEND_STEP) * BEND_STEP}
               step={BEND_STEP}
               value={bend}
               disabled={low >= high}
-              title={low < high ? "Bends the model shown here" : "This model does not bend"}
+              title={low < high ? bendTip : "This model does not bend"}
               onChange={setBend}
             />
           </div>

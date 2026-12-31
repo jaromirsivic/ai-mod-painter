@@ -171,6 +171,24 @@ def test_bend_bends_the_model_and_the_points_on_it(qtbot, make_dialog, library):
     assert slider.isEnabled() and dialog.bend() == 0
 
 
+def test_the_slider_of_a_helicopter_tilts_its_rotor(make_dialog, library):
+    path = library.models_dir / "jet" / "mesh-simple.json"
+    ends = [{"bend_deg": tilt, "vertices": [[8, 4, 1 + tilt]]} for tilt in (0, 6)]
+    rotor = {"bend_control": "Rotor_tilt_deg", "moving": [2], "samples": ends, "see_through": [0]}
+    path.write_text(json.dumps(json.loads(path.read_text()) | rotor))
+    dialog = make_dialog("jet")
+    slider, title = dialog.bend_slider, dialog.bend_title
+    assert title.text() == "Rotor tilt" and (slider.minimum(), slider.maximum()) == (0, 24)
+    assert slider.toolTip() == "Tilts the rotor of the model shown here, from 0° to 6°"
+    slider.setValue(1)
+    assert dialog.bend() == 0.25 and dialog.bend_label.text() == "0.25°"
+
+    dialog.model_combo.setCurrentText("bending")
+    assert title.text() == "Bend" and slider.toolTip().startswith("Bends the model shown here")
+    dialog.model_combo.setCurrentText("prop")  # its surface cannot be used
+    assert title.text() == "Bend" and not slider.isEnabled()
+
+
 def test_what_the_aircraft_hides_is_found_out_when_the_bend_settles(qtbot, make_dialog, library):
     library.custom.add("bending", 4, 0, -3, 0, False)  # below the plate
     dialog = make_dialog("bending")

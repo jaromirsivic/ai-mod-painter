@@ -158,7 +158,8 @@ folder with a `scene.json` gets the keypoints of each aircraft in it:
 - `aircraft[].model_id` names the model folder `<models folder>/<model_id>/`, whose
   `keypoints-simple.json` (from `prepare-keypoints` in the airplane-models repository)
   holds the keypoints relative to the aircraft for every wing bend in 0.25° steps;
-- the bend comes from `rig_controls` (`Bend_both_deg` or `Wing flex`), rounded to 0.25°;
+- the bend comes from `rig_controls` (`Bend_both_deg` or `Wing flex`), rounded to 0.25°. A
+  helicopter has the forward tilt of its main rotor instead (`Rotor_tilt_deg`);
 - `aircraft[].position` places the keypoints in the scene, and `camera.position` and
   `camera.projection_matrix` project them into the image. The positions stay exact
   (not rounded to pixels), so they stay on the aircraft at every zoom.
@@ -167,7 +168,8 @@ They look like Blender's keypoint overlay: a point is a dot in a dark ring and k
 size on screen at every zoom, and its color tells whether the camera sees it:
 
 - **green**: visible;
-- **orange**: hidden behind a part of its own aircraft;
+- **orange**: hidden behind a part of its own aircraft. The blades of rotors and propellers
+  spin and are blurred, so they hide nothing (`see_through` in `mesh-simple.json`);
 - **gray**: not known, because the model has no usable `mesh-simple.json` (the status line
   says so);
 - **red**: outside the image, hidden or not. Zoom out to see the area around the image.
@@ -260,7 +262,7 @@ tooltip has all of it.
 folder by the same `prepare-keypoints`. A point is hidden when that surface crosses the line
 from the camera more than 0.3 m before it, as some points sit a little under the surface. It
 needs only `scene.json`, so it works for frames without images too. The surface follows the
-wing bend, but the flaps, gear and rudders stay as saved in the model, so a point right next
+wing bend or the tilt of the rotor, but the flaps, gear and rudders stay as saved in the model, so a point right next
 to them can be wrong now and then. Clouds, terrain and other aircraft do not hide points.
 
 A sphere (`r > 0`) is the outline of the real
@@ -299,7 +301,8 @@ surface that is shown.
 | Esc | Releases **Point on plane**; else closes the window |
 
 - **Bend** bends the model shown in this window, from the least to the greatest bend the aircraft has;
-  it is gray for one that does not bend. The images keep the bend of their scene.
+  it is gray for one that does not bend. For a helicopter it is called **Rotor tilt** and tilts the
+  main rotor forward. The images keep the bend of their scene.
 - **Point** and **Sphere** choose what is added next, and the two buttons under them are named after
   it. A sphere has its centre where you clicked and a radius of 1 m.
 - **Point on plane** adds one point: press it, click on the aircraft, and it is released. A yellow line

@@ -5,7 +5,8 @@ spheres are added, the two buttons that add one, their list, and at the bottom t
 chosen one. **Point on plane** stays pressed until a click on the aircraft adds one; **Point to
 space** asks for the coordinates in a small window.
 
-The bend is only that of the model shown here. The coordinates are always those at bend 0.
+The bend is only that of the model shown here; of a helicopter it is the tilt of its rotor, and the
+slider is called so. The coordinates are always those at bend 0.
 
 The points are those of ``KeypointLibrary.custom``: every change holds at once and is told with
 ``changed``, and nothing is saved. The dialog is modal and as large as the user makes it.
@@ -148,7 +149,8 @@ class CustomKeypointsDialog(QDialog):
         self.bend_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.bend_label.setMinimumWidth(self.bend_label.fontMetrics().horizontalAdvance("-00.00°"))
         bend = QHBoxLayout()
-        bend.addWidget(QLabel("Bend"))
+        self.bend_title = QLabel()
+        bend.addWidget(self.bend_title)
         bend.addWidget(self.bend_slider, 1)
         bend.addWidget(self.bend_label)
 
@@ -231,10 +233,11 @@ class CustomKeypointsDialog(QDialog):
 
     def _show_model(self) -> None:
         """Show the chosen model as a whole and not bent, with its points."""
-        surface, problem, low, high = None, "", 0.0, 0.0
+        surface, problem, low, high, tilts_rotor = None, "", 0.0, 0.0, False
         try:
             surface = self._library.surface(self.model_id())
             low, high = self._library.bends(self.model_id())
+            tilts_rotor = self._library.tilts_rotor(self.model_id())
         except KeypointError as error:
             problem = str(error)
         self._bend_timer.stop()
@@ -243,8 +246,10 @@ class CustomKeypointsDialog(QDialog):
         self.bend_slider.setValue(0)
         self.bend_slider.blockSignals(False)
         self.bend_slider.setEnabled(low < high)
+        self.bend_title.setText("Rotor tilt" if tilts_rotor else "Bend")
+        does = "Tilts the rotor of" if tilts_rotor else "Bends"
         self.bend_slider.setToolTip(
-            f"Bends the model shown here, from {low:g}° to {high:g}°"
+            f"{does} the model shown here, from {low:g}° to {high:g}°"
             if low < high
             else "This model does not bend"
         )
