@@ -8,6 +8,9 @@ Při překrytí fotografie s předlohou musí obrysy všech objektů přesně l�
 
 Čas scény je {UTC_TIME} UTC. Podle uvedeného času, ročního období a jasu oblohy v předloze posuď, kolik je v Dubaji denního světla. Pokud je brzy ráno ještě šero či tma nebo se už večer setmělo, rozsviť viditelné pouliční lampy. Při dostatku denního světla je ponech zhasnuté. Dosvit lamp omez na povrchy v jejich blízkosti. V záběru bez pouličních lamp jejich záři nevytvářej. Zachovej stav dráhových a navigačních světel i celkový jas scény.
 
+{CAMERA_AND_AIRCRAFT}
+Podle výšek vystihni měřítko terénu, jemnost jeho detailů a vzdušný opar. Letadlo ve vzduchu nesmí mít na zemi kontaktní stín. Obdélníky jen určují, kde letadla jsou. Do obrázku nekresli je ani žádná čísla.
+
 Herní textury převeď na věrohodné fyzické materiály. Jejich povrch, jemné nerovnosti a odlesky vykresli v měřítku odpovídajícím vzdálenosti od fotoaparátu. Zachovej původní barevnost, počasí a směr přirozeného světla. Použij přirozenou expozici a realistické stíny, zejména v místech, kde se povrchy dotýkají.
 
 Je podzim. U zavlažovaných stromů a keřů v záběru rozliš jednotlivé odstíny zelené podle předlohy. Jsou-li na palmách vidět starší suché listy, zachovej jejich slámovou barvu a polohu v koruně. Odkryté plochy ponech v původních odstínech půdy nebo písku.

@@ -8,6 +8,9 @@ Při překrytí fotografie s předlohou musí obrysy všech objektů přesně l�
 
 Čas scény je {UTC_TIME} UTC. Podle uvedeného času, ročního období a jasu oblohy v předloze posuď, kolik je v Londýně denního světla. Pokud je brzy ráno ještě šero či tma nebo se už večer setmělo, rozsviť viditelné pouliční lampy. Při dostatku denního světla je ponech zhasnuté. Dosvit lamp omez na povrchy v jejich blízkosti. V záběru bez pouličních lamp jejich záři nevytvářej. Zachovej stav dráhových a navigačních světel i celkový jas scény.
 
+{CAMERA_AND_AIRCRAFT}
+Podle výšek vystihni měřítko terénu, jemnost jeho detailů a vzdušný opar. Letadlo ve vzduchu nesmí mít na zemi kontaktní stín. Obdélníky jen určují, kde letadla jsou. Do obrázku nekresli je ani žádná čísla.
+
 Herní textury převeď na věrohodné fyzické materiály. Jejich povrch, jemné nerovnosti a odlesky vykresli v měřítku odpovídajícím vzdálenosti od fotoaparátu. Zachovej původní barevnost, počasí a směr přirozeného světla. Použij přirozenou expozici a realistické stíny, zejména v místech, kde se povrchy dotýkají.
 
 Je zima. Na veškerém volném terénu mimo cesty, koleje a vzletové a přistávací dráhy leží souvislá vrstva sněhu hluboká alespoň 50 cm, místy i více. Cesty, kolejiště a dráhy jsou po celé šířce odklizené až na původní povrch. Zachovej přesný průběh jejich okrajů i viditelné značení. Mocnost sněhu ukaž zejména výškovým rozdílem podél odklizených okrajů, kde je vidět boční profil vrstvy. Na volné ploše sníh překrývá nízkou trávu a vyhlazuje drobné nerovnosti. Jeho odstíny a stíny přizpůsob původnímu osvětlení.

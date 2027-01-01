@@ -93,6 +93,10 @@ def describe(summary: Summary, not_judged: Sequence[tuple[str, str]]) -> str:
     lines += _sections(
         (NO_AIRCRAFT_TITLE, summary.without_aircraft),
         ("Approved without a prompt:", _named(summary.without_prompt)),
+        (
+            "Queued, but the prompt does not say all of the scene:",
+            _named(summary.incomplete_prompts),
+        ),
         ("Not judged:", _named(not_judged)),
         ("Left as they were:", _named(summary.not_changed)),
         ("Marked, but the prompt is still in the queue:", _named(summary.still_queued)),

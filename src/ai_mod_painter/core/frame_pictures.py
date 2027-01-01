@@ -103,7 +103,7 @@ def missing_in(pixels: np.ndarray, size: tuple[int, int]) -> tuple[int, int]:
     return size[0] - pixels.shape[1], size[1] - pixels.shape[0]
 
 
-def mask_of(frame: Frame, library: KeypointLibrary) -> FrameMask:
+def mask_of(frame: Frame, library: KeypointLibrary | None) -> FrameMask:
     """The aircraft mask of a frame, drawn from the images of single aircraft.
 
     Raises ``PictureError`` when one is missing. A ``mask.jxl`` an interrupted compression may have

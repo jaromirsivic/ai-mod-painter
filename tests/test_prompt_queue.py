@@ -20,18 +20,23 @@ from ai_mod_painter.core.prompt_queue import (
     PROMPTS_DIR,
     QUEUE_DIR,
     SEASONS,
+    PromptScene,
+    SeenAircraft,
     add_prompt,
     airport_code,
     copy_to_frame,
     destination_for,
     enqueue,
+    fill_template,
     first_source_frame,
+    format_height,
     format_utc,
     list_prompts,
     pick_season_prompt,
     prompt_folder,
     prompt_season,
     queue_file_name,
+    scene_text,
     season_of,
     season_prompts,
     waiting_prompts,
@@ -41,6 +46,7 @@ from ai_mod_painter.core.prompt_queue import (
 )
 from ai_mod_painter.core.review import CONFIG_NAME, prompt_marks, queued_files
 
+PLACEHOLDERS = ("{SOURCE_IMAGE}", "{DESTINATION_IMAGE}", "{UTC_TIME}", "{CAMERA_AND_AIRCRAFT}")
 NOON = datetime(2020, 6, 1, 12, 0, tzinfo=UTC)
 
 
@@ -129,7 +135,7 @@ def test_every_city_has_a_prompt_for_each_season_with_every_placeholder(city):
         assert season_prompts(prompts, season), (city, season)
     for prompt in prompts:
         text = prompt.read_text(encoding="utf-8")
-        for placeholder in ("{SOURCE_IMAGE}", "{DESTINATION_IMAGE}", "{UTC_TIME}"):
+        for placeholder in PLACEHOLDERS:
             assert placeholder in text, (prompt.name, placeholder)
 
 
@@ -193,6 +199,76 @@ def test_enqueue_fills_every_placeholder_and_replaces_the_same_pair(tmp_path):
         f"Čas scény je 2020-02-01 14:37 UTC. Po uložení `{destination}` skonči.\n"
     )
     assert [p.name for p in queue.iterdir()] == [first.name]  # no temp file, no duplicate
+
+
+# --- what a prompt says of the scene -----------------------------------------------------------
+
+JET = SeenAircraft("Jet", (10, 20, 30, 40), 734.4)
+SIZE = (1672, 941)
+
+
+@pytest.mark.parametrize(
+    ("height", "text"),
+    [
+        (730.5, "730 m"),
+        (1719.3, "1719 m"),
+        (10.0, "10 m"),
+        (9.96, "10 m"),
+        (9.94, "9,9 m"),
+        (2.74, "2,7 m"),
+        (0.04, "0 m"),
+        (-0.04, "0 m"),
+        (-3.0, None),
+        (None, None),
+    ],
+)
+def test_heights(height, text):
+    assert format_height(height) == text
+
+
+def test_the_scene_as_text():
+    other = SeenAircraft("Prop", (0, 0, 5, 5))  # its height is not known
+    assert scene_text(PromptScene(731.2, SIZE, (JET, other))) == (
+        "Kamera je 731 m nad terénem. V obraze o velikosti 1672 × 941 px jsou vidět tato letadla "
+        "(souřadnice v pixelech od levého horního rohu):\n\n"
+        "- Jet: vlevo 10, nahoře 20, vpravo 30, dole 40, výška 734 m nad terénem\n"
+        "- Prop: vlevo 0, nahoře 0, vpravo 5, dole 5\n"
+    )
+    assert scene_text(PromptScene(-5.0, SIZE, (JET,))).startswith("V obraze o velikosti 1672 × 941")
+    assert "je vidět toto letadlo (" in scene_text(PromptScene(None, SIZE, (JET,)))
+    assert scene_text(PromptScene(731.2, SIZE)) == "Kamera je 731 m nad terénem."
+    assert scene_text(PromptScene(None, SIZE)) == ""
+
+
+def filled(text, scene):
+    return fill_template(text, Path("in.png"), Path("out.png"), NOON, scene)
+
+
+def test_the_list_is_parted_from_what_follows_with_the_newlines_of_the_template():
+    text = "A\r\n\r\n{CAMERA_AND_AIRCRAFT}\r\nB\r\n"
+    lines = filled(text, PromptScene(5.0, SIZE, (JET,))).split("\r\n")
+    assert lines[:2] == ["A", ""] and lines[3] == "" and lines[4].startswith("- Jet: ")
+    assert lines[5:] == ["", "B", ""]
+    assert not any("\n" in line for line in lines)
+    assert filled(text, PromptScene(5.0, SIZE)) == (
+        "A\r\n\r\nKamera je 5,0 m nad terénem.\r\nB\r\n"
+    )
+
+
+def test_every_template_says_the_scene_or_leaves_its_paragraph_out():
+    instructions = set()
+    for template in PROMPTS_DIR.glob("*/*.md"):
+        text = template.read_bytes().decode("utf-8").replace("\r\n", "\n")
+        paragraphs = text.split("\n\n")
+        (asking,) = (p for p in paragraphs if "{CAMERA_AND_AIRCRAFT}" in p)
+        placeholder, instruction = asking.split("\n")
+        assert placeholder == "{CAMERA_AND_AIRCRAFT}", template
+        instructions.add(instruction)
+        paragraphs.remove(asking)
+        assert filled(text, PromptScene()) == filled("\n\n".join(paragraphs), PromptScene())
+        said = filled(text, PromptScene(731.2, SIZE, (JET,)))
+        assert "výška 734 m nad terénem\n\n" + instruction in said and "{" not in said
+    assert len(instructions) == 1
 
 
 def test_enqueue_missing_template_raises(tmp_path):

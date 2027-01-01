@@ -18,8 +18,8 @@ Rules that depend on image names (`render_scene.png`, `render.png`, `render-phot
 airport code in an animation folder's name (`EGLL`, `FACT`, `GCRR`, `LKPR`, `LOWI`, `LSZH`,
 `OMDB`), which picks the prompt folder and the hemisphere of the seasons, the airport and flight type the filter reads from that name, and the season, rain and snow words in prompt names (and the snow depths of those prompts) live only in
 `core/prompt_queue.py`, and so does the name `prompt.md` of the copy in the frame folder.
-Rules that depend on the render's `scene.json` (including `random.weather_time` and what the
-filter asks of it) and the
+Rules that depend on the render's `scene.json` (including `random.weather_time`, the heights above the
+terrain and what the filter asks of it) and the
 models' `keypoints-simple.json`, `keypoints-description.json` and `mesh-simple.json` live only in `core/keypoints.py`; the
 name and shape of `keypoints2d-manual.json` (the points changed by hand) only in
 `core/manual_keypoints.py`; the
@@ -31,7 +31,7 @@ the files Export writes only in `core/export.py`, of its `index/index.json` and
 those for the web viewer in `core/export_viewer.py`; the viewer reads them only in
 `viewer-src/src/data/dataset.ts`. The folder model stays
 universal, and the app must keep working on trees without these names (generic layer
-order, no prompts and Add disabled, the filter leaves out what lacks what it asks for, Auto Approve leaves gray what it cannot judge, Export leaves out what lacks a file and logs it, Compress leaves as it is what lacks a file and says so, Show Keypoints and Mask draw nothing and say why).
+order, no prompts and Add disabled, the filter leaves out what lacks what it asks for, a prompt leaves out what is not known of the scene and the app says so, Auto Approve leaves gray what it cannot judge, Export leaves out what lacks a file and logs it, Compress leaves as it is what lacks a file and says so, Show Keypoints and Mask draw nothing and say why).
 
 ## Checks
 

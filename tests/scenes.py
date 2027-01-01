@@ -9,8 +9,11 @@ IDENTITY = [[1.0 if i == j else 0.0 for j in range(4)] for i in range(4)]
 PROJECTION = [[0.6624, 0, 0, 0], [0, 1.177, 0, 0], [0, 0, 0, 50.0], [0, 0, 1, 0]]
 
 
-def flight_scene(*aircraft, main=0, time="2020-02-10T09:30+01:00"):
-    """Jets of a (type, x, metres ahead) in an image of 400 x 200."""
+def flight_scene(*aircraft, main=0, time="2020-02-10T09:30+01:00", heights=None):
+    """Jets of a (type, x, metres ahead) in an image of 400 x 200.
+
+    ``heights`` above the terrain are those of the camera and of every jet.
+    """
     data = {
         "camera": {"position": IDENTITY, "projection_matrix": PROJECTION},
         "aircraft": [
@@ -27,6 +30,9 @@ def flight_scene(*aircraft, main=0, time="2020-02-10T09:30+01:00"):
     }
     if main is not None:
         data["ue_lkpr"] = {"generation": {"target_slot": main}}
+    if heights is not None:
+        for entry, height in zip((data["camera"], *data["aircraft"]), heights, strict=True):
+            entry["height_above_terrain_m"] = height
     return json.dumps(data)
 
 

@@ -137,6 +137,28 @@ drawn at random) gets no prompt: Add and S say why and queue nothing. Another
 program processes the queue and moves each finished file to `prompt_queue/processed`;
 the app only works with `to_process`.
 
+`{CAMERA_AND_AIRCRAFT}` in a template becomes what is known of the scene, in Czech as the templates:
+
+```
+Kamera je 731 m nad terénem. V obraze o velikosti 1672 × 941 px jsou vidět tato letadla (souřadnice v pixelech od levého horního rohu):
+
+- EV-97 Eurostar: vlevo 1270, nahoře 315, vpravo 1672, dole 416, výška 734 m nad terénem
+- Boeing 747-400 V2: vlevo 509, nahoře 88, vpravo 769, dole 165, výška 862 m nad terénem
+```
+
+- The heights are `height_above_terrain_m` of the `camera` and of each of the `aircraft` in `scene.json`:
+  metres above the bare ground, without buildings and trees; an aircraft is measured from its main gear.
+  Below 10 m they have one decimal place. One that is missing, `null` or below the terrain is left out.
+- The rectangle is what is seen of an aircraft in `render.png`, as `rectangle` in the
+  index of an [export](#export): cut by the edge of the image and without what a nearer aircraft covers. It comes
+  from the images of the single aircraft, so points changed by hand do not count. Aircraft that are not
+  seen are left out, the nearest comes first.
+- When nothing at all is known, the whole paragraph with the placeholder is left out.
+
+A scene without any height, or a frame without the images of its aircraft, still gets its prompt; the message
+after Add and S and the summary of [Auto Approve](#auto-approve) say what the prompt lacks. A prompt
+that is queued already does not change when the heights are added to `scene.json` later: Add it again.
+
 An animation that is no longer approved (the thumbs-up again) or gets a deletion mark (**D**, the
 trash, Auto Approve, and Delete Selected before it deletes) loses its prompts: their files leave
 `to_process`, also those added with **Add**, and `prompt.md` and `custom_weather.json` are deleted from
@@ -564,7 +586,8 @@ file are kept.
   `scene.json` or no model) stays gray.
 - The animations are not shown meanwhile. In the second step **Stop** or Esc ends it after the animation
   it is on; what is decided by then stays. The summary names the animations without an aircraft, those
-  approved without a prompt and those not judged.
+  approved without a prompt, those whose prompt [lacks something of the scene](#prompt-queue) and those
+  not judged.
 - An animation that something else decided about between the two steps is left as it is.
 
 Go through the list afterwards (**Ctrl+↑** and **Ctrl+↓** go from one marked animation to the other)

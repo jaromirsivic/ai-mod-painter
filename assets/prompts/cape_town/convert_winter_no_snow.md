@@ -8,6 +8,9 @@ Při překrytí fotografie s předlohou musí obrysy všech objektů přesně l�
 
 Čas scény je {UTC_TIME} UTC. Podle uvedeného času, ročního období a jasu oblohy v předloze posuď, kolik je v Kapském Městě denního světla. Pokud je brzy ráno ještě šero či tma nebo se už večer setmělo, rozsviť viditelné pouliční lampy. Při dostatku denního světla je ponech zhasnuté. Dosvit lamp omez na povrchy v jejich blízkosti. V záběru bez pouličních lamp jejich záři nevytvářej. Zachovej stav dráhových a navigačních světel i celkový jas scény.
 
+{CAMERA_AND_AIRCRAFT}
+Podle výšek vystihni měřítko terénu, jemnost jeho detailů a vzdušný opar. Letadlo ve vzduchu nesmí mít na zemi kontaktní stín. Obdélníky jen určují, kde letadla jsou. Do obrázku nekresli je ani žádná čísla.
+
 Herní textury převeď na věrohodné fyzické materiály. Jejich povrch, jemné nerovnosti a odlesky vykresli v měřítku odpovídajícím vzdálenosti od fotoaparátu. Zachovej původní barevnost, počasí a směr přirozeného světla. Použij přirozenou expozici a realistické stíny, zejména v místech, kde se povrchy dotýkají.
 
 Je mírná jihoafrická zima. Tráva a pole v záběru jsou díky zimním dešťům svěže zelené, vinice a opadavé stromy mají holé větve. Stálezelené dřeviny a nízké keře si zachovávají vlastní barvu. Všechny povrchy včetně hor jsou bez sněhu.

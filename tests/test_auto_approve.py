@@ -25,8 +25,9 @@ from ai_mod_painter.core.custom_weather import CUSTOM_WEATHER_NAME
 from ai_mod_painter.core.keypoints import Box
 from ai_mod_painter.core.manual_keypoints import Manual, ManualPoint, write_manual
 from ai_mod_painter.core.review import Review, prompt_marks, read_review, write_review
-from ai_mod_painter.ui.auto_approve_dialog import Phase
+from ai_mod_painter.ui.auto_approve_dialog import Phase, describe
 from ai_mod_painter.ui.main_window import MainWindow
+from tests.conftest import make_image
 from tests.scenes import flight_scene, write_jet
 
 SIZE = (2000, 1000)
@@ -124,7 +125,7 @@ def folders(tmp_path):
 def run(animations, folders, limits=LIMITS):
     models, prompts, queue = folders
     decisions = decide(measure_animations(animations, models).measured, limits)
-    return apply_decisions(decisions, prompts, queue, random.Random(1))
+    return apply_decisions(decisions, models, prompts, queue, random.Random(1))
 
 
 def files_in(*folders):
@@ -165,7 +166,12 @@ def test_applying_stores_the_decisions_and_queues(root, folders):
     measured = measure_animations(sorted(root.iterdir()), models).measured
     seen = []
     summary = apply_decisions(
-        decide(measured, LIMITS), prompts, queue, random.Random(1), lambda s: seen.append(s.done)
+        decide(measured, LIMITS),
+        models,
+        prompts,
+        queue,
+        random.Random(1),
+        lambda s: seen.append(s.done),
     )
     assert seen == [1, 2, 3, 4]
     assert (summary.approved, summary.rejected, summary.stopped) == (2, 2, False)
@@ -182,13 +188,34 @@ def test_applying_stores_the_decisions_and_queues(root, folders):
     assert not written & {p.name for p in (root / GOOD).iterdir()}
 
 
+def test_the_prompt_says_the_scene_and_the_summary_what_it_lacks(root, folders):
+    (folders[1] / "london" / "convert_summer.md").write_text("{CAMERA_AND_AIRCRAFT}", "utf-8")
+    frame = root / GOOD / "f"
+    data = json.loads(flight_scene(("Jet", 0, 10), heights=[120.4, 95.6]))
+    data["random"] = {"weather_time": "2020-06-01T12:00Z"}
+    (frame / "scene.json").write_text(json.dumps(data), encoding="utf-8")
+    make_image(frame / "aircraft-0.png", (400, 200), (0, 0, 0, 0), {(150, 90): (9, 9, 9, 255)})
+    summary = run([root / GOOD], folders)
+    said = (frame / "prompt.md").read_text(encoding="utf-8")
+    assert "Kamera je 120 m nad terénem." in said
+    assert "- Jet: vlevo 150, nahoře 90, vpravo 151, dole 91, výška 96 m nad terénem" in said
+    assert summary.incomplete_prompts == [] and "does not say" not in describe(summary, [])
+
+    write_review(root / CUT, Review())
+    (root / CUT / "f" / "scene.json").write_text(scene(), encoding="utf-8")  # an old render
+    summary = run([root / CUT], folders)
+    ((name, missing),) = summary.incomplete_prompts
+    assert name == CUT and missing.startswith("no heights above the terrain in scene.json; ")
+    assert summary.without_prompt == [] and missing in describe(summary, [])
+
+
 def test_one_decided_or_gone_since_the_measurement_is_left_as_it_is(root, folders):
     models, prompts, queue = folders
     names = (GOOD, CUT, NO_CODE)
     measured = measure_animations([root / name for name in names], models).measured
     write_review(root / GOOD, Review(marked=True))
     shutil.rmtree(root / CUT)
-    summary = apply_decisions(decide(measured, LIMITS), prompts, queue, random.Random(1))
+    summary = apply_decisions(decide(measured, LIMITS), models, prompts, queue, random.Random(1))
     assert read_review(root / GOOD) == Review(marked=True) and not queue.exists()
     assert summary.not_changed[0] == (GOOD, "already decided")
     assert summary.not_changed[1][0] == CUT and not (root / CUT).exists()
@@ -209,7 +236,7 @@ def test_cancel_stops_before_the_next_one(root, folders):
     decisions = decide(measure_animations(animations, models).measured, LIMITS)
     done = []
     summary = apply_decisions(
-        decisions, prompts, queue, random.Random(1), done.append, lambda: bool(done)
+        decisions, models, prompts, queue, random.Random(1), done.append, lambda: bool(done)
     )
     assert summary.stopped and summary.done == 1
     assert read_review(root / CUT) == Review()

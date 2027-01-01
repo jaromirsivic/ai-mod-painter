@@ -33,7 +33,7 @@ from ai_mod_painter.core.keypoints import (
     read_weather_time,
     shown_boxes,
 )
-from ai_mod_painter.core.library import scan_animation
+from ai_mod_painter.core.library import Frame, scan_animation
 from ai_mod_painter.core.prompt_queue import (
     SOURCE_LAYER,
     add_prompt,
@@ -44,6 +44,7 @@ from ai_mod_painter.core.prompt_queue import (
     why_no_source,
     withdraw,
 )
+from ai_mod_painter.core.prompt_scene import prompt_scene
 from ai_mod_painter.core.review import Review, read_review, write_review
 
 NO_AIRCRAFT = "no aircraft in the image"
@@ -124,8 +125,8 @@ class Measured:
     """What an animation is judged by."""
 
     animation: Path
-    source: Path
-    """``render.png`` of the frame that is judged and gets the prompt."""
+    frame: Frame
+    """The one that is judged and gets the prompt."""
     image_size: tuple[int, int]
     boxes: tuple[Box, ...]
 
@@ -158,6 +159,8 @@ class Summary:
     """The names of those marked for deletion because no aircraft is in the image."""
     without_prompt: list[tuple[str, str]] = field(default_factory=list)
     """Approved, but not queued, and why."""
+    incomplete_prompts: list[tuple[str, str]] = field(default_factory=list)
+    """Approved and queued, and what the prompt does not say of the scene."""
     not_changed: list[tuple[str, str]] = field(default_factory=list)
     """Left as they were, and why."""
     still_queued: list[tuple[str, str]] = field(default_factory=list)
@@ -204,13 +207,12 @@ def _measure(animation: Path, library: KeypointLibrary) -> Measured:
     if index is None:
         raise CannotJudgeError(why_no_source(scanned.frames))
     frame = scanned.frames[index]
-    source = frame.files[SOURCE_LAYER]
-    size = QImageReader(str(source)).size()
+    size = QImageReader(str(frame.files[SOURCE_LAYER])).size()
     if not size.isValid() or size.isEmpty():
         raise CannotJudgeError(f"cannot read {SOURCE_LAYER}")
     image_size = size.width(), size.height()
     boxes = tuple(shown_boxes(frame.path, library, image_size))
-    return Measured(animation, source, image_size, boxes)
+    return Measured(animation, frame, image_size, boxes)
 
 
 def decide(measured: Sequence[Measured], limits: Limits) -> list[Decision]:
@@ -220,6 +222,7 @@ def decide(measured: Sequence[Measured], limits: Limits) -> list[Decision]:
 
 def apply_decisions(
     decisions: Sequence[Decision],
+    models_folder: Path,
     prompts_dir: Path,
     queue_dir: Path,
     rng: random.Random,
@@ -232,17 +235,23 @@ def apply_decisions(
     the next one.
     """
     summary = Summary()
+    library = KeypointLibrary(models_folder)
     for decision in decisions:
         if is_cancelled():
             summary.stopped = True
             break
-        _apply(decision, prompts_dir, queue_dir, rng, summary)
+        _apply(decision, library, prompts_dir, queue_dir, rng, summary)
         report(summary)
     return summary
 
 
 def _apply(
-    decision: Decision, prompts_dir: Path, queue_dir: Path, rng: random.Random, summary: Summary
+    decision: Decision,
+    library: KeypointLibrary,
+    prompts_dir: Path,
+    queue_dir: Path,
+    rng: random.Random,
+    summary: Summary,
 ) -> None:
     animation, why = decision.measured.animation, decision.why
     if any(read_review(animation)):
@@ -257,9 +266,11 @@ def _apply(
     summary.reviews[animation] = review
     if not why:
         summary.approved += 1
-        problem = _queue(decision.measured, prompts_dir, queue_dir, rng)
+        problem, missing = _queue(decision.measured, library, prompts_dir, queue_dir, rng)
         if problem:
             summary.without_prompt.append((animation.name, problem))
+        if missing:
+            summary.incomplete_prompts.append((animation.name, missing))
         return
     summary.rejected += 1
     if why == NO_AIRCRAFT:
@@ -270,20 +281,31 @@ def _apply(
         summary.still_queued.append((animation.name, _reason(error)))
 
 
-def _queue(measured: Measured, prompts_dir: Path, queue_dir: Path, rng: random.Random) -> str:
-    """Queue a prompt for the season; what went wrong, or nothing."""
-    name, source = measured.animation.name, measured.source
+def _queue(
+    measured: Measured,
+    library: KeypointLibrary,
+    prompts_dir: Path,
+    queue_dir: Path,
+    rng: random.Random,
+) -> tuple[str, str]:
+    """Queue a prompt for the season.
+
+    What went wrong, or nothing, and what the queued prompt does not say of the scene, or nothing.
+    """
+    name, frame = measured.animation.name, measured.frame
     folder = prompt_folder(name, prompts_dir)
     prompts = list_prompts(folder) if folder is not None else []
     if not prompts:
-        return f"no prompts in {folder}" if folder else "no known airport code in the name"
+        return (f"no prompts in {folder}" if folder else "no known airport code in the name"), ""
     try:
-        time = read_weather_time(source.parent)
+        time = read_weather_time(frame.path)
         if time is None:
-            return "no weather_time in the scene"
+            return "no weather_time in the scene", ""
         template, season = pick_season_prompt(name, time, prompts, rng)
         if template is None:
-            return f"no prompt for {season} in {folder}"
-        return add_prompt(template, source, time, queue_dir).problem
+            return f"no prompt for {season} in {folder}", ""
+        scene, missing = prompt_scene(frame, library)
+        added = add_prompt(template, frame.files[SOURCE_LAYER], time, queue_dir, scene)
+        return added.problem, missing
     except (KeypointError, OSError, UnicodeDecodeError) as error:
-        return _reason(error)
+        return _reason(error), ""

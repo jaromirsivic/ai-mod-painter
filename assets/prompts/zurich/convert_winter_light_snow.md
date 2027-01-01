@@ -8,6 +8,9 @@ Při překrytí fotografie s předlohou musí obrysy všech objektů přesně l�
 
 Čas scény je {UTC_TIME} UTC. Podle uvedeného času, ročního období a jasu oblohy v předloze posuď, kolik je v Curychu denního světla. Pokud je brzy ráno ještě šero či tma nebo se už večer setmělo, rozsviť viditelné pouliční lampy. Při dostatku denního světla je ponech zhasnuté. Dosvit lamp omez na povrchy v jejich blízkosti. V záběru bez pouličních lamp jejich záři nevytvářej. Zachovej stav dráhových a navigačních světel i celkový jas scény.
 
+{CAMERA_AND_AIRCRAFT}
+Podle výšek vystihni měřítko terénu, jemnost jeho detailů a vzdušný opar. Letadlo ve vzduchu nesmí mít na zemi kontaktní stín. Obdélníky jen určují, kde letadla jsou. Do obrázku nekresli je ani žádná čísla.
+
 Herní textury převeď na věrohodné fyzické materiály. Jejich povrch, jemné nerovnosti a odlesky vykresli v měřítku odpovídajícím vzdálenosti od fotoaparátu. Zachovej původní barevnost, počasí a směr přirozeného světla. Použij přirozenou expozici a realistické stíny, zejména v místech, kde se povrchy dotýkají.
 
 Je zima a na zemi leží lehký sněhový poprašek. Vrstva má nejvýše 10 cm i v místech, kde je nejsilnější. Kopíruje drobné nerovnosti terénu. Místy skrz ni prosvítá zem a vyčnívají jednotlivá stébla trávy. Hloubku naznač u pat stromů a podél okrajů cest podle měřítka scény. Opadavé dřeviny mají holé větve. Odstín sněhu ve světle a ve stínu odvoď z osvětlení předlohy.

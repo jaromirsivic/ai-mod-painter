@@ -37,6 +37,7 @@ from ai_mod_painter.core.keypoints import (
     scene_frames,
 )
 from ai_mod_painter.core.manual_keypoints import ManualPoint
+from tests.scenes import flight_scene
 
 IDENTITY = tuple(tuple(1.0 if i == j else 0.0 for j in range(4)) for i in range(4))
 # Like the renderer's matrix: w = z in camera space, negative in front of the camera.
@@ -536,6 +537,20 @@ def test_scene_frames_lists_folders_with_scene_json_naturally(tmp_path):
 def write_weather(folder, data):
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "scene.json").write_text(json.dumps(data), encoding="utf-8")
+
+
+def test_the_heights_above_the_terrain(tmp_path):
+    def heights(name, *values):
+        scene = flight_scene(("Jet", 0, 10), heights=values or None)
+        write_weather(tmp_path / name, json.loads(scene))
+        scene = read_scene(tmp_path / name)
+        return scene.camera_height, scene.aircraft[0].height
+
+    assert heights("new", 290.7, 0) == (290.7, 0)
+    assert heights("below", -2.5, None) == (-2.5, None)
+    assert heights("old") == (None, None)
+    assert heights("bad", "12", True) == (None, None)
+    assert heights("not finite", float("nan"), float("inf")) == (None, None)
 
 
 def test_read_weather_time(tmp_path):

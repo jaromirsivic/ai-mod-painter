@@ -56,6 +56,7 @@ from ai_mod_painter.ui.layers_panel import (
 from ai_mod_painter.ui.main_window import MainWindow
 from ai_mod_painter.ui.master_bar import MARK_HEIGHT, SLIDER_MAX_WIDTH
 from tests.conftest import make_image
+from tests.scenes import flight_scene
 
 BLUE = (0, 0, 255, 255)
 GREEN = (0, 255, 0, 255)
@@ -665,6 +666,36 @@ def test_add_queues_the_filled_prompt_for_render_png(qtbot, window, make_tree, t
 
     window.master.slider.setValue(1)  # frame1 has no render.png
     assert not window.master.add_button.isEnabled()
+
+
+@pytest.mark.parametrize("how", ["add_prompt", "approve_and_add_random"])
+def test_add_and_s_say_the_scene_and_what_it_lacks(qtbot, window, make_tree, tmp_path, how):
+    write_prompt(tmp_path, text="{CAMERA_AND_AIRCRAFT}")
+    scene = json.loads(flight_scene(("Jet", 0, 10), heights=[120.4, 95.6]))
+    scene["random"] = {"weather_time": SUMMER_NOON}
+    old = json.loads(json.dumps(scene))
+    for entry in (old["camera"], *old["aircraft"]):
+        del entry["height_above_terrain_m"]
+    jet = {"size": (400, 200), "color": (0, 0, 0, 0), "pixels": {(150, 90): (9, 9, 9, 255)}}
+    spec = {}
+    for name, data in ((A1, scene), (A2, old)):
+        spec[f"{name}/frame0/render.png"] = {"size": (400, 200)}
+        spec[f"{name}/frame0/aircraft-0.png"] = jet
+        spec[f"{name}/frame0/scene.json"] = json.dumps(data)
+    root = make_tree(spec)
+    open_first(qtbot, window, root)
+    getattr(window, how)()
+    said = (root / A1 / "frame0" / "prompt.md").read_text(encoding="utf-8")
+    assert said.startswith("Kamera je 120 m nad terénem. V obraze o velikosti 400 × 200 px")
+    assert "- Jet: vlevo 150, nahoře 90, vpravo 151, dole 91, výška 96 m nad terénem" in said
+    assert "lacks" not in window.message_label.text()
+
+    switch_to(qtbot, window, 1)
+    getattr(window, how)()
+    said = (root / A2 / "frame0" / "prompt.md").read_text(encoding="utf-8")
+    assert "- Jet: vlevo 150, nahoře 90, vpravo 151, dole 91\n" in said and "Kamera" not in said
+    lacks = "; the prompt lacks: no heights above the terrain in scene.json"
+    assert window.message_label.text().endswith(lacks)
 
 
 def test_add_without_weather_time_queues_nothing(qtbot, window, make_tree, tmp_path):

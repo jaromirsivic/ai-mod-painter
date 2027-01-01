@@ -17,7 +17,9 @@ chooses from). It leaves out the templates with the word
 A template names the input image ``{SOURCE_IMAGE}``, the output image
 ``{DESTINATION_IMAGE}`` and the render's weather time ``{UTC_TIME}``. The images are
 replaced with absolute paths and the time with ``YYYY-MM-DD HH:MM`` in UTC (the template
-writes "UTC" after it); the result is written to
+writes "UTC" after it). ``{CAMERA_AND_AIRCRAFT}`` becomes what ``scene_text`` says of a
+``PromptScene``: the height of the camera and, of every aircraft seen, its rectangle and height.
+When it says nothing, the whole paragraph with the placeholder is left out. The result is written to
 ``prompt_queue/to_process/<hash>.md`` for another program to pick up; that program
 moves a finished file to ``prompt_queue/processed`` (the app never touches it). The
 hash is the first 16 hex characters of the SHA-256 of
@@ -46,6 +48,7 @@ import os
 import random
 import re
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from itertools import pairwise
 from pathlib import Path
@@ -77,6 +80,7 @@ IN_PROGRESS_NAME = "in_progress"
 SOURCE_PLACEHOLDER = "{SOURCE_IMAGE}"
 DESTINATION_PLACEHOLDER = "{DESTINATION_IMAGE}"
 UTC_PLACEHOLDER = "{UTC_TIME}"
+SCENE_PLACEHOLDER = "{CAMERA_AND_AIRCRAFT}"
 UTC_FORMAT = "%Y-%m-%d %H:%M"
 PROMPT_EXTENSION = ".md"
 SOURCE_LAYER = RENDER_LAYER
@@ -114,6 +118,7 @@ LIGHT_SNOW_DEPTH = SnowDepth(min=None, max=10)
 DEEP_SNOW_DEPTH = SnowDepth(min=50, max=None)
 """The depths the texts of the templates with ``light_snow`` and ``deep_snow`` ask for."""
 _NAME_WORDS = re.compile(r"[-_ ]+")
+_BETWEEN_PARAGRAPHS = re.compile(r"((?:\r?\n){2,})")
 _AIRPORT_AND_FLIGHT = re.compile(r"(?:^|[-_ ])([A-Z]{4})(?:[-_ ]+(.*))?$")
 
 
@@ -261,9 +266,87 @@ def waiting_prompts(queue_dir: Path = QUEUE_DIR) -> frozenset[str]:
     )
 
 
-def fill_template(text: str, source: Path, destination: Path, utc_time: datetime) -> str:
+@dataclass(frozen=True)
+class SeenAircraft:
+    """An aircraft seen in ``render.png``."""
+
+    type: str
+    rectangle: tuple[int, int, int, int]
+    """Left, top, right and bottom in pixels; the last two are just outside."""
+    height: float | None = None
+    """Metres above the terrain."""
+
+
+@dataclass(frozen=True)
+class PromptScene:
+    """What a prompt says of the scene (``prompt_scene.py``); ``None`` is not known."""
+
+    camera_height: float | None = None
+    """Metres above the terrain."""
+    image_size: tuple[int, int] = (0, 0)
+    aircraft: tuple[SeenAircraft, ...] = ()
+    """Nearest first."""
+
+
+NO_SCENE = PromptScene()
+
+
+def format_height(height: float | None) -> str | None:
+    """``734 m``, below 10 m ``2,7 m``; ``None`` for one not known or below the terrain."""
+    if height is None or height < -0.05:
+        return None
+    tenths = f"{abs(height):.1f}"
+    if float(tenths) >= 10:
+        return f"{height:.0f} m"
+    return "0 m" if tenths == "0.0" else f"{tenths.replace('.', ',')} m"
+
+
+def scene_text(scene: PromptScene) -> str:
+    """The Czech text for ``{CAMERA_AND_AIRCRAFT}``; empty when nothing is known."""
+    sentences = []
+    camera = format_height(scene.camera_height)
+    if camera is not None:
+        sentences.append(f"Kamera je {camera} nad terénem.")
+    if not scene.aircraft:
+        return " ".join(sentences)
+    width, height = scene.image_size
+    seen = "je vidět toto letadlo" if len(scene.aircraft) == 1 else "jsou vidět tato letadla"
+    sentences.append(
+        f"V obraze o velikosti {width} × {height} px {seen} "
+        "(souřadnice v pixelech od levého horního rohu):"
+    )
+    lines = [" ".join(sentences), ""]
+    for aircraft in scene.aircraft:
+        left, top, right, bottom = aircraft.rectangle
+        line = f"- {aircraft.type}: vlevo {left}, nahoře {top}, vpravo {right}, dole {bottom}"
+        above = format_height(aircraft.height)
+        lines.append(line if above is None else f"{line}, výška {above} nad terénem")
+    return "\n".join([*lines, ""])  # what follows in the template is no part of the list
+
+
+def _fill_scene(text: str, scene: PromptScene) -> str:
+    said = scene_text(scene)
+    if said:
+        newline = "\r\n" if "\r\n" in text else "\n"
+        return text.replace(SCENE_PLACEHOLDER, said.replace("\n", newline))
+    parts = _BETWEEN_PARAGRAPHS.split(text)  # paragraphs and, between them, what parts them
+    kept = ""
+    for index in range(0, len(parts), 2):
+        if SCENE_PLACEHOLDER not in parts[index]:
+            kept += "".join(parts[index : index + 2])
+    return kept
+
+
+def fill_template(
+    text: str,
+    source: Path,
+    destination: Path,
+    utc_time: datetime,
+    scene: PromptScene = NO_SCENE,
+) -> str:
     return (
-        text.replace(SOURCE_PLACEHOLDER, str(source))
+        _fill_scene(text, scene)
+        .replace(SOURCE_PLACEHOLDER, str(source))
         .replace(DESTINATION_PLACEHOLDER, str(destination))
         .replace(UTC_PLACEHOLDER, format_utc(utc_time))
     )
@@ -276,9 +359,15 @@ def queue_file_name(source: Path, template: Path) -> str:
     return f"{digest[:HASH_LENGTH]}{PROMPT_EXTENSION}"
 
 
-def enqueue(template: Path, source: Path, utc_time: datetime, queue_dir: Path = QUEUE_DIR) -> Path:
-    """Fill ``template`` for the image ``source`` and its weather time ``utc_time``, then
-    write it into ``queue_dir``.
+def enqueue(
+    template: Path,
+    source: Path,
+    utc_time: datetime,
+    queue_dir: Path = QUEUE_DIR,
+    scene: PromptScene = NO_SCENE,
+) -> Path:
+    """Fill ``template`` for the image ``source``, its weather time ``utc_time`` and its ``scene``,
+    then write it into ``queue_dir``.
 
     The same ``source`` and ``template`` give the same file name, so a second call
     replaces the earlier file. The file appears atomically (written under a temporary
@@ -288,7 +377,7 @@ def enqueue(template: Path, source: Path, utc_time: datetime, queue_dir: Path = 
     source = Path(os.path.abspath(source))
     template = Path(os.path.abspath(template))
     text = template.read_bytes().decode("utf-8")
-    filled = fill_template(text, source, destination_for(source), utc_time)
+    filled = fill_template(text, source, destination_for(source), utc_time, scene)
 
     queue_dir = Path(queue_dir)
     queue_dir.mkdir(parents=True, exist_ok=True)
@@ -315,7 +404,11 @@ class Added(NamedTuple):
 
 
 def add_prompt(
-    template: Path, source: Path, utc_time: datetime, queue_dir: Path = QUEUE_DIR
+    template: Path,
+    source: Path,
+    utc_time: datetime,
+    queue_dir: Path = QUEUE_DIR,
+    scene: PromptScene = NO_SCENE,
 ) -> Added:
     """Queue ``template`` for the image ``source``, log it and write it into the frame folder.
 
@@ -323,7 +416,7 @@ def add_prompt(
 
     Raises as ``enqueue`` does; then nothing is queued.
     """
-    queued = enqueue(template, source, utc_time, queue_dir)
+    queued = enqueue(template, source, utc_time, queue_dir, scene)
     frame = Path(source).parent
     what = "the log in the animation folder"
     try:

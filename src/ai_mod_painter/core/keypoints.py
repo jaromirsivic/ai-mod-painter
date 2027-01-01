@@ -10,6 +10,9 @@ names. A frame folder may hold ``scene.json`` (written by the renderer):
   aircraft root's 4x4 world matrix) and ``rig_controls`` with the wing bend
   (``Bend_both_deg`` or ``Wing flex``) or, of a helicopter, the forward tilt of its main rotor
   (``Rotor_tilt_deg``), which is its bend everywhere here;
+- ``height_above_terrain_m`` of the ``camera`` and of every aircraft: metres above the bare ground
+  below it, without buildings and trees; an aircraft is measured from its main gear. ``null`` where
+  the renderer knows no terrain. The prompt says them (``prompt_scene.py``);
 - ``random.weather_time``: the UTC time of the weather and sun (``2020-02-01T14:37Z``), or
   an empty string when the sun was not drawn at random. ``read_weather_time`` reads it for
   the season of the prompt (see ``prompt_queue.py``).
@@ -93,6 +96,7 @@ MESH_FILE = "mesh-simple.json"
 DESCRIPTION_FILE = "keypoints-description.json"
 MODEL_FILES = (KEYPOINTS_FILE, DESCRIPTION_FILE, MESH_FILE)
 """What an export copies of every model."""
+HEIGHT_KEY = "height_above_terrain_m"
 WEATHER_FACTS = ("visibility_km", "sampled_local_time")
 CONTROL_FACTS = (
     *("Sun_azimuth_deg", "Sun_elevation_deg"),
@@ -141,6 +145,8 @@ class SceneAircraft:
     bend: float
     type: str = ""
     """Such as ``Airbus A380-861``, for the user."""
+    height: float | None = None
+    """Metres from its main gear down to the terrain."""
 
 
 @dataclass(frozen=True)
@@ -153,6 +159,8 @@ class Scene:
     image_size: tuple[int, int] | None = None
     offset_ms: float | None = None
     """When it is, from the first frame of the animation."""
+    camera_height: float | None = None
+    """Metres from the camera down to the terrain; negative below it."""
 
 
 @dataclass(frozen=True)
@@ -389,6 +397,7 @@ def read_scene(frame_folder: Path) -> Scene | None:
                 matrix=_matrix(entry["position"], "aircraft position"),
                 bend=_bend(entry.get("rig_controls")),
                 type=_type(entry),
+                height=_height(entry),
             )
             for entry in data.get("aircraft", [])  # type: ignore[union-attr]
         ]
@@ -399,6 +408,7 @@ def read_scene(frame_folder: Path) -> Scene | None:
             main=_main_index(data),
             image_size=_image_size(data),
             offset_ms=_offset_ms(data),
+            camera_height=_height(camera),
         )
     except (KeyError, TypeError, ValueError, AttributeError):
         raise KeypointError(f"{SCENE_FILE} lacks the camera or aircraft data") from None
@@ -571,6 +581,11 @@ def _image_size(data: dict) -> tuple[int, int] | None:
 def _offset_ms(data: dict) -> float | None:
     offset = data.get("offset_ms")
     return offset if type(offset) in (int, float) else None
+
+
+def _height(entry: dict) -> float | None:
+    height = entry.get(HEIGHT_KEY)
+    return height if type(height) in (int, float) and math.isfinite(height) else None
 
 
 def read_scene_facts(frame_folder: Path) -> SceneFacts | None:

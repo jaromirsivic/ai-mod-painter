@@ -215,6 +215,7 @@ from ai_mod_painter.core.prompt_queue import (
     why_no_source,
     withdraw,
 )
+from ai_mod_painter.core.prompt_scene import prompt_scene
 from ai_mod_painter.core.resolution import describe_sizes, image_sizes, is_uniform
 from ai_mod_painter.core.review import delete_folder, prompt_marks
 from ai_mod_painter.core.status import (
@@ -1057,7 +1058,13 @@ class MainWindow(QMainWindow):
 
         def apply_all(decisions, report, is_cancelled) -> Summary:
             return apply_decisions(
-                decisions, self._prompts_dir, self._queue_dir, self._rng, report, is_cancelled
+                decisions,
+                models,
+                self._prompts_dir,
+                self._queue_dir,
+                self._rng,
+                report,
+                is_cancelled,
             )
 
         limits = load_limits(self._settings.value("auto_approve", "", type=str))
@@ -2179,6 +2186,8 @@ class MainWindow(QMainWindow):
         ``{UTC_TIME}`` is the frame's ``weather_time``; a frame without one gets no prompt.
         The queue file is also copied into the frame folder as ``prompt.md``, with the weather
         the template asks for beside it in ``custom_weather.json``.
+        The prompt also says what ``prompt_scene`` knows of the scene; the message names what is
+        missing there.
         ``detail`` is added to the message after a successful Add. Returns ``True`` when
         the prompt is in the queue.
         """
@@ -2192,7 +2201,8 @@ class MainWindow(QMainWindow):
             self._show_error(f"Cannot add the prompt {template.stem}: {why}")
             return False
         try:
-            queued, problem = add_prompt(template, source, utc_time, self._queue_dir)
+            scene, missing = prompt_scene(frame, self._keypoint_library)
+            queued, problem = add_prompt(template, source, utc_time, self._queue_dir, scene)
         except (OSError, UnicodeDecodeError) as error:
             self._show_error(f"Cannot add the prompt {template.stem}: {error}")
             return False
@@ -2203,6 +2213,7 @@ class MainWindow(QMainWindow):
             return True
         self._show_info(
             f"Queued {template.stem}{detail} for {where} at {format_utc(utc_time)} UTC as {queued}"
+            + (f"; the prompt lacks: {missing}" if missing else "")
         )
         return True
 
