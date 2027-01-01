@@ -2117,7 +2117,8 @@ class MainWindow(QMainWindow):
         """Add: fill the chosen template for this frame's ``render.png`` into the queue.
 
         ``{UTC_TIME}`` is the frame's ``weather_time``; a frame without one gets no prompt.
-        The queue file is also copied into the animation folder as ``prompt.md``.
+        The queue file is also copied into the frame folder as ``prompt.md``, with the weather
+        the template asks for beside it in ``custom_weather.json``.
         ``detail`` is added to the message after a successful Add. Returns ``True`` when
         the prompt is in the queue.
         """

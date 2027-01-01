@@ -1,13 +1,17 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import random
+import re
+import shutil
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 
+from ai_mod_painter.core.custom_weather import CUSTOM_WEATHER_NAME, CustomWeather, SnowDepth
 from ai_mod_painter.core.layer_presets import PHOTO_LAYER
 from ai_mod_painter.core.library import scan_animation
 from ai_mod_painter.core.prompt_queue import (
@@ -18,7 +22,7 @@ from ai_mod_painter.core.prompt_queue import (
     SEASONS,
     add_prompt,
     airport_code,
-    copy_to_animation,
+    copy_to_frame,
     destination_for,
     enqueue,
     first_source_frame,
@@ -31,6 +35,7 @@ from ai_mod_painter.core.prompt_queue import (
     season_of,
     season_prompts,
     waiting_prompts,
+    weather_of,
     why_no_source,
     withdraw,
 )
@@ -227,57 +232,163 @@ def test_enqueue_creates_the_nested_queue_folder(tmp_path):
     assert [p.name for p in queue.iterdir()] == [queued.name]
 
 
-def test_copy_to_animation_writes_the_same_bytes_as_prompt_md(tmp_path):
-    animation = tmp_path / "anim"
-    animation.mkdir()
+def test_copy_to_frame_writes_the_same_bytes_as_prompt_md(tmp_path):
+    frame = tmp_path / "frame0"
+    frame.mkdir()
     first = tmp_path / "first.md"
     first.write_bytes("první {x}\r\n".encode())
     second = tmp_path / "second.md"
     second.write_bytes(b"second\n")
 
-    copied = copy_to_animation(first, animation)
-    assert copied == animation / "prompt.md"
+    copied = copy_to_frame(first, frame)
+    assert copied == frame / "prompt.md"
     assert copied.read_bytes() == first.read_bytes()
 
-    copy_to_animation(second, animation)  # the last one replaces it
+    copy_to_frame(second, frame)  # the last one replaces it
     assert copied.read_bytes() == b"second\n"
-    assert [p.name for p in animation.iterdir()] == ["prompt.md"]  # no temp file
+    assert [p.name for p in frame.iterdir()] == ["prompt.md"]  # no temp file
 
 
-def test_copy_to_animation_missing_folder_raises(tmp_path):
+def test_copy_to_frame_missing_folder_raises(tmp_path):
     queued = tmp_path / "q.md"
     queued.write_bytes(b"x")
     with pytest.raises(OSError):
-        copy_to_animation(queued, tmp_path / "missing")
+        copy_to_frame(queued, tmp_path / "missing")
+
+
+# --- the weather of a template ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("name", "season", "precipitation", "cover", "depth"),
+    [
+        ("convert_spring", "spring", None, None, None),
+        ("convert_summer", "summer", None, None, None),
+        ("convert_autumn", "autumn", None, None, None),
+        ("convert_spring_light_rain", "spring", "light_rain", None, None),
+        ("convert_summer_light_rain", "summer", "light_rain", None, None),
+        ("convert_autumn_light_rain", "autumn", "light_rain", None, None),
+        ("convert_winter_no_snow", "winter", None, "none", None),
+        ("convert_winter_light_rain", "winter", "light_rain", "none", None),
+        ("convert_winter_light_snow", "winter", None, "light", (None, 10)),
+        ("convert_winter_deep_snow", "winter", None, "deep", (50, None)),
+        ("Convert-Winter-Deep-Snow", "winter", None, "deep", (50, None)),
+        ("convert", None, None, None, None),
+    ],
+)
+def test_weather_of_a_template(name, season, precipitation, cover, depth):
+    expected = CustomWeather(name, season, precipitation, cover, depth and SnowDepth(*depth))
+    assert weather_of(Path(f"{name}.md")) == expected
+
+
+def test_the_weather_of_every_real_template_is_known_and_has_the_depth_of_its_text():
+    templates = [
+        p for city in AIRPORT_PROMPT_FOLDERS.values() for p in list_prompts(PROMPTS_DIR / city)
+    ]
+    assert templates
+    for template in templates:
+        weather = weather_of(template)
+        where = f"{template.parent.name}/{template.name}"
+        assert weather.season is not None, where
+        assert (weather.precipitation is not None) == ("rain" in template.stem), where
+        if "snow" in template.stem:
+            assert weather.snow_cover is not None, where
+        depths = [int(cm) for cm in re.findall(r"(\d+) cm", template.read_text(encoding="utf-8"))]
+        assert depths == [cm for cm in weather.snow_depth or () if cm is not None], where
 
 
 # --- add and withdraw -----------------------------------------------------------------------
 
 
-def test_withdraw_takes_every_prompt_of_the_animation_out_of_the_queue(tmp_path):
+@pytest.fixture
+def templates(tmp_path):
+    """Deep snow and a summer rain."""
+    paths = [tmp_path / f"convert_{name}.md" for name in ("winter_deep_snow", "summer_light_rain")]
+    for path in paths:
+        path.write_text(f"{path.stem} {{SOURCE_IMAGE}}", encoding="utf-8")
+    return paths
+
+
+def image_in(frame):
+    frame.mkdir(parents=True)
+    return frame / "render.png"
+
+
+def prompt_in(frame):
+    """The name of the template in ``custom_weather.json``."""
+    return json.loads((frame / CUSTOM_WEATHER_NAME).read_text(encoding="utf-8"))["prompt"]
+
+
+def test_every_frame_has_its_own_prompt_and_weather(tmp_path, templates):
     animation, queue = tmp_path / "anim", tmp_path / "queue"
-    source = animation / "frame0" / "render.png"
-    source.parent.mkdir(parents=True)
-    names = []
-    for name in ("one.md", "two.md"):
-        template = tmp_path / name
-        template.write_text("{SOURCE_IMAGE}", encoding="utf-8")
-        added = add_prompt(template, source, datetime(2020, 2, 1), queue)
+    frames = [animation / "frame0", animation / "frame1"]
+    sources = [image_in(frame) for frame in frames]
+    for template, source in zip(templates, sources, strict=True):
+        added = add_prompt(template, source, NOON, queue)
         assert added.problem == ""
-        names.append(added.queue_file)
+        copy = source.with_name("prompt.md")
+        assert copy.read_bytes() == (queue / added.queue_file).read_bytes()
+        assert prompt_in(source.parent) == template.stem
+    assert {p.name for p in animation.iterdir()} == {CONFIG_NAME, "frame0", "frame1"}
+
+    last = add_prompt(templates[1], sources[0], NOON, queue)  # the last one replaces both files
+    assert (frames[0] / "prompt.md").read_bytes() == (queue / last.queue_file).read_bytes()
+    assert prompt_in(frames[0]) == templates[1].stem
+
+
+@pytest.mark.parametrize("name", ["prompt.md", CUSTOM_WEATHER_NAME])
+def test_a_file_that_cannot_be_written_is_named_and_the_prompt_stays(tmp_path, templates, name):
+    source, queue = image_in(tmp_path / "anim" / "frame0"), tmp_path / "queue"
+    source.with_name(name).mkdir()  # a folder in the way
+    added = add_prompt(templates[0], source, NOON, queue)
+    assert added.problem.startswith(f"cannot write {name} in frame0: ")
+    assert [p.name for p in queue.iterdir()] == [added.queue_file]
+    assert queued_files(tmp_path / "anim") == [added.queue_file]
+
+
+def test_withdraw_takes_every_prompt_of_the_animation_out_of_the_queue(tmp_path, templates):
+    animation, queue = tmp_path / "anim", tmp_path / "queue"
+    frames = [animation / f"frame{number}" for number in range(4)]
+    sources = [image_in(frame) for frame in frames]
+    names = [
+        add_prompt(template, source, NOON, queue).queue_file
+        for template, source in (
+            (templates[0], sources[0]),
+            (templates[1], sources[0]),
+            (templates[0], sources[1]),
+            (templates[0], sources[2]),
+        )
+    ]
     (queue / "other.md").write_text("of another animation", encoding="utf-8")
-    assert prompt_marks(animation) == {"frame0": "two.md"}
+    for name in ("prompt.md", CUSTOM_WEATHER_NAME):
+        (frames[3] / name).write_text("not in the log", encoding="utf-8")
+    assert prompt_marks(animation)["frame0"] == templates[1].name
     (queue / names[0]).unlink()  # processed meanwhile
+    shutil.rmtree(frames[2])
 
     withdraw(animation, queue)
     assert [p.name for p in queue.iterdir()] == ["other.md"]
-    assert not (animation / "prompt.md").exists()
+    assert list(frames[0].iterdir()) == list(frames[1].iterdir()) == []
+    assert {p.name for p in frames[3].iterdir()} == {"prompt.md", CUSTOM_WEATHER_NAME}
     assert prompt_marks(animation) == {} and queued_files(animation) == []
     log = (animation / CONFIG_NAME).read_bytes()
-    assert log.count(b"removed_at") == 2
+    assert log.count(b"removed_at") == 4
 
     withdraw(animation, queue)  # nothing is left to do
     assert (animation / CONFIG_NAME).read_bytes() == log
+
+
+def test_withdraw_never_leaves_the_animation_folder(tmp_path):
+    animation = tmp_path / "anim"
+    animation.mkdir()
+    records = [{"queue_file": "a.md", "frame": name} for name in ("..", ".", "", "../other")]
+    (animation / CONFIG_NAME).write_text(json.dumps({"prompts": records}), encoding="utf-8")
+    kept = [folder / "prompt.md" for folder in (tmp_path, animation, tmp_path / "other")]
+    for path in kept:
+        path.parent.mkdir(exist_ok=True)
+        path.write_text("keep", encoding="utf-8")
+    withdraw(animation, tmp_path / "queue")
+    assert all(path.exists() for path in kept)
 
 
 def test_withdraw_never_leaves_the_queue_folder(tmp_path):

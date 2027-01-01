@@ -12,7 +12,9 @@ from ai_mod_painter.core.review import (
     Review,
     append_prompt_record,
     delete_folder,
+    mark_prompts_removed,
     prompt_marks,
+    queued_frames,
     read_approved,
     read_review,
     timestamp,
@@ -113,6 +115,24 @@ def test_prompt_marks_skip_broken_entries(tmp_path):
         encoding="utf-8",
     )
     assert prompt_marks(tmp_path) == {"frame2": "x.md"}
+
+
+def test_queued_frames_are_those_with_a_prompt_each_once(tmp_path):
+    assert queued_frames(tmp_path) == []
+    for frame in ("frame3", "frame0", "frame3"):
+        append_prompt_record(tmp_path, "convert.md", frame, "a.md", now=NOW)
+    assert queued_frames(tmp_path) == ["frame3", "frame0"]
+    mark_prompts_removed(tmp_path, now=NOW)
+    assert queued_frames(tmp_path) == []
+    append_prompt_record(tmp_path, "convert.md", "frame1", "a.md", now=NOW)
+    assert queued_frames(tmp_path) == ["frame1"]
+
+
+def test_queued_frames_are_only_plain_folder_names(tmp_path):
+    names = ["..", ".", "", ".. ", "../x", "x/y", str(tmp_path), 1, None, "frame.1"]
+    config = {"prompts": [2, {}, *({"frame": name} for name in names)]}
+    (tmp_path / CONFIG_NAME).write_text(json.dumps(config), encoding="utf-8")
+    assert queued_frames(tmp_path) == ["frame.1"]
 
 
 def test_write_into_a_missing_folder_raises(tmp_path):

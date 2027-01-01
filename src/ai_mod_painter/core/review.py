@@ -147,6 +147,19 @@ def queued_files(folder: Path) -> list[str]:
     return list(dict.fromkeys(n for n in names if isinstance(n, str) and Path(n).name == n))
 
 
+def queued_frames(folder: Path) -> list[str]:
+    """The names of the frames with a prompt that was not removed, each once.
+
+    Only plain folder names, so that a broken log never leads out of the animation folder.
+    """
+    names = [r.get("frame") for r in _queued_records(_read_config(folder))]
+    return list(
+        dict.fromkeys(
+            n for n in names if isinstance(n, str) and Path(n).name == n and n.strip(". ")
+        )
+    )
+
+
 def mark_prompts_removed(folder: Path, now: datetime | None = None) -> None:
     """Add ``removed_at`` to every prompt that has none; they stay as a history.
 

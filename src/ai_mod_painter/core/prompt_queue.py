@@ -12,6 +12,7 @@ meteorological season at the airport (the seasons of ``SOUTHERN_AIRPORTS`` are h
 away from those of the others), and ``season_prompts`` picks the templates for it (what S
 chooses from). It leaves out the templates with the word
 ``rain`` outside ``RAIN_SEASONS`` (winter); they can still be chosen in the combo.
+``weather_of`` reads from the name what weather a template asks for (``custom_weather.py``).
 
 A template names the input image ``{SOURCE_IMAGE}``, the output image
 ``{DESTINATION_IMAGE}`` and the render's weather time ``{UTC_TIME}``. The images are
@@ -22,18 +23,19 @@ moves a finished file to ``prompt_queue/processed`` (the app never touches it). 
 hash is the first 16 hex characters of the SHA-256 of
 ``<absolute render.png path>,<absolute template path>``, so the same image with the
 same prompt always gets the same queue file. A copy of the queue file is also written
-into the animation folder as ``prompt.md`` (next to ``ai-mod-config.json``); every Add
-replaces it, so it holds the last prompt queued for that animation.
+into the frame folder as ``prompt.md`` (next to ``render.png``), with the weather the template
+asks for in ``custom_weather.json``; every Add replaces both, so they are those of the last prompt
+queued for that frame.
 
 The processed image is written next to ``render.png`` as ``render-photo.png``;
 Compress leaves no ``render.png``, so no prompt can be queued for a compressed animation, and it
 leaves alone those whose prompt still waits (``waiting_prompts``).
 ``first_source_frame`` finds the first frame with ``render.png`` (Alt+S stops on an animation
-without one). ``withdraw`` takes the prompts of an animation out of the queue again, when it is
-no longer approved.
+without one). ``withdraw`` takes the prompts of an animation out of the queue again, with the two
+files in its frames, when it is no longer approved.
 
 This module (with ``layer_presets.py``) is the only place where layer names, the airport
-codes in folder names, the hemisphere of an airport and the season and rain words in
+codes in folder names, the hemisphere of an airport and the season, rain and snow words in
 template names matter; see CLAUDE.md.
 """
 
@@ -45,15 +47,23 @@ import random
 import re
 from collections.abc import Sequence
 from datetime import UTC, datetime
+from itertools import pairwise
 from pathlib import Path
 from typing import NamedTuple
 
+from ai_mod_painter.core.custom_weather import (
+    CUSTOM_WEATHER_NAME,
+    CustomWeather,
+    SnowDepth,
+    write_custom_weather,
+)
 from ai_mod_painter.core.layer_presets import RENDER_LAYER, is_compressed
 from ai_mod_painter.core.library import Animation, Frame, natural_key
 from ai_mod_painter.core.review import (
     append_prompt_record,
     mark_prompts_removed,
     queued_files,
+    queued_frames,
 )
 
 PROJECT_DIR = Path(__file__).resolve().parents[3]
@@ -72,8 +82,8 @@ PROMPT_EXTENSION = ".md"
 SOURCE_LAYER = RENDER_LAYER
 DESTINATION_SUFFIX = "-photo"
 HASH_LENGTH = 16
-ANIMATION_PROMPT_NAME = "prompt.md"
-"""The copy of the last queued prompt in the animation folder."""
+FRAME_PROMPT_NAME = "prompt.md"
+"""The copy of the last queued prompt in the frame folder."""
 
 
 AIRPORT_PROMPT_FOLDERS: dict[str, str] = {
@@ -100,6 +110,9 @@ _SEASON_OF_MONTH = {
 RAIN_WORD = "rain"
 RAIN_SEASONS = ("winter",)
 """The seasons in which ``season_prompts`` keeps the templates with ``rain`` in the name."""
+LIGHT_SNOW_DEPTH = SnowDepth(min=None, max=10)
+DEEP_SNOW_DEPTH = SnowDepth(min=50, max=None)
+"""The depths the texts of the templates with ``light_snow`` and ``deep_snow`` ask for."""
 _NAME_WORDS = re.compile(r"[-_ ]+")
 _AIRPORT_AND_FLIGHT = re.compile(r"(?:^|[-_ ])([A-Z]{4})(?:[-_ ]+(.*))?$")
 
@@ -146,6 +159,31 @@ def prompt_season(template: Path) -> str | None:
     """The season a template is for (a word of its name), ``None`` for none."""
     words = _name_words(template)
     return next((season for season in SEASONS if season in words), None)
+
+
+def weather_of(template: Path) -> CustomWeather:
+    """What a template asks for, from the words of its name.
+
+    ``convert_winter_deep_snow`` is winter with deep snow. What the name does not say is ``None``.
+    """
+    words = _name_words(template)
+    pairs = set(pairwise(words))
+    season = prompt_season(template)
+    is_rain = ("light", RAIN_WORD) in pairs
+    cover, depth = None, None
+    if ("light", "snow") in pairs:
+        cover, depth = "light", LIGHT_SNOW_DEPTH
+    elif ("deep", "snow") in pairs:
+        cover, depth = "deep", DEEP_SNOW_DEPTH
+    elif ("no", "snow") in pairs or (is_rain and season == "winter"):
+        cover = "none"  # a winter rain falls without snow, also where the text (Dubai) is silent
+    return CustomWeather(
+        prompt=template.stem,
+        season=season,
+        precipitation="light_rain" if is_rain else None,
+        snow_cover=cover,
+        snow_depth=depth,
+    )
 
 
 def season_prompts(prompts: Sequence[Path], season: str) -> list[Path]:
@@ -259,13 +297,13 @@ def enqueue(template: Path, source: Path, utc_time: datetime, queue_dir: Path = 
     return target
 
 
-def copy_to_animation(queued: Path, folder: Path) -> Path:
-    """Copy the queue file ``queued`` into the animation ``folder`` as ``prompt.md``.
+def copy_to_frame(queued: Path, folder: Path) -> Path:
+    """Copy the queue file ``queued`` into the frame ``folder`` as ``prompt.md``.
 
     The copy is the same bytes and replaces an earlier ``prompt.md`` atomically.
     Returns its path. Raises ``OSError`` when it cannot be read or written.
     """
-    target = Path(folder) / ANIMATION_PROMPT_NAME
+    target = Path(folder) / FRAME_PROMPT_NAME
     _write_atomic(target, Path(queued).read_bytes())
     return target
 
@@ -279,25 +317,31 @@ class Added(NamedTuple):
 def add_prompt(
     template: Path, source: Path, utc_time: datetime, queue_dir: Path = QUEUE_DIR
 ) -> Added:
-    """Queue ``template`` for the image ``source``, log it and copy it into the animation folder.
+    """Queue ``template`` for the image ``source``, log it and write it into the frame folder.
+
+    The frame folder gets ``prompt.md`` and the weather the template asks for.
 
     Raises as ``enqueue`` does; then nothing is queued.
     """
     queued = enqueue(template, source, utc_time, queue_dir)
     frame = Path(source).parent
-    what = "the log"
+    what = "the log in the animation folder"
     try:
         append_prompt_record(frame.parent, Path(template).name, frame.name, queued.name)
-        what = ANIMATION_PROMPT_NAME
-        copy_to_animation(queued, frame.parent)
+        what = f"{FRAME_PROMPT_NAME} in {frame.name}"
+        copy_to_frame(queued, frame)
+        what = f"{CUSTOM_WEATHER_NAME} in {frame.name}"
+        write_custom_weather(frame, weather_of(Path(template)))
     except OSError as error:
         reason = error.strerror or error
-        return Added(queued.name, f"cannot write {what} in the animation folder: {reason}")
+        return Added(queued.name, f"cannot write {what}: {reason}")
     return Added(queued.name, "")
 
 
 def withdraw(folder: Path, queue_dir: Path = QUEUE_DIR) -> None:
-    """Take the prompts of the animation ``folder`` out of the queue, with its ``prompt.md``.
+    """Take the prompts of the animation ``folder`` out of the queue.
+
+    ``prompt.md`` and ``custom_weather.json`` go from every frame the log has a prompt for.
 
     Those already processed are no longer in ``queue_dir`` and stay as they are. Raises
     ``OSError`` when a file cannot be deleted or the log not written; it can be called again.
@@ -307,7 +351,9 @@ def withdraw(folder: Path, queue_dir: Path = QUEUE_DIR) -> None:
         return
     for name in names:
         (Path(queue_dir) / name).unlink(missing_ok=True)
-    (Path(folder) / ANIMATION_PROMPT_NAME).unlink(missing_ok=True)
+    for frame in queued_frames(folder):
+        for name in (FRAME_PROMPT_NAME, CUSTOM_WEATHER_NAME):
+            (Path(folder) / frame / name).unlink(missing_ok=True)
     mark_prompts_removed(folder)
 
 

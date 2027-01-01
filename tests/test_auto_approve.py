@@ -21,6 +21,7 @@ from ai_mod_painter.core.auto_approve import (
     measure_animations,
     problem_of,
 )
+from ai_mod_painter.core.custom_weather import CUSTOM_WEATHER_NAME
 from ai_mod_painter.core.keypoints import Box
 from ai_mod_painter.core.manual_keypoints import Manual, ManualPoint, write_manual
 from ai_mod_painter.core.review import Review, prompt_marks, read_review, write_review
@@ -176,7 +177,9 @@ def test_applying_stores_the_decisions_and_queues(root, folders):
     assert summary.without_prompt == [(NO_CODE, "no known airport code in the name")]
     assert len(list(queue.iterdir())) == 1
     assert prompt_marks(root / GOOD) == {"f": "convert_summer.md"}
-    assert (root / GOOD / "prompt.md").exists()
+    written = {"prompt.md", CUSTOM_WEATHER_NAME}
+    assert written <= {p.name for p in (root / GOOD / "f").iterdir()}
+    assert not written & {p.name for p in (root / GOOD).iterdir()}
 
 
 def test_one_decided_or_gone_since_the_measurement_is_left_as_it_is(root, folders):
@@ -425,5 +428,8 @@ def test_the_icons_withdraw_the_prompt_too(qtbot, window, root, folders, action)
     window.reload()
     qtbot.waitUntil(window.animations.are_reviews_loaded, timeout=5000)
     assert window.animations.is_approved(root / GOOD)
+    written = [root / GOOD / "f" / name for name in ("prompt.md", CUSTOM_WEATHER_NAME)]
+    assert all(path.exists() for path in written)
     getattr(window.animations, action)(root / GOOD)
     assert list(folders[2].iterdir()) == [] and prompt_marks(root / GOOD) == {}
+    assert not any(path.exists() for path in written)

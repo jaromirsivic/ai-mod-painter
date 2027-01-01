@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QApplication, QInputDialog, QLabel, QLineEdit, QMe
 
 from ai_mod_painter.core import frame_mask
 from ai_mod_painter.core.aircraft_mask import PALETTE
+from ai_mod_painter.core.custom_weather import CUSTOM_WEATHER_NAME
 from ai_mod_painter.core.focus import INFINITY_STEP
 from ai_mod_painter.core.keypoint_polygons import KeypointPolygon, TicTac
 from ai_mod_painter.core.keypoint_sets import KeypointSet
@@ -607,7 +608,10 @@ def test_add_queues_the_filled_prompt_for_render_png(qtbot, window, make_tree, t
     assert f"Queued convert_summer for {A1}/frame0 at 2020-02-01 14:37 UTC" in (
         window.message_label.text()
     )
-    assert (root / A1 / "prompt.md").read_bytes() == queued[0].read_bytes()
+    assert source.with_name("prompt.md").read_bytes() == queued[0].read_bytes()
+    weather = json.loads(source.with_name(CUSTOM_WEATHER_NAME).read_text(encoding="utf-8"))
+    assert (weather["prompt"], weather["season"]) == ("convert_summer", "summer")
+    assert {p.name for p in (root / A1).iterdir()} == {CONFIG_NAME, "frame0", "frame1"}
 
     config = json.loads((root / A1 / CONFIG_NAME).read_text(encoding="utf-8"))
     assert [(r["prompt"], r["frame"], r["queue_file"]) for r in config["prompts"]] == [
@@ -1338,7 +1342,9 @@ def test_s_approves_and_adds_a_random_prompt_of_the_season_and_never_unapproves(
     assert "at 2020-02-01 14:37 UTC" in window.message_label.text()
     assert len(queued(tmp_path)) == 1
     queue_file = tmp_path / "queue" / queued(tmp_path)[0]
-    assert (a1 / "prompt.md").read_bytes() == queue_file.read_bytes()
+    written = [a1 / "frame0" / name for name in ("prompt.md", CUSTOM_WEATHER_NAME)]
+    assert written[0].read_bytes() == queue_file.read_bytes() and written[1].exists()
+    assert not (a1 / "prompt.md").exists()
     assert 0 in window.master.slider.marks()
 
     for _ in range(5):
@@ -1351,7 +1357,7 @@ def test_s_approves_and_adds_a_random_prompt_of_the_season_and_never_unapproves(
     prompts = set()
     for _ in range(8):
         press(qtbot, window.layers.list_widget, Qt.Key.Key_D)
-        assert queued(tmp_path) == [] and not (a1 / "prompt.md").exists()
+        assert queued(tmp_path) == [] and not any(path.exists() for path in written)
         assert window.master.slider.marks() == {}
         press(qtbot, window.layers.list_widget, Qt.Key.Key_S)
         assert len(queued(tmp_path)) == 1 and 0 in window.master.slider.marks()

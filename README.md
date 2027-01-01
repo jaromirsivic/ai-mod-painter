@@ -46,10 +46,10 @@ command.
   A frame folder without images is skipped.
 - A layer is identified by its file name, without regard to letter case. A layer that
   is missing from a frame is simply not drawn in that frame.
-- The app writes `tags.json` with the tags of an image into its frame folder (see
-  [Tags](#tags)) and two files of its own into an animation folder: `ai-mod-config.json`,
-  a small log (see [Review log](#review-log)), and `prompt.md`, a copy of the last
-  prompt queued for it (see [Prompt queue](#prompt-queue)).
+- The app writes `ai-mod-config.json`, a small log, into an animation folder (see
+  [Review log](#review-log)). Into a frame folder it writes `tags.json` with the tags of the image
+  (see [Tags](#tags)), `prompt.md`, a copy of the last prompt queued for the frame, and
+  `custom_weather.json` with the weather that prompt asks for (see [Prompt queue](#prompt-queue)).
 
 ## Using it
 
@@ -126,9 +126,10 @@ takes the chosen template, replaces `{SOURCE_IMAGE}` with the absolute path of t
 writes "UTC" after it), and writes the result to `prompt_queue/to_process/<hash>.md` in this repository. The hash is the
 first 16 hex characters of the SHA-256 of `<absolute render.png path>,<absolute
 template path>`, so the same frame with the same prompt always gets the same file, and
-adding it again replaces it. The same file is also copied into the animation folder
-as `prompt.md`, next to `ai-mod-config.json`; each Add (or **S**) replaces it, so it
-holds the last prompt queued for that animation. Every Add is also recorded in the
+adding it again replaces it. The same file is also copied into the frame folder
+as `prompt.md`, next to `render.png`, with the [weather the prompt asks for](#custom-weather) in
+`custom_weather.json`; each Add (or **S**) replaces both, so they are those of the last prompt
+queued for that frame. Every Add is also recorded in the
 review log. A frame without a `weather_time` (no `scene.json`, or a sun that was not
 drawn at random) gets no prompt: Add and S say why and queue nothing. Another
 program processes the queue and moves each finished file to `prompt_queue/processed`;
@@ -136,7 +137,8 @@ the app only works with `to_process`.
 
 An animation that is no longer approved (the thumbs-up again) or gets a deletion mark (**D**, the
 trash, Auto Approve, and Delete Selected before it deletes) loses its prompts: their files leave
-`to_process`, also those added with **Add**, and `prompt.md` is deleted. **S** queues a new one. A prompt
+`to_process`, also those added with **Add**, and `prompt.md` and `custom_weather.json` are deleted from
+their frames, also when the prompt is already processed. **S** queues a new one. A prompt
 already processed stays, and so does its `render-photo.png`. One that is being processed at that
 moment is not stopped.
 
@@ -148,6 +150,36 @@ a queued prompt gets a short vertical line in that color above its position on t
 slider; with several prompts the last one's color wins. The marks come from the review
 log, so they are there again when you come back to the animation. A prompt that is no
 longer among the templates of the animation's city is shown gray.
+
+#### Custom weather
+
+`custom_weather.json` in the frame folder says what weather the prompt asks for. It comes from the
+name of the template, here `convert_winter_deep_snow`:
+
+```json
+{
+  "season": "winter",
+  "precipitation": null,
+  "snow_cover": "deep",
+  "snow_depth_cm": {
+    "min": 50,
+    "max": null
+  },
+  "prompt": "convert_winter_deep_snow"
+}
+```
+
+| Key | Values | Meaning |
+|---|---|---|
+| `season` | `spring`, `summer`, `autumn`, `winter` | The season in the name |
+| `precipitation` | `light_rain` | The name has `light_rain` |
+| `snow_cover` | `none`, `light`, `deep` | The name has `no_snow`, `light_snow` or `deep_snow`. A light rain in winter is `none` too |
+| `snow_depth_cm` | `min` and `max` | The depth the text of the template asks for: at most 10 cm of light snow, at least 50 cm of deep snow. `null` inside is no limit |
+| `prompt` | | The name of the template without `.md` |
+
+All the keys are always there. `null` is what the prompt does not say, so it is as in the render. The file
+says what was asked for, not what the photo really shows; the weather of the render is in `scene.json`.
+The depths are also in the code: a test fails when the text of a template has others.
 
 ### Keypoints
 

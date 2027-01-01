@@ -23,12 +23,14 @@ from ai_mod_painter.core.compress import (
     compress_animations,
     read_compressed,
 )
+from ai_mod_painter.core.custom_weather import CUSTOM_WEATHER_NAME
 from ai_mod_painter.core.depth import distances_m
 from ai_mod_painter.core.export import DATA_DIR, ExportError, export_animation, export_animations
 from ai_mod_painter.core.frame_pictures import PictureError
 from ai_mod_painter.core.image_cache import decode
 from ai_mod_painter.core.keypoints import KeypointLibrary
 from ai_mod_painter.core.library import scan_animation
+from ai_mod_painter.core.prompt_queue import FRAME_PROMPT_NAME
 from ai_mod_painter.core.review import append_prompt_record
 from ai_mod_painter.core.tags import toggle_tag
 from ai_mod_painter.ui.animations_dialog import Phase
@@ -71,6 +73,8 @@ def one(root):  # noqa: F811
 def test_the_png_images_become_four_files(one, library):
     frame = one / "frame20"
     toggle_tag(frame, 3)
+    for name in (FRAME_PROMPT_NAME, CUSTOM_WEATHER_NAME):
+        (frame / name).write_text("of the photo", encoding="utf-8")
     make_image(frame / "render_scene.png", SIZE)
     before = files_of(one)
     depth = distances_m(decode(frame / "render.z.png"))
@@ -78,7 +82,8 @@ def test_the_png_images_become_four_files(one, library):
 
     saved = compress_animation(one, library)
     after = files_of(one)
-    assert {p.name for p in frame.iterdir()} == {"scene.json", "tags.json", *NEW}
+    others = {"scene.json", "tags.json", FRAME_PROMPT_NAME, CUSTOM_WEATHER_NAME}
+    assert {p.name for p in frame.iterdir()} == {*others, *NEW}
     kept = {path: data for path, data in before.items() if path.suffix != ".png"}
     assert {path: after[path] for path in kept} == kept
     assert saved == images - sum(len((frame / name).read_bytes()) for name in NEW)

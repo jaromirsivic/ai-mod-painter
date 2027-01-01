@@ -16,14 +16,15 @@ file is ignored. See `src/ai_mod_painter/core/library.py`.
 Rules that depend on image names (`render_scene.png`, `render.png`, `render-photo.png`,
 `aircraft`, `aircraft-<number>`, `.z.png`, and `mask.jxl`, `render-photo.jxl`, `render.jxl`, `render.z.jxl` of a compressed frame) live only in `core/layer_presets.py` and `core/prompt_queue.py`. The
 airport code in an animation folder's name (`EGLL`, `FACT`, `GCRR`, `LKPR`, `LOWI`, `LSZH`,
-`OMDB`), which picks the prompt folder and the hemisphere of the seasons, the airport and flight type the filter reads from that name, and the season and rain words in prompt names live only in
-`core/prompt_queue.py`.
+`OMDB`), which picks the prompt folder and the hemisphere of the seasons, the airport and flight type the filter reads from that name, and the season, rain and snow words in prompt names (and the snow depths of those prompts) live only in
+`core/prompt_queue.py`, and so does the name `prompt.md` of the copy in the frame folder.
 Rules that depend on the render's `scene.json` (including `random.weather_time` and what the
 filter asks of it) and the
 models' `keypoints-simple.json`, `keypoints-description.json` and `mesh-simple.json` live only in `core/keypoints.py`; the
 name and shape of `keypoints2d-manual.json` (the points changed by hand) only in
 `core/manual_keypoints.py`; the
 name and shape of `tags.json` (the tags of an image) only in `core/tags.py`; the name and shape of
+`custom_weather.json` (the weather a prompt asks for) only in `core/custom_weather.py`; the name and shape of
 `compressed.json` (what a compressed frame says of itself) only in `core/compress.py`; the names and shapes of
 the files Export writes only in `core/export.py`, of its `index/index.json` and
 `index/index-extended.json` in `core/export_index.py` and of `manifest.json` and
