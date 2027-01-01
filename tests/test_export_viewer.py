@@ -35,7 +35,7 @@ from tests.test_export import (  # noqa: F401  (fixtures)
     write_surface,
 )
 
-IMAGES = ("render-photo.jxl", "render.z.jxl", "mask.jxl")
+IMAGES = ("render-photo.jxl", "z.jxl", "mask.jxl")
 
 
 def data(target, name):

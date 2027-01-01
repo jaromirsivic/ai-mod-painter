@@ -4,11 +4,10 @@
  */
 
 import type { Rectangle } from "../geometry/view";
+import { MAX_CM } from "./depth";
 
 /** Of more rectangles than this the status bar only counts the rest. */
 const BOXES_NAMED = 3;
-/** The largest distance a depth image holds; it also stands for every larger one. */
-const MAX_CM = 0xffffff;
 
 const SEPARATOR = " | ";
 /** The place kept for the pixel, so that what follows stays where it is as the mouse moves. */

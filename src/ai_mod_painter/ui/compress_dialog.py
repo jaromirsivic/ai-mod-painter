@@ -11,6 +11,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from time import monotonic
 
+from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QMessageBox, QWidget
 
 from ai_mod_painter.core.compress import Summary
@@ -26,9 +27,11 @@ from ai_mod_painter.ui.animations_dialog import (
     Check,
     IsCancelled,
     Report,
+    StrideBox,
     condition_row,
     count_text,
     quality_row,
+    stride_row,
 )
 
 
@@ -44,7 +47,7 @@ def time_left(seconds: float) -> str:
 def describe(summary: Summary) -> str:
     lines = [summary.problem] if summary.problem else []
     lines += [
-        f"Compressed: {summary.compressed}, saved {summary.saved / 1e9:.2f} GB",
+        f"Compressed: {summary.compressed}, saved {summary.saved / 1e9:z.2f} GB",
         f"Compressed already: {summary.before}",
         f"Without render-photo.png, left as they are: {len(summary.without_photo)}",
         f"Not compressed for another reason: {len(summary.skipped)}",
@@ -57,18 +60,24 @@ def describe(summary: Summary) -> str:
 
 
 class CompressDialog(AnimationsDialog):
+    confirmed = Signal(int)
+    """The stride of ``z.jxl``."""
+
     def __init__(
         self,
         root: Path,
+        stride: int,
         check: Check,
-        compress: Callable[[Sequence[Path], Report, IsCancelled], Summary],
+        compress: Callable[[Sequence[Path], int, Report, IsCancelled], Summary],
         parent: QWidget | None = None,
     ) -> None:
         """``check`` and ``compress`` are called on a worker thread."""
+        self.stride = StrideBox(stride)
         rows = (
             quality_row("render-photo.png", PHOTO_QUALITY),
             quality_row("render.png", RENDER_QUALITY),
             quality_row("render.z.png", DEPTH_QUALITY),
+            stride_row(self.stride),
             quality_row("Mask", MASK_QUALITY),
             condition_row(
                 "File render-photo.png must exist", "Animations without it are left as they are"
@@ -77,6 +86,7 @@ class CompressDialog(AnimationsDialog):
         super().__init__("Compress", rows, check, parent)
         self._root, self._compress = root, compress
         self._started = 0.0
+        self._chosen_stride = stride
         self._update()
 
     def _info(self, chosen: Sequence[Path]) -> str:
@@ -95,11 +105,15 @@ class CompressDialog(AnimationsDialog):
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
-        return answer == QMessageBox.StandardButton.Yes
+        if answer != QMessageBox.StandardButton.Yes:
+            return False
+        self._chosen_stride = self.stride.value()
+        self.confirmed.emit(self._chosen_stride)
+        return True
 
     def _work(self, chosen: Sequence[Path], report: Report, is_cancelled: IsCancelled) -> Summary:
         self._started = monotonic()
-        return self._compress(chosen, report, is_cancelled)
+        return self._compress(chosen, self._chosen_stride, report, is_cancelled)
 
     def _describe_progress(self, summary: Summary, total: int) -> str:
         others = summary.done - summary.compressed

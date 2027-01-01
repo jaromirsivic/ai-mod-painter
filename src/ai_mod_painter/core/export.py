@@ -13,7 +13,7 @@ Every animation gets exactly these files; their names are known only here (what 
 names in ``layer_presets.py`` and ``keypoints.py``)::
 
     render-photo.jxl             the photo
-    render.z.jxl                 the depth image, see ``depth.py``
+    z.jxl                        every n-th pixel of the depth image, see ``depth.py``
     mask.jxl                     the aircraft mask as M shows it, with its alpha
     scene.json                   a copy of the scene of the photo's frame
     keypoints2d.json             the keypoints of that frame in the image
@@ -21,11 +21,12 @@ names in ``layer_presets.py`` and ``keypoints.py``)::
     keypoints2d-animation.json   {"frames": [the keypoints2d.json of each of them]}
 
 How the images are packed is fixed, see ``frame_pictures.py``. A frame that Compress has been at
-(``compress.py``) has them ready: they are copied.
+(``compress.py``) has them ready: they are copied, only ``z.jxl`` is made of its ``render.z.jxl``
+when it has another stride.
 
-The frame is the first one with a photo. All its images, the mask and the keypoints have the size
-the scene says. A smaller photo or depth image is filled up: its last column and then its last row
-are repeated. An animation that lacks anything is not exported, and the log says why.
+The frame is the first one with a photo. All its images but ``z.jxl``, the mask and the keypoints
+have the size the scene says. A smaller photo or depth image is filled up: its last column and then
+its last row are repeated. An animation that lacks anything is not exported, and the log says why.
 
 The files of a folder are written into a hidden one first, which then takes the place of an older
 one of that name. So a stop or an error leaves neither half an animation nor a hole. The models
@@ -53,8 +54,14 @@ from pathlib import Path
 from PySide6.QtCore import QSize
 
 from ai_mod_painter.core import jxl
-from ai_mod_painter.core.compress import INFO_FILE, read_compressed
+from ai_mod_painter.core.compress import (
+    INFO_FILE,
+    read_compressed,
+    read_small_depth,
+    small_depth_pixels,
+)
 from ai_mod_painter.core.custom_keypoints import CustomKeypoints
+from ai_mod_painter.core.depth import DEFAULT_STRIDE, every
 from ai_mod_painter.core.export_index import ExportIndex, folder_entry
 from ai_mod_painter.core.export_viewer import (
     animation_data,
@@ -78,6 +85,7 @@ from ai_mod_painter.core.frame_pictures import (
     missing_in,
     pack,
     pixels_of,
+    whole_depth,
 )
 from ai_mod_painter.core.image_cache import file_size
 from ai_mod_painter.core.keypoint_sets import KeypointSet
@@ -108,7 +116,7 @@ from ai_mod_painter.core.tags import read_tags
 DATA_DIR = "data"
 MODELS_DIR = "aircraft"
 PHOTO_FILE = "render-photo.jxl"
-DEPTH_FILE = "render.z.jxl"
+DEPTH_FILE = "z.jxl"
 MASK_FILE = "mask.jxl"
 SCENE_COPY = "scene.json"
 POINTS_FILE = "keypoints2d.json"
@@ -272,14 +280,18 @@ class Exported:
     """How many columns and rows its photo lacked."""
 
 
-def export_animation(animation: Path, target: Path, library: KeypointLibrary) -> Exported:
+def export_animation(
+    animation: Path, target: Path, library: KeypointLibrary, stride: int = DEFAULT_STRIDE
+) -> Exported:
     """Write the folder of one animation, in place of an older one.
+
+    Its depth image gets every ``stride``-th pixel.
 
     Raises ``ExportError`` when something is missing and ``OSError`` when a file cannot be written;
     an older folder stays then.
     """
     try:
-        files, exported, seen, moving = _content_of(animation, library)
+        files, exported, seen, moving = _content_of(animation, library, stride)
     except PictureError as error:
         raise ExportError(str(error)) from None
     _put_folder(target / DATA_DIR, animation.name, files)
@@ -346,7 +358,7 @@ def _rename(path: Path, to: Path) -> None:
 
 
 def _content_of(
-    animation: Path, library: KeypointLibrary
+    animation: Path, library: KeypointLibrary, stride: int
 ) -> tuple[dict[str, bytes], Exported, dict, dict]:
     """Everything the folder of an animation gets, by the names of the files, what it is, and what
     the viewer needs of its photo and of all its frames."""
@@ -383,7 +395,8 @@ def _content_of(
         if folder == frame.path:
             frame_points, facts = points[-1], scene_facts(scenes[-1], frame_scene, library)
     # Last, as they take the longest.
-    images = _compressed_images(frame, size) or _made_images(frame, size, library)
+    images = _compressed_images(frame, size, stride)
+    images = images or _made_images(frame, size, library, stride)
     entry = folder_entry(
         f"./{DATA_DIR}/{animation.name}",
         animation.name,
@@ -422,7 +435,7 @@ class _Images:
     """Where the aircraft are seen in the mask."""
 
 
-def _compressed_images(frame: Frame, size: tuple[int, int]) -> _Images | None:
+def _compressed_images(frame: Frame, size: tuple[int, int], stride: int) -> _Images | None:
     """Those Compress made; ``None`` for a frame with PNG images."""
     compressed = read_compressed(frame.path)
     if compressed is None:
@@ -434,18 +447,25 @@ def _compressed_images(frame: Frame, size: tuple[int, int]) -> _Images | None:
         raise ExportError(
             f"the compressed images in {frame.name} do not have the size of the scene"
         )
-    photo, depth, mask = (path.read_bytes() for path in paths)
+    photo, mask = (
+        (frame.path / name).read_bytes() for name in (COMPRESSED[PHOTO_LAYER], MASK_LAYER)
+    )
+    depth = read_small_depth(frame.path, stride)
+    if depth is None:
+        depth = pack(small_depth_pixels(frame.path, stride), DEPTH_QUALITY)
     return _Images(photo, depth, mask, compressed.missing, compressed.rectangles)
 
 
-def _made_images(frame: Frame, size: tuple[int, int], library: KeypointLibrary) -> _Images:
+def _made_images(
+    frame: Frame, size: tuple[int, int], library: KeypointLibrary, stride: int
+) -> _Images:
     if DEPTH_LAYER not in frame.files:
         raise ExportError(f"no {DEPTH_LAYER} in {frame.name}")
     depth, photo = (pixels_of(frame.files[layer]) for layer in (DEPTH_LAYER, PHOTO_LAYER))
     mask = mask_of(frame, library)
     return _Images(
         pack(filled_up(photo, size, PHOTO_LAYER), PHOTO_QUALITY),
-        pack(filled_up(depth, size, DEPTH_LAYER), DEPTH_QUALITY),
+        pack(every(whole_depth(depth, size), stride), DEPTH_QUALITY),
         pack(mask_pixels(mask, size), MASK_QUALITY),
         missing_in(photo, size),
         mask.rectangles(QSize(*size)),
@@ -540,14 +560,14 @@ def _start_worker(models_dir: Path, custom: CustomKeypoints) -> None:
     _library.custom = custom
 
 
-def _export_in_worker(animation: Path, target: Path) -> _Outcome:
+def _export_in_worker(animation: Path, target: Path, stride: int) -> _Outcome:
     assert _library is not None
-    return _export(animation, target, _library)
+    return _export(animation, target, _library, stride)
 
 
-def _export(animation: Path, target: Path, library: KeypointLibrary) -> _Outcome:
+def _export(animation: Path, target: Path, library: KeypointLibrary, stride: int) -> _Outcome:
     try:
-        exported = export_animation(animation, target, library)
+        exported = export_animation(animation, target, library, stride)
     except ExportError as error:
         return _Outcome(str(error))
     except OSError as error:
@@ -567,6 +587,7 @@ def export_animations(
     is_cancelled: IsCancelled = lambda: False,
     title: str = "",
     workers: int | None = None,
+    stride: int = DEFAULT_STRIDE,
 ) -> Summary:
     """Export the animations and the models they use, and add an entry to the log.
 
@@ -636,19 +657,24 @@ def export_animations(
             for number, animation in enumerate(animations):
                 if must_stop():
                     break
-                add(number, _export(animation, target, library))
+                add(number, _export(animation, target, library, stride))
         else:
-            work, start_args = partial(_export_in_worker, target=target), (models_dir, custom)
+            work = partial(_export_in_worker, target=target, stride=stride)
+            start_args = (models_dir, custom)
             share(animations, work, _start_worker, start_args, workers, add, must_stop)
     except BrokenProcessPool:
         summary.problem = "A process of the export ended unexpectedly"
     finally:
-        summary.stopped = summary.done < len(animations)
+        total = len(animations)
+        summary.stopped = summary.done < total
         summary.skipped = _in_order(skipped, summary.skipped)
         summary.much_filled = _in_order(much_filled, summary.much_filled)
         for name, write in (
             (index.path.name, write_index),
-            (LOG_FILE, lambda: _write_log(target, title, started, summary, len(animations))),
+            (
+                LOG_FILE,
+                lambda: _write_log(target, title, started, summary, total, stride),
+            ),
         ):
             try:
                 write()
@@ -701,13 +727,16 @@ def _export_models(
     return ""
 
 
-def _write_log(target: Path, title: str, started: datetime, summary: Summary, total: int) -> None:
+def _write_log(
+    target: Path, title: str, started: datetime, summary: Summary, total: int, stride: int
+) -> None:
     """Add what an export did to the log in the target folder."""
     state = f"stopped after {summary.done} of {total}" if summary.stopped else f"{total}"
     lines = [
         f"{started.isoformat(timespec='seconds')} Export: {state} animations",
         *([title] if title else []),
         f"{PHOTO_FILE}: {PHOTO_QUALITY}, {DEPTH_FILE}: {DEPTH_QUALITY}, "
+        f"stride {stride}, "
         f"{MASK_FILE}: {MASK_QUALITY}",
         *([summary.problem] if summary.problem else []),
         *([summary.viewer_problem] if summary.viewer_problem else []),

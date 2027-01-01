@@ -41,7 +41,8 @@ const NO_MODELS: ModelNames = { models: {}, spheres: [] };
 
 /** That of an image, when the data of the folder cannot be read. */
 const sizeOf = (images: Record<string, HTMLImageElement>): Point => {
-  const [image] = Object.values(images);
+  // The depth image is smaller than the others.
+  const [image] = Object.values(images).sort((a, b) => b.naturalWidth - a.naturalWidth);
   return [image?.naturalWidth || 1, image?.naturalHeight || 1];
 };
 

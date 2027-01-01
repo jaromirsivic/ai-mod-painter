@@ -26,9 +26,11 @@ from ai_mod_painter.ui.animations_dialog import (
     Check,
     IsCancelled,
     Report,
+    StrideBox,
     condition_row,
     count_text,
     quality_row,
+    stride_row,
 )
 
 
@@ -44,15 +46,16 @@ def describe(summary: Summary) -> str:
 
 
 class ExportDialog(AnimationsDialog):
-    confirmed = Signal(str)
-    """The folder to export to."""
+    confirmed = Signal(str, int)
+    """The folder to export to and the stride of ``z.jxl``."""
 
     def __init__(
         self,
         target: str,
+        stride: int,
         sources: Sequence[Path],
         check: Check,
-        export: Callable[[Sequence[Path], Path, str, Report, IsCancelled], Summary],
+        export: Callable[[Sequence[Path], Path, int, str, Report, IsCancelled], Summary],
         parent: QWidget | None = None,
     ) -> None:
         """``check`` and ``export`` are called on a worker thread.
@@ -65,10 +68,12 @@ class ExportDialog(AnimationsDialog):
         browse = QPushButton("…")
         browse.setAutoDefault(False)
         browse.setFixedWidth(36)
+        self.stride = StrideBox(stride)
         rows = (
             ("Folder", (edit, browse)),
             quality_row("render-photo.png", PHOTO_QUALITY),
             quality_row("render.z.png", DEPTH_QUALITY),
+            stride_row(self.stride),
             quality_row("Mask", MASK_QUALITY),
             condition_row(
                 "Animation must have at least one tag", "Animations without a tag are not exported"
@@ -80,6 +85,7 @@ class ExportDialog(AnimationsDialog):
         """The animations in the target."""
         self._index_problem = ""
         self._title = ""
+        self._chosen_stride = stride
         self.target, self.browse_button = edit, browse
         self.target.textChanged.connect(self._look_again)
         self.browse_button.clicked.connect(self.browse)
@@ -114,11 +120,13 @@ class ExportDialog(AnimationsDialog):
     def _is_confirmed(self, chosen: Sequence[Path]) -> bool:
         first, last = self.first.value(), self.last.value()
         self._title = f"Animations {first} to {last} of the {len(self._animations)} listed"
-        self.confirmed.emit(self.target_text())
+        self._chosen_stride = self.stride.value()
+        self.confirmed.emit(self.target_text(), self._chosen_stride)
         return True
 
     def _work(self, chosen: Sequence[Path], report: Report, is_cancelled: IsCancelled) -> Summary:
-        return self._export(chosen, Path(self.target_text()), self._title, report, is_cancelled)
+        target, stride = Path(self.target_text()), self._chosen_stride
+        return self._export(chosen, target, stride, self._title, report, is_cancelled)
 
     def _describe_progress(self, summary: Summary, total: int) -> str:
         return (

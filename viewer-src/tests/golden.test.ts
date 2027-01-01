@@ -2,6 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 import type { AnimationFrame, FolderData } from "../src/data/dataset";
+import { between, enlarged, rgbaOf, samplesOf } from "../src/data/depth";
 import {
   type Box,
   distanceCm,
@@ -51,6 +52,8 @@ interface Golden {
     views: [Vec3, View][];
     ways: [start: View, end: View, share: number, view: View][];
   };
+  /** Centimetres row after row, -1 for infinity. */
+  depth: { samples: number[][]; size: Point; whole: number[][] }[];
   status: {
     zoom: [number, string][];
     pixel: [number, number, Rgba, string][];
@@ -156,6 +159,20 @@ it("the status bar says the same", () => {
   // As in tests/test_main_window.py of the application.
   expect(distanceCm([0x03, 0x52, 0x81, 0xff])).toBe(217729);
   expect(distanceCm([0xff, 0xff, 0xff, 0x00])).toBeNull();
+});
+
+it("a reduced depth image has the same distances between its samples", () => {
+  for (const { samples, size, whole } of golden.depth) {
+    const [width, height] = [samples[0].length, samples.length];
+    const pixels = samples.flat().flatMap((cm) => rgbaOf(cm < 0 ? Infinity : cm));
+    const image = samplesOf({ width, height, data: pixels } as unknown as ImageData);
+    const drawn = enlarged(image, size);
+    const again = samplesOf({ width: size[0], height: size[1], data: drawn } as ImageData);
+    expect(Array.from(again.cm, (cm) => (cm === Infinity ? -1 : cm))).toEqual(whole.flat());
+    for (const [x, y] of [[0, 0], [5, 7], [size[0] - 1, size[1] - 1]]) {
+      expect(between(image, [x], [y], size)[0]).toBe(again.cm[y * size[0] + x]);
+    }
+  }
 });
 
 it("the camera around a model moves the same", () => {

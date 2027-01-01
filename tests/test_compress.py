@@ -13,7 +13,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QCheckBox, QComboBox, QMessageBox
 
-from ai_mod_painter.core import compress, jxl
+from ai_mod_painter.core import compress, export, jxl
 from ai_mod_painter.core.compress import (
     IMAGES,
     INFO_FILE,
@@ -22,6 +22,7 @@ from ai_mod_painter.core.compress import (
     compress_animation,
     compress_animations,
     read_compressed,
+    read_small_depth,
 )
 from ai_mod_painter.core.custom_weather import CUSTOM_WEATHER_NAME
 from ai_mod_painter.core.depth import distances_m
@@ -49,7 +50,7 @@ from tests.test_export import (  # noqa: F401  (fixtures)
 )
 from tests.test_jxl import boxes
 
-NEW = {*IMAGES, INFO_FILE}
+NEW = {*IMAGES, "z.jxl", INFO_FILE}
 
 
 def files_of(folder):
@@ -70,7 +71,7 @@ def one(root):  # noqa: F811
 # --- one animation -----------------------------------------------------------------------
 
 
-def test_the_png_images_become_four_files(one, library):
+def test_the_png_images_become_five_files(one, library):
     frame = one / "frame20"
     toggle_tag(frame, 3)
     for name in (FRAME_PROMPT_NAME, CUSTOM_WEATHER_NAME):
@@ -89,6 +90,8 @@ def test_the_png_images_become_four_files(one, library):
     assert saved == images - sum(len((frame / name).read_bytes()) for name in NEW)
 
     assert np.array_equal(distances_m(decode(frame / "render.z.jxl")), depth)
+    small = distances_m(decode(frame / "z.jxl"))
+    assert small.shape == (5, 10) and np.array_equal(small, depth[::4, ::4])
     photo = jxl.decode((frame / "render-photo.jxl").read_bytes())
     assert np.abs(photo[..., :3].astype(int) - (200, 100, 50)).max() <= 6
     seen = read_compressed(frame)
@@ -123,6 +126,57 @@ def test_without_images_of_the_aircraft_the_animation_stays(one, library):
     before = files_of(one)
     with pytest.raises(CompressError, match="no images of single aircraft"):
         compress_animation(one, library)
+    assert files_of(one) == before
+
+
+def test_another_stride_changes_only_the_small_depth_image(one, library):
+    frame = one / "frame20"
+    depth = distances_m(decode(frame / "render.z.png"))
+    compress_animation(one, library, stride=2)
+    before = files_of(one)
+    small = frame.relative_to(one) / "z.jxl"
+    assert read_small_depth(frame, 2) == before[small] and read_small_depth(frame, 3) is None
+    assert compress_animation(one, library, stride=2) is None
+
+    for stride, shape in ((3, (7, 14)), (1, (20, 40)), (16, (2, 3))):
+        size = len(files_of(one)[small])
+        assert compress_animation(one, library, stride=stride) == size - (
+            size := (frame / "z.jxl").stat().st_size
+        )
+        made = distances_m(decode(frame / "z.jxl"))
+        assert made.shape == shape and np.array_equal(made, depth[::stride, ::stride])
+    (frame / "z.jxl").unlink()  # compressed before there was one
+    assert compress_animation(one, library, stride=2) == -len(before[small])
+    assert files_of(one) == before
+
+
+def test_a_small_depth_image_that_cannot_be_made_again_stays(one, library, monkeypatch):
+    compress_animation(one, library)
+    before = files_of(one)
+
+    def full(path, data):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(compress, "_write", full)
+    with pytest.raises(OSError):
+        compress_animation(one, library, stride=2)
+    monkeypatch.undo()
+    assert files_of(one) == before
+    (one / "frame20" / "render.z.jxl").write_bytes(
+        before[Path("frame20/render.z.jxl")][:200]  # its size can still be read
+    )
+    with pytest.raises(CompressError, match="render.z.jxl in frame20: not a JPEG XL picture"):
+        compress_animation(one, library, stride=2)
+
+
+def test_a_depth_image_that_is_small_already_is_refused(one, library, target):  # noqa: F811
+    make_image(one / "frame20" / "render.z.png", (10, 5), (0, 1, 2, 255))
+    before = files_of(one)
+    why = "render.z.png is 10 x 5, much smaller than 40 x 20"
+    with pytest.raises(CompressError, match=why):
+        compress_animation(one, library)
+    with pytest.raises(PictureError, match=why):
+        export._made_images(scan_animation(one).frames[0], SIZE, library, 4)
     assert files_of(one) == before
 
 
@@ -253,7 +307,7 @@ def test_a_read_only_image_is_deleted(one, library):
 
 def test_the_metadata_are_the_copyright_and_the_license_only(one, library):
     compress_animation(one, library)
-    for name in IMAGES:
+    for name in (*IMAGES, "z.jxl"):
         found = dict(boxes((one / "frame20" / name).read_bytes()))
         assert list(found) == [b"JXL ", b"ftyp", b"Exif", b"xml ", b"jxlc"]
         assert found[b"Exif"].endswith(b"\0www.pilandrome.com\0")
@@ -333,6 +387,7 @@ def test_a_stop_and_a_full_disk_start_no_more(root, models, tmp_path, monkeypatc
 
 def test_the_export_is_the_same_as_before(root, models, target, tmp_path):  # noqa: F811
     make_image(root / NAMES[1] / "frame20" / "render-photo.png", (30, 20), (1, 2, 3, 255))
+    original = shutil.copytree(root, tmp_path / "original")
     animations = [root / name for name in NAMES[:2]]
     first = export_animations(animations, target, models, workers=1)
     compress_animations(animations, models, tmp_path, workers=1)
@@ -343,9 +398,20 @@ def test_the_export_is_the_same_as_before(root, models, target, tmp_path):  # no
     for name in NAMES[:2]:
         made = content(again / DATA_DIR / name)
         assert made == content(target / DATA_DIR / name)
-        for image in ("render-photo.jxl", "render.z.jxl", "mask.jxl"):
+        for image in ("render-photo.jxl", "z.jxl", "mask.jxl"):
             assert made[image] == (root / name / "frame20" / image).read_bytes()
     assert index_of(target) == index_of(again)
+
+    before = files_of(root)
+    export_animations(animations[:1], again, models, workers=1, stride=3)  # not that of z.jxl
+    shutil.rmtree(target)
+    shutil.copytree(original, root, dirs_exist_ok=True)
+    (root / NAMES[0] / "frame20" / INFO_FILE).unlink()
+    export_animations(animations[:1], target, models, workers=1, stride=3)
+    made = content(again / DATA_DIR / NAMES[0])
+    assert made == content(target / DATA_DIR / NAMES[0])
+    assert jxl.decode(made["z.jxl"]).shape[:2] == (7, 14)
+    assert before[Path(NAMES[0]) / "frame20" / "z.jxl"] != made["z.jxl"]
 
 
 def test_a_compressed_frame_that_is_not_whole_is_not_exported(one, library, target):  # noqa: F811
@@ -401,6 +467,8 @@ def test_the_dialog_shows_what_is_fixed(qtbot, window):
     assert box.isChecked()
     assert (dialog.first.value(), dialog.last.value()) == (1, 5)
     assert dialog.info_label.text().startswith("5 animations to compress. Free space: ")
+    assert dialog.stride.isEnabled() and dialog.stride.value() == 4
+    assert (dialog.stride.minimum(), dialog.stride.maximum()) == (1, 16)
     dialog.close_button.click()
     assert window._compress_dialog is None
 
@@ -422,6 +490,7 @@ def test_the_range_is_compressed_and_shown_at_once(qtbot, window, root, monkeypa
     assert "render.png" in {s.key for s in window.layers.states()}
     dialog = open_dialog(qtbot, window)
     dialog.last.setValue(2)
+    dialog.stride.setValue(2)
     dialog.start_button.click()
     qtbot.waitUntil(lambda: dialog.phase is Phase.DONE, timeout=10000)
     text = dialog.summary.toPlainText()
@@ -436,8 +505,12 @@ def test_the_range_is_compressed_and_shown_at_once(qtbot, window, root, monkeypa
         ("mask.jxl", False, False),
         ("render-photo.jxl", True, False),
         ("render.jxl", True, False),
+        ("z.jxl", False, False),
         ("render.z.jxl", False, False),
     ]
+    assert jxl.read_size(root / NAMES[0] / "frame20" / "z.jxl") == (20, 10)
+    assert window._image.size().toTuple() == SIZE and window.layers.size_warning() is None
+    assert open_dialog(qtbot, window).stride.value() == 2
     assert list((root / NAMES[2]).rglob("*.png"))  # beside the range
 
 
@@ -458,7 +531,7 @@ def test_a_compressed_animation_works_like_before(qtbot, window, one, library):
     window.cache.clear()
     assert look() == before and before[1] == "distance 50.00 m from camera"
     frame = scan_animation(one).frames[0]
-    assert set(frame.files) == set(IMAGES)
+    assert set(frame.files) == {*IMAGES, "z.jxl"}
 
     window.toggle_aircraft_layer()
     assert "the animation is compressed" in window.message_label.text()

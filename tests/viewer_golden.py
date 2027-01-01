@@ -21,6 +21,7 @@ from pathlib import Path
 import numpy as np
 
 from ai_mod_painter.core.custom_keypoints import CustomKeypoints
+from ai_mod_painter.core.depth import _between, every
 from ai_mod_painter.core.export import _points_of
 from ai_mod_painter.core.export_viewer import animation_data, folder_data
 from ai_mod_painter.core.keypoint_polygons import (
@@ -365,6 +366,24 @@ def _cube() -> dict:
     }
 
 
+def _depth() -> list[dict]:
+    """Reduced depth images with slopes, edges, the sky and the largest distance, and the whole ones
+    made of them."""
+    random = np.random.default_rng(38)
+    cases = []
+    for size, stride in (((45, 30), 4), ((41, 27), 2), ((50, 49), 7), ((9, 8), 5)):
+        y, x = np.mgrid[: size[1], : size[0]]
+        cm = 9000 + 31 * x + 17 * y + random.integers(0, 900, x.shape).astype(float)
+        cm[:, size[0] // 2 :] *= 40
+        cm[: size[1] // 4, : size[0] // 3] = np.inf
+        cm[-size[1] // 5 :, -size[0] // 4 :] = 0xFFFFFF
+        samples = every(cm, stride)
+        whole = _between(samples, np.arange(size[0]), np.arange(size[1]), size)
+        as_lists = [np.where(np.isinf(a), -1, a).astype(int).tolist() for a in (samples, whole)]
+        cases.append({"samples": as_lists[0], "size": size, "whole": as_lists[1]})
+    return cases
+
+
 def _status() -> dict:
     """The texts of the status line, each after what it is made of."""
     zooms = [2 ** (i / 4) for i in range(-24, 25)] + [1 / 8, 1 / 16, 0.0999, 0.09996, 0.594]
@@ -411,6 +430,7 @@ def make() -> dict:
         "surface": _surface(),
         "orbit": _orbit(),
         "cube": _cube(),
+        "depth": _depth(),
         "status": _status(),
     }
 

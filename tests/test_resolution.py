@@ -38,6 +38,11 @@ def test_unreadable_images_are_left_out(make_tree):
     assert is_uniform({})
 
 
+def test_layers_can_be_left_out(make_tree):
+    root = make_tree({"a/f0/x.png": {"size": (8, 4)}, "a/f0/Small.png": {"size": (2, 1)}})
+    assert image_sizes(scan_animation(root / "a"), without=("small.png",)) == {(8, 4): 1}
+
+
 def test_jpeg_xl_images_count_too(make_tree):
     root = make_tree({"a/f0/x.png": {"size": (8, 4)}})
     (root / "a" / "f0" / "y.jxl").write_bytes(jxl.encode(np.zeros((4, 9, 3), np.uint8), None))

@@ -274,9 +274,9 @@ it("the page is light or dark, and the browser keeps it", async () => {
 it("reads only the layers that are shown", async () => {
   await open();
   const files = () => mocked.loadImage.mock.calls.map(([, file]) => file).sort();
-  expect(files()).toEqual(["render-photo.jxl", "render.z.jxl"]);
+  expect(files()).toEqual(["render-photo.jxl", "z.jxl"]);
   await press("m");
-  expect(files()).toEqual(["mask.jxl", "render-photo.jxl", "render.z.jxl"]);
+  expect(files()).toEqual(["mask.jxl", "render-photo.jxl", "z.jxl"]);
   await press("m");
   await press("m");
   expect(files()).toHaveLength(3);
@@ -288,13 +288,13 @@ it("the status bar goes with the folder and reads its pixels, the depth also whe
   await open();
   const status = () => document.querySelector("[aria-label=Status]")!.textContent;
   expect(status()).toContain("FOV 77°");
-  await click(button("Hide render.z.jxl"));
+  await click(button("Hide z.jxl"));
   await click(rows()[1]);
   mocked.loadPixels.mockClear();
   expect(status()).toMatch(/^zoom [\d.]+ % \| FOV 85°$/);
   const files = () => mocked.loadPixels.mock.calls.map(([{ path }, file]) => `${path} ${file}`);
   await vi.waitFor(() => expect(files()).toHaveLength(2));
-  expect(files()).toEqual(["./data/f1 render-photo.jxl", "./data/f1 render.z.jxl"]);
+  expect(files()).toEqual(["./data/f1 render-photo.jxl", "./data/f1 z.jxl"]);
   await press("ArrowDown");
   expect(status()).toContain("FOV 94°");
 });

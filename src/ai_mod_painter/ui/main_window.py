@@ -82,6 +82,7 @@ from PySide6.QtCore import (
     QRectF,
     QRunnable,
     QSettings,
+    QSize,
     Qt,
     QThreadPool,
     QTimer,
@@ -131,7 +132,13 @@ from ai_mod_painter.core.compositor import compose, needed_paths, straight_color
 from ai_mod_painter.core.compress import Summary as CompressSummary
 from ai_mod_painter.core.compress import compress_animations
 from ai_mod_painter.core.custom_keypoints import without_custom
-from ai_mod_painter.core.depth import distance_cm, distances_m
+from ai_mod_painter.core.depth import (
+    DEFAULT_STRIDE,
+    distance_cm,
+    distances_m,
+    enlarged,
+    is_reduced,
+)
 from ai_mod_painter.core.export import ModelCheck, check_models, export_animations
 from ai_mod_painter.core.export import Summary as ExportSummary
 from ai_mod_painter.core.focus import refocus
@@ -168,6 +175,7 @@ from ai_mod_painter.core.layer_presets import (
     MASK_LAYER,
     PHOTO_LAYER,
     RENDER_LAYER,
+    SMALL_DEPTH_LAYER,
     CyclePhase,
     cycle_layers,
     cycle_phase,
@@ -175,9 +183,11 @@ from ai_mod_painter.core.layer_presets import (
     image_key,
     image_of,
     is_compressed,
+    is_depth,
     keep_states,
     next_cycle_phase,
     only_layer,
+    pictures_of,
     with_flags_of,
 )
 from ai_mod_painter.core.layer_state import LayerState
@@ -304,7 +314,9 @@ class _Batch:
 def _scan(path: Path) -> tuple[Animation, dict, list[tuple[str, Path]]]:
     """Worker thread: the animation, the sizes of all its images, its frames with scenes."""
     animation = scan_animation(path)
-    return animation, image_sizes(animation), scene_frames(path)
+    # The small depth image is meant to have another size.
+    sizes = image_sizes(animation, without=(SMALL_DEPTH_LAYER,))
+    return animation, sizes, scene_frames(path)
 
 
 def _read_names(text: str) -> frozenset[str]:
@@ -356,7 +368,8 @@ class _Focused(NamedTuple):
     """What a focus job made: the images, and the distances to use again for the next one."""
 
     images: dict[str, QImage]
-    depth_key: int
+    made_of: tuple
+    """The ``cacheKey`` of the depth image and the size of the images."""
     distances: np.ndarray
 
 
@@ -415,8 +428,10 @@ class MainWindow(QMainWindow):
         """The running job is a preview."""
         self._focus_next: bool | None = None
         """Start another job after the running one: a preview (True) or the full quality."""
-        self._focus_distances: tuple[int, np.ndarray] | None = None
-        """The distances computed last, with the ``cacheKey`` of their depth image."""
+        self._focus_distances: tuple[tuple, np.ndarray] | None = None
+        """The distances computed last, with what they were made of (``_Focused``)."""
+        self._enlarged: tuple[tuple, QImage] | None = None
+        """The reduced depth image drawn last in the whole size, with what it was made of."""
         self._focus_pool = QThreadPool(self)
         self._focus_pool.setMaxThreadCount(1)
         self._focus_signals = _TaskSignals(self)
@@ -1081,7 +1096,7 @@ class MainWindow(QMainWindow):
         root, models = sources
         custom, sets = copy.deepcopy(self._keypoint_library.custom), dict(self._saved_keypoints)
 
-        def export_all(animations, target, title, report, is_cancelled) -> ExportSummary:
+        def export_all(animations, target, stride, title, report, is_cancelled) -> ExportSummary:
             return export_animations(
                 animations,
                 target,
@@ -1091,11 +1106,17 @@ class MainWindow(QMainWindow):
                 report,
                 is_cancelled,
                 f"{title} in {root}",
+                stride=stride,
             )
 
+        def keep(folder: str, stride: int) -> None:
+            self._settings.setValue("export_folder", folder)
+            self._settings.setValue("depth_stride", stride)
+
         target = self._settings.value("export_folder", "", type=str)
-        dialog = ExportDialog(target, (root, models), self._model_check(models), export_all, self)
-        dialog.confirmed.connect(lambda folder: self._settings.setValue("export_folder", folder))
+        check = self._model_check(models)
+        dialog = ExportDialog(target, self._stride(), sources, check, export_all, self)
+        dialog.confirmed.connect(keep)
         dialog.finished.connect(self._on_export_closed)
         self._export_dialog = dialog
         self._show_listed()
@@ -1109,15 +1130,23 @@ class MainWindow(QMainWindow):
             return
         root, models = sources
 
-        def compress_all(animations, report, is_cancelled) -> CompressSummary:
-            return compress_animations(animations, models, self._queue_dir, report, is_cancelled)
+        def compress_all(animations, stride, report, is_cancelled) -> CompressSummary:
+            return compress_animations(
+                animations, models, self._queue_dir, report, is_cancelled, stride=stride
+            )
 
-        dialog = CompressDialog(root, self._model_check(models), compress_all, self)
+        check = self._model_check(models)
+        dialog = CompressDialog(root, self._stride(), check, compress_all, self)
+        dialog.confirmed.connect(lambda stride: self._settings.setValue("depth_stride", stride))
         dialog.ended.connect(self._on_compressed)
         dialog.finished.connect(self._on_compress_closed)
         self._compress_dialog = dialog
         self._show_listed()
         dialog.open()
+
+    def _stride(self) -> int:
+        """That of ``z.jxl``, the same for both: then Export can copy what Compress made."""
+        return self._settings.value("depth_stride", DEFAULT_STRIDE, type=int)
 
     def _sources_for(self, what: str) -> tuple[Path, Path] | None:
         """The folders with the animations and the models, or say which one is missing."""
@@ -1772,9 +1801,9 @@ class MainWindow(QMainWindow):
         if any(not self.cache.is_ready(path) for path in wanted):
             return
 
+        layer_image, layer_size = self._layer_sources(frame)
         images = {
-            key: compose(frame, stack, self.cache.get, self.cache.size_of)
-            for key, stack in stacks.items()
+            key: compose(frame, stack, layer_image, layer_size) for key, stack in stacks.items()
         }
         self._composed = {key: image for key, image in images.items() if image is not None}
         self._update_mask(frame)
@@ -1786,6 +1815,36 @@ class MainWindow(QMainWindow):
             self._set_note("focus", f"Focus: cannot read {depth.name}")
             return
         self._show_frame(self._composed)
+
+    def _layer_sources(
+        self, frame: Frame
+    ) -> tuple[Callable[[Path], QImage | None], Callable[[Path], QSize]]:
+        """What ``compose`` draws of a frame: the images of the cache and their sizes, but a reduced
+        depth image as if it were whole. The size of the canvas may come from it."""
+        sizes = (self.cache.size_of(path) for path in pictures_of(frame))
+        whole = next((size for size in sizes if size.isValid() and not size.isEmpty()), None)
+        reduced = {
+            path
+            for key, path in frame.files.items()
+            if whole is not None
+            and is_depth(key)
+            and (size := self.cache.size_of(path)).isValid()
+            and is_reduced(size.toTuple(), whole.toTuple())
+        }
+
+        def layer_image(path: Path) -> QImage | None:
+            image = self.cache.get(path)
+            if path not in reduced or image is None:
+                return image
+            made_of = image.cacheKey(), whole.toTuple()
+            if self._enlarged is None or self._enlarged[0] != made_of:
+                self._enlarged = made_of, enlarged(image, whole.toTuple())
+            return self._enlarged[1]
+
+        def layer_size(path: Path) -> QSize:
+            return whole if path in reduced else self.cache.size_of(path)
+
+        return layer_image, layer_size
 
     @staticmethod
     def _paths_of(frame: Frame, stacks: dict[str, list[LayerState]]) -> list[Path]:
@@ -1895,13 +1954,14 @@ class MainWindow(QMainWindow):
         if depth is None:  # dropped from the cache meanwhile: load it again
             self._on_layers_changed()
             return
-        key = depth.cacheKey()
+        size = next(iter(composed.values())).size().toTuple()
+        key = depth.cacheKey(), size
         known = self._focus_distances
         distances = known[1] if known is not None and known[0] == key else None
         focus, spread = self.master.focus_values()
 
         def job() -> _Focused:
-            metres = distances if distances is not None else distances_m(depth)
+            metres = distances if distances is not None else distances_m(depth, size)
             images = {
                 layer: refocus(image, metres, focus, spread, preview)
                 for layer, image in composed.items()
@@ -1923,7 +1983,7 @@ class MainWindow(QMainWindow):
             else:
                 self._show_frame(images)
             if result is not None:
-                self._focus_distances = (result.depth_key, result.distances)
+                self._focus_distances = (result.made_of, result.distances)
             self._set_note("focus", f"Focus: {error}" if error is not None else "")
             if waiting is None and error is None and self._focus_preview:
                 if not self.master.is_focus_dragged():
@@ -2530,18 +2590,13 @@ class MainWindow(QMainWindow):
         return image_of(self._animation.frames[self._shown_index], DEPTH_LAYER)
 
     def _distance_at(self, x: int, y: int) -> str:
-        """``distance 2177.29 m from camera`` at a point of the shown image, or ``""``.
-
-        The depth image is scaled to the shown image when the sizes differ.
-        """
+        """``distance 2177.29 m from camera`` at a point of the shown image, or ``""``."""
         path = self._depth_path()
         depth = self.cache.get(path) if path is not None else None
         image = self._image
         if depth is None or depth.isNull() or image is None:
             return ""
-        dx = min(x * depth.width() // image.width(), depth.width() - 1)
-        dy = min(y * depth.height() // image.height(), depth.height() - 1)
-        return format_pixel_distance(distance_cm(depth, dx, dy))
+        return format_pixel_distance(distance_cm(depth, x, y, image.size().toTuple()))
 
     def _set_note(self, about: str, note: str) -> None:
         """Show a note next to those about other things, or take an earlier one away.

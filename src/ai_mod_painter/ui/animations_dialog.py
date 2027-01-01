@@ -7,7 +7,7 @@ by an animation in the range. Until it is pressed nothing is written.
 
 The work runs on the worker thread too, which shares it among processes. Stop, Esc and closing the
 dialog finish the animations being worked on and start no more. How the images are packed is shown,
-but cannot be changed.
+but cannot be changed; only the stride of ``z.jxl`` can.
 """
 
 from __future__ import annotations
@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ai_mod_painter.core.depth import MAX_STRIDE
 from ai_mod_painter.core.export import ModelCheck
 from ai_mod_painter.core.frame_pictures import Quality
 
@@ -82,6 +83,26 @@ def quality_row(title: str, quality: Quality) -> Row:
         widget.setMinimumWidth(90)
         widget.setEnabled(False)
     return title, (kind, percent)
+
+
+class StrideBox(QSpinBox):
+    """Every how many pixels ``z.jxl`` has one of the depth image."""
+
+    def __init__(self, stride: int) -> None:
+        super().__init__()
+        self.setRange(1, MAX_STRIDE)
+        self.setValue(stride)
+        self.setAlignment(Qt.AlignmentFlag.AlignRight)
+        self.setMinimumWidth(90)
+        self.setToolTip(
+            "Every n-th pixel of every n-th row is stored, 1 stores all of them. "
+            "The distances between them are computed when the image is read."
+        )
+
+
+def stride_row(box: StrideBox) -> Row:
+    """To be changed, unlike how the images are packed."""
+    return "z.jxl, every n-th pixel", (box,)
 
 
 def condition_row(text: str, tip: str) -> Row:

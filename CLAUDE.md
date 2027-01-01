@@ -14,7 +14,7 @@ the shape root -> animation folders -> frame folders -> image files (PNG/JPG/JXL
 file is ignored. See `src/ai_mod_painter/core/library.py`.
 
 Rules that depend on image names (`render_scene.png`, `render.png`, `render-photo.png`,
-`aircraft`, `aircraft-<number>`, `.z.png`, and `mask.jxl`, `render-photo.jxl`, `render.jxl`, `render.z.jxl` of a compressed frame) live only in `core/layer_presets.py` and `core/prompt_queue.py`. The
+`aircraft`, `aircraft-<number>`, `.z.png`, and `mask.jxl`, `render-photo.jxl`, `render.jxl`, `render.z.jxl`, `z.jxl` of a compressed frame) live only in `core/layer_presets.py` and `core/prompt_queue.py`. The
 airport code in an animation folder's name (`EGLL`, `FACT`, `GCRR`, `LKPR`, `LOWI`, `LSZH`,
 `OMDB`), which picks the prompt folder and the hemisphere of the seasons, the airport and flight type the filter reads from that name, and the season, rain and snow words in prompt names (and the snow depths of those prompts) live only in
 `core/prompt_queue.py`, and so does the name `prompt.md` of the copy in the frame folder.
@@ -52,4 +52,5 @@ npm run build
 `html/manifest.json` and `html/LICENSE.txt` are written by hand; the build leaves them as they are.
 
 A change of the keypoint computations in `core` or in `viewer-src/src/geometry` belongs to both, see
-`tests/viewer_golden.py`.
+`tests/viewer_golden.py`. So does one of the distances between the pixels of a reduced depth image, in
+`core/depth.py` and `viewer-src/src/data/depth.ts`.

@@ -1,4 +1,4 @@
-"""Compress: turns the PNG images of animations into four JPEG XL files and deletes the PNG images.
+"""Compress: turns the PNG images of animations into five JPEG XL files and deletes the PNG images.
 
 Every frame folder with images gets exactly these; the names of the images are in
 ``layer_presets.py``, that of the last file only here::
@@ -6,8 +6,9 @@ Every frame folder with images gets exactly these; the names of the images are i
     render-photo.jxl    the photo, lossy
     render.jxl          the render, lossy
     render.z.jxl        the depth image, see ``depth.py``
+    z.jxl               the same with every n-th pixel only, for the export
     mask.jxl            the aircraft mask as M shows it, with its alpha
-    compressed.json     where each aircraft is seen in the mask, and that the four are complete
+    compressed.json     where each aircraft is seen in the mask, and that all are complete
 
 The PNG images are gone for good afterwards, so nothing is deleted before the new files of the
 whole animation are written, read again and compared with the pixels they were made of. An
@@ -16,7 +17,8 @@ still waits for its ``render.png``.
 
 A frame with ``compressed.json`` is done, whatever PNG images it still has: an interrupted run
 is taken up again by deleting those, unless one is newer. Without it the frame is made anew, from
-the PNG images, of which none is gone then.
+the PNG images, of which none is gone then. ``z.jxl`` is the exception: when a done frame lacks it,
+or has it with another stride, it is made of ``render.z.jxl``.
 
 The pictures are those of the export (``frame_pictures.py``), which copies them. Nothing here needs
 a window.
@@ -39,6 +41,7 @@ from PySide6.QtCore import QSize
 
 from ai_mod_painter.core import jxl
 from ai_mod_painter.core.aircraft_mask import PALETTE
+from ai_mod_painter.core.depth import DEFAULT_STRIDE, every, reduced_size
 from ai_mod_painter.core.frame_mask import FrameMask
 from ai_mod_painter.core.frame_pictures import (
     DEPTH_QUALITY,
@@ -53,6 +56,7 @@ from ai_mod_painter.core.frame_pictures import (
     missing_in,
     pack,
     pixels_of,
+    whole_depth,
 )
 from ai_mod_painter.core.keypoints import SCENE_FILE, KeypointError, KeypointLibrary, read_scene
 from ai_mod_painter.core.layer_presets import (
@@ -61,6 +65,7 @@ from ai_mod_painter.core.layer_presets import (
     MASK_LAYER,
     PHOTO_LAYER,
     RENDER_LAYER,
+    SMALL_DEPTH_LAYER,
     image_of,
 )
 from ai_mod_painter.core.library import Frame, scan_animation
@@ -71,6 +76,9 @@ from ai_mod_painter.core.review import queued_files
 INFO_FILE = "compressed.json"
 VERSION = 1
 IMAGES = (*COMPRESSED.values(), MASK_LAYER)
+"""What a compressed frame must have."""
+NEW_FILES = (SMALL_DEPTH_LAYER, *IMAGES, INFO_FILE)
+"""In the order they get their names: the last one says that all are there."""
 DELETED_EXTENSION = ".png"
 PART = ".part"
 """Behind the name of a file until it is complete; the application shows no such file."""
@@ -123,6 +131,23 @@ def read_compressed(folder: Path) -> CompressedFrame | None:
     return CompressedFrame((columns, rows), rectangles)
 
 
+def read_small_depth(folder: Path, stride: int) -> bytes | None:
+    """The content of ``z.jxl`` of a compressed frame; ``None`` unless it has this ``stride``."""
+    path, size = folder / SMALL_DEPTH_LAYER, jxl.read_size(folder / COMPRESSED[DEPTH_LAYER])
+    if size is None or jxl.read_size(path) != reduced_size(size, stride):
+        return None
+    return path.read_bytes()
+
+
+def small_depth_pixels(folder: Path, stride: int) -> np.ndarray:
+    """What belongs into ``z.jxl`` of a compressed frame. Raises ``PictureError``."""
+    name = COMPRESSED[DEPTH_LAYER]
+    try:
+        return every(jxl.decode((folder / name).read_bytes()), stride)
+    except ValueError as error:
+        raise PictureError(f"{name} in {folder.name}: {error}") from None
+
+
 def _info(mask: FrameMask, size: tuple[int, int], missing: tuple[int, int]) -> bytes:
     seen = mask.rectangles(QSize(*size))
     aircraft = [
@@ -137,10 +162,14 @@ def _info(mask: FrameMask, size: tuple[int, int], missing: tuple[int, int]) -> b
 
 
 def compress_animation(
-    animation: Path, library: KeypointLibrary, waiting: frozenset[str] = frozenset()
+    animation: Path,
+    library: KeypointLibrary,
+    waiting: frozenset[str] = frozenset(),
+    stride: int = DEFAULT_STRIDE,
 ) -> int | None:
     """Compress an animation. Returns the bytes it saved, or ``None`` when it was compressed.
 
+    ``z.jxl`` gets every ``stride``-th pixel.
     ``waiting`` are the queue files whose prompts are not processed yet. Raises ``CompressError``
     when something is missing and ``OSError`` when a file cannot be written; every PNG image is
     still there then.
@@ -152,7 +181,8 @@ def compress_animation(
     if not frames:
         raise CompressError("no images")
     todo = [frame for frame in frames if read_compressed(frame.path) is None]
-    if not todo and not any(_images_to_delete(frame.path) for frame in frames):
+    small = [f for f in frames if f not in todo and read_small_depth(f.path, stride) is None]
+    if not todo and not small and not any(_images_to_delete(frame.path) for frame in frames):
         return None
     _check(frames, todo)
     if waiting.intersection(queued_files(animation)):
@@ -163,12 +193,16 @@ def compress_animation(
     infos: dict[Path, bytes] = {}
     try:
         for frame in todo:
-            infos[frame.path] = _make(frame, library)
+            infos[frame.path] = _make(frame, library, stride)
+        for frame in small:
+            pixels = small_depth_pixels(frame.path, stride)
+            _write_part(frame, SMALL_DEPTH_LAYER, pixels, DEPTH_QUALITY)
         added = sum(_put_in_place(folder, info) for folder, info in infos.items())
+        added += sum(_replace_small_depth(frame.path) for frame in small)
     except (PictureError, KeypointError) as error:
         raise CompressError(str(error)) from None
     finally:
-        for frame in todo:
+        for frame in (*todo, *small):
             _clean_up(frame.path)
     return sum(_delete_images(frame.path) for frame in frames) - added
 
@@ -199,7 +233,7 @@ def _check_age(folder: Path) -> None:
             raise CompressError(f"{path.name} in {folder.name} is newer than the compressed images")
 
 
-def _make(frame: Frame, library: KeypointLibrary) -> bytes:
+def _make(frame: Frame, library: KeypointLibrary, stride: int) -> bytes:
     """Write the new images of a frame beside the old ones, with ``PART`` behind their names.
 
     Returns the content of ``INFO_FILE``.
@@ -207,7 +241,9 @@ def _make(frame: Frame, library: KeypointLibrary) -> bytes:
     depth = pixels_of(frame.files[DEPTH_LAYER])
     scene = read_scene(frame.path)
     size = (scene.image_size if scene is not None else None) or (depth.shape[1], depth.shape[0])
-    _write_part(frame, DEPTH_LAYER, filled_up(depth, size, DEPTH_LAYER), DEPTH_QUALITY)
+    depth = whole_depth(depth, size)
+    _write_part(frame, DEPTH_LAYER, depth, DEPTH_QUALITY)
+    _write_part(frame, SMALL_DEPTH_LAYER, every(depth, stride), DEPTH_QUALITY)
     photo = pixels_of(frame.files[PHOTO_LAYER])
     missing = missing_in(photo, size)
     _write_part(frame, PHOTO_LAYER, filled_up(photo, size, PHOTO_LAYER), PHOTO_QUALITY)
@@ -259,10 +295,8 @@ def _put_in_place(folder: Path, info: bytes) -> int:
     _write(folder / f"{INFO_FILE}{PART}", info)
     placed: list[Path] = []
     try:
-        for name in (*IMAGES, INFO_FILE):
-            part, final = folder / f"{name}{PART}", folder / name
-            _try_again(lambda part=part, final=final: os.replace(part, final))
-            placed.append(final)
+        for name in NEW_FILES:
+            placed.append(_give_name(folder, name))
     except OSError:
         for path in placed:
             path.unlink(missing_ok=True)
@@ -270,8 +304,21 @@ def _put_in_place(folder: Path, info: bytes) -> int:
     return sum(path.stat().st_size for path in placed)
 
 
+def _replace_small_depth(folder: Path) -> int:
+    """Put a new ``z.jxl`` in place of an older one. Returns how many bytes more that are."""
+    path = folder / SMALL_DEPTH_LAYER
+    before = path.stat().st_size if path.is_file() else 0
+    return _give_name(folder, SMALL_DEPTH_LAYER).stat().st_size - before
+
+
+def _give_name(folder: Path, name: str) -> Path:
+    part, final = folder / f"{name}{PART}", folder / name
+    _try_again(lambda: os.replace(part, final))
+    return final
+
+
 def _clean_up(folder: Path) -> None:
-    for name in (*IMAGES, INFO_FILE):
+    for name in NEW_FILES:
         try:
             (folder / f"{name}{PART}").unlink(missing_ok=True)
         except OSError:
@@ -360,21 +407,24 @@ class _Outcome:
 _library: KeypointLibrary | None = None
 """Of a worker process, so that every model is read once."""
 _waiting: frozenset[str] = frozenset()
+_stride = DEFAULT_STRIDE
 
 
-def _start_worker(models_dir: Path, waiting: frozenset[str]) -> None:
-    global _library, _waiting
-    _library, _waiting = KeypointLibrary(models_dir), waiting
+def _start_worker(models_dir: Path, waiting: frozenset[str], stride: int) -> None:
+    global _library, _waiting, _stride
+    _library, _waiting, _stride = KeypointLibrary(models_dir), waiting, stride
 
 
 def _compress_in_worker(animation: Path) -> _Outcome:
     assert _library is not None
-    return _compress(animation, _library, _waiting)
+    return _compress(animation, _library, _waiting, _stride)
 
 
-def _compress(animation: Path, library: KeypointLibrary, waiting: frozenset[str]) -> _Outcome:
+def _compress(
+    animation: Path, library: KeypointLibrary, waiting: frozenset[str], stride: int
+) -> _Outcome:
     try:
-        return _Outcome(compress_animation(animation, library, waiting))
+        return _Outcome(compress_animation(animation, library, waiting, stride))
     except CompressError as error:
         return _Outcome(why=str(error), has_no_photo=isinstance(error, NoPhotoError))
     except OSError as error:
@@ -391,6 +441,7 @@ def compress_animations(
     report: Callable[[Summary], None] = lambda _summary: None,
     is_cancelled: IsCancelled = lambda: False,
     workers: int | None = None,
+    stride: int = DEFAULT_STRIDE,
 ) -> Summary:
     """Compress the animations in several processes; ``queue_dir`` is where the prompts wait.
 
@@ -430,9 +481,9 @@ def compress_animations(
             for number, animation in enumerate(animations):
                 if must_stop():
                     break
-                add(number, _compress(animation, library, waiting))
+                add(number, _compress(animation, library, waiting, stride))
         else:
-            start_args = (models_dir, waiting)
+            start_args = (models_dir, waiting, stride)
             share(
                 animations, _compress_in_worker, _start_worker, start_args, workers, add, must_stop
             )

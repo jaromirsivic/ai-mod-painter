@@ -48,7 +48,7 @@ from tests.scenes import flight_scene, write_jet
 
 FILES = {
     "render-photo.jxl",
-    "render.z.jxl",
+    "z.jxl",
     "mask.jxl",
     "scene.json",
     "keypoints2d.json",
@@ -186,7 +186,7 @@ def test_the_folder_of_an_animation(root, models, target):
     assert {p.name for p in data_of(target).iterdir()} == {NAMES[0]}
     assert sorted(root.rglob("*")) == before
 
-    assert np.array_equal(decoded(folder, "render.z.jxl"), pixels_of(source / "render.z.png"))
+    assert np.array_equal(decoded(folder, "z.jxl"), pixels_of(source / "render.z.png")[::4, ::4])
     photo = decoded(folder, "render-photo.jxl")
     assert photo.shape[:2] == SIZE[::-1]
     assert np.abs(photo[..., :3].astype(int) - (200, 100, 50)).max() <= 6
@@ -351,12 +351,12 @@ def test_smaller_images_are_filled_up_and_larger_ones_refused(root, models, targ
     pixels[..., 3] = 255
     data = pixels.tobytes()
     QImage(data, 37, 18, 37 * 4, QImage.Format.Format_RGBA8888).save(str(frame / "render.z.png"))
-    exported = export_animation(root / NAMES[0], target, KeypointLibrary(models))
+    exported = export_animation(root / NAMES[0], target, KeypointLibrary(models), stride=1)
     folder = data_of(target) / NAMES[0]
     assert exported.missing == (1, 0)
-    for name in ("render-photo.jxl", "render.z.jxl", "mask.jxl"):
+    for name in ("render-photo.jxl", "z.jxl", "mask.jxl"):
         assert decoded(folder, name).shape[:2] == SIZE[::-1]
-    depth = decoded(folder, "render.z.jxl")
+    depth = decoded(folder, "z.jxl")
     assert np.array_equal(depth[:18, :37], pixels)
     assert (depth[:, 37:] == depth[:, 36:37]).all() and (depth[18:] == depth[17]).all()
     assert read(folder, "keypoints2d.json")["image_size"] == list(SIZE)
@@ -610,7 +610,7 @@ def test_the_log_gets_an_entry_with_every_export(root, models, target):
     lines = first.split("\n")
     assert lines[0].endswith("Export: 3 animations") and lines[1] == "Animations 1 to 3"
     assert lines[2:] == [
-        "render-photo.jxl: lossy 90 %, render.z.jxl: lossless, mask.jxl: lossless",
+        "render-photo.jxl: lossy 90 %, z.jxl: lossless, stride 4, mask.jxl: lossless",
         "Exported: 2",
         "Not exported: 1",
         f"  {NAMES[1]}: no render-photo.png",
@@ -721,6 +721,8 @@ def test_the_dialog_exports_the_range_and_remembers_the_folder(qtbot, window, ta
     assert dialog.start_button.isEnabled() and dialog.problem_label.isHidden()
     dialog.first.setValue(2)
     dialog.last.setValue(3)
+    assert dialog.stride.value() == 4
+    dialog.stride.setValue(5)
     assert dialog.info_label.text().startswith("2 animations to export, 1 of the folders exist")
     dialog.start_button.click()
     qtbot.waitUntil(lambda: dialog.phase is Phase.DONE, timeout=10000)
@@ -729,11 +731,13 @@ def test_the_dialog_exports_the_range_and_remembers_the_folder(qtbot, window, ta
     assert dialog.summary.toPlainText() == "Exported: 2\nNot exported: 0"
     log = (target / LOG_FILE).read_text(encoding="utf-8")
     assert "Animations 2 to 3 of the 5 listed in " in log
+    assert "z.jxl: lossless, stride 5, mask.jxl: lossless" in log
+    assert decoded(data_of(target) / NAMES[1], "z.jxl").shape[:2] == (4, 8)
     dialog.close_button.click()
     assert window._export_dialog is None
 
     again = open_dialog(qtbot, window)
-    assert again.target.text() == str(target)
+    assert again.target.text() == str(target) and again.stride.value() == 5
     assert (again.first.value(), again.last.value()) == (1, 5)
     again.close_button.click()
     assert window._export_dialog is None
@@ -822,7 +826,7 @@ def test_esc_while_checking_closes_the_dialog(qtbot, window, monkeypatch):
 
 
 def test_stop_ends_the_export_and_a_failure_is_shown(qtbot, window, target, monkeypatch):
-    def slow(animations, target, models, custom, sets, report, is_cancelled, title):
+    def slow(animations, target, models, custom, sets, report, is_cancelled, title, stride):
         while not is_cancelled():
             time.sleep(0.01)
         return export.Summary(done=1, exported=1, stopped=True)
@@ -837,7 +841,7 @@ def test_stop_ends_the_export_and_a_failure_is_shown(qtbot, window, target, monk
     assert dialog.count_label.text().startswith("Stopped: 1 of 5 animations.")
     dialog.close_button.click()
 
-    def fail(*_args):
+    def fail(*_args, **_more):
         raise OSError("no such drive")
 
     monkeypatch.setattr("ai_mod_painter.ui.main_window.export_animations", fail)
@@ -886,6 +890,7 @@ def test_how_the_images_are_packed_is_shown_and_cannot_be_changed(qtbot, window)
     kinds = [box for box in dialog.findChildren(QComboBox)]
     assert [box.currentText() for box in kinds] == ["Lossy", "Lossless", "Lossless"]
     assert not any(box.isEnabled() for box in kinds)
-    percents = [b for b in dialog.findChildren(QSpinBox) if b not in (dialog.first, dialog.last)]
+    free = (dialog.first, dialog.last, dialog.stride)
+    percents = [b for b in dialog.findChildren(QSpinBox) if b not in free]
     assert [(b.text(), b.isEnabled()) for b in percents] == [("90 %", False)] * 3
     dialog.close_button.click()

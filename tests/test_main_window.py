@@ -8,15 +8,18 @@ import time
 from dataclasses import replace
 from pathlib import Path
 
+import numpy as np
 import pytest
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QSettings, Qt
 from PySide6.QtGui import QAction, QColor, QKeyEvent, QMouseEvent
 from PySide6.QtWidgets import QApplication, QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox
 
-from ai_mod_painter.core import frame_mask
+from ai_mod_painter.core import frame_mask, jxl
 from ai_mod_painter.core.aircraft_mask import PALETTE
 from ai_mod_painter.core.custom_weather import CUSTOM_WEATHER_NAME
+from ai_mod_painter.core.depth import distances_m
 from ai_mod_painter.core.focus import INFINITY_STEP
+from ai_mod_painter.core.image_cache import decode
 from ai_mod_painter.core.keypoint_polygons import KeypointPolygon, TicTac
 from ai_mod_painter.core.keypoint_sets import KeypointSet
 from ai_mod_painter.core.keypoints import Box, Dot
@@ -430,10 +433,50 @@ def test_a_smaller_render_z_png_is_scaled_to_the_image(qtbot, window, make_tree)
     )
     open_first(qtbot, window, root)
     qtbot.waitUntil(lambda: window.animation.frames[0].files["render.z.png"] in window.cache)
-    hover(window, 5, 2)
+    hover(window, 4, 2)
     assert window.pixel_label.text().endswith(" | distance 2177.29 m from camera")
     hover(window, 7, 3)
     assert window.pixel_label.text().endswith(" | distance ∞ from camera")
+
+
+@pytest.mark.parametrize("picture", ["render-photo.png", "render.png"])
+def test_a_reduced_depth_image_counts_as_one_of_the_whole_size(
+    qtbot, window, make_tree, monkeypatch, picture
+):
+    """It is the lowest layer, which gives the size of the canvas."""
+    frame = f"anim/frame0/{picture}"
+    root = make_tree({frame: {"size": (16, 8), "color": BLUE}})
+    folder = (root / frame).parent
+    cm = np.array([[10000, 10000, 11000, 12000]] * 2)
+    small = np.dstack([cm >> 16, cm >> 8 & 255, cm & 255]).astype(np.uint8)
+    (folder / "z.jxl").write_bytes(jxl.encode(small, None))
+    whole = distances_m(decode(folder / "z.jxl"), (16, 8))
+    used = []
+
+    def refocus(image, distances, *_args):
+        used.append(distances)
+        return image
+
+    monkeypatch.setattr(main_window, "refocus", refocus)
+    open_first(qtbot, window, root)
+    qtbot.waitUntil(lambda: folder / "z.jxl" in window.cache)
+    assert window.image.size().toTuple() == (16, 8) and pixel(window, 15, 7) == BLUE
+    assert window.layers.size_warning() is None
+    for x, distance in ((4, "100.00"), (6, "104.38"), (7, "107.27"), (15, "120.00")):
+        hover(window, x, 5)
+        assert window.pixel_label.text().endswith(f" | distance {distance} m from camera")
+
+    window.master.focus_check.click()
+    focus_done(qtbot, window)
+    assert used and np.array_equal(used[-1], whole)
+    window.master.focus_check.click()
+
+    window.layers.show_states(
+        [replace(s, visible=s.key == "z.jxl") for s in window.layers.states()]
+    )
+    window.layers.changed.emit()
+    qtbot.waitUntil(lambda: pixel(window, 6, 5) != BLUE, timeout=5000)
+    assert np.array_equal(distances_m(window.image), whole)
 
 
 def test_without_render_z_png_the_status_shows_no_distance(qtbot, window, make_tree):

@@ -6,8 +6,8 @@ visible.
 
 Default, bottom first:
 
-1. every layer whose name ends with ``.z.png`` or ``.z.jxl``, in the library's default order: eye
-   off, R off (also when the name contains ``aircraft``);
+1. every layer whose name ends with ``.z.png`` or ``.z.jxl`` and ``z.jxl``, in the library's default
+   order: eye off, R off (also when the name contains ``aircraft``);
 2. ``render_scene.png``: eye off, R off;
 3. ``render.png``: eye on, R off (at the bottom when there is no scene layer);
 4. ``render-photo.png``: eye on, R off, right above ``render.png``;
@@ -16,9 +16,9 @@ Default, bottom first:
 6. ``mask.jxl``: eye off, R off.
 
 Compress (``compress.py``) makes ``render.jxl``, ``render-photo.jxl`` and ``render.z.jxl`` of the
-PNG images and ``mask.jxl`` of those of single aircraft, and deletes the PNG images. Each of the
-three counts as its PNG image everywhere (:func:`image_key`, :func:`image_of`), only no prompt can
-be queued for it.
+PNG images and ``mask.jxl`` of those of single aircraft, and deletes the PNG images. ``z.jxl`` is
+``render.z.jxl`` with every n-th pixel only. Each of the first three counts as its PNG image
+everywhere (:func:`image_key`, :func:`image_of`), only no prompt can be queued for it.
 
 Cycle shows ``render.png`` and ``render-photo.png`` without the keypoints, then the photo and the
 render with them, each image alone (:data:`CYCLE`). A phase whose image a frame does not have is
@@ -31,7 +31,9 @@ in their name (:func:`aircraft_files`), as ``aircraft_aircraft-15_sun.png``. Tha
 aircraft's ``id`` in the scene. ``aircraft_aircraft-15_sun.z.png``, its distances, is not used.
 
 The status line reads the distance from the camera under the cursor from
-``render.z.png`` (:data:`DEPTH_LAYER`, decoded by ``depth.py``), shown or hidden.
+``render.z.png`` (:data:`DEPTH_LAYER`, decoded by ``depth.py``), shown or hidden; without it and
+``render.z.jxl`` from ``z.jxl``. A depth image may be smaller than the picture
+(:func:`pictures_of`).
 
 Names are compared without regard to letter case (layer keys are case-folded).
 """
@@ -53,6 +55,8 @@ PHOTO_LAYER = layer_key("render-photo.png")
 AIRCRAFT_LAYER = layer_key("render_aircraft.png")
 DEPTH_LAYER = layer_key("render.z.png")
 """The distance from the camera of every pixel of ``render.png`` (see ``depth.py``)."""
+SMALL_DEPTH_LAYER = layer_key("z.jxl")
+"""The same with every ``n``-th pixel only, which Compress and Export make."""
 MASK_LAYER = layer_key("mask.jxl")
 """The aircraft mask of a compressed frame."""
 COMPRESSED = {
@@ -67,8 +71,10 @@ HIDDEN_SUFFIX = (".z.png", ".z.jxl")
 
 
 def image_key(frame: Frame, layer: str) -> str | None:
-    """The key a frame has an image under: its PNG one or the compressed one."""
-    for key in (layer, COMPRESSED.get(layer)):
+    """The key a frame has an image under: its PNG one or the compressed one, of the depth image
+    also the small one."""
+    small = SMALL_DEPTH_LAYER if layer == DEPTH_LAYER else None
+    for key in (layer, COMPRESSED.get(layer), small):
         if key in frame.files:
             return key
     return None
@@ -78,6 +84,17 @@ def image_of(frame: Frame, layer: str) -> Path | None:
     """The file of :func:`image_key`."""
     key = image_key(frame, layer)
     return frame.files[key] if key is not None else None
+
+
+def is_depth(layer: str) -> bool:
+    """Whether the images of a layer hold distances."""
+    return layer.endswith(HIDDEN_SUFFIX) or layer == SMALL_DEPTH_LAYER
+
+
+def pictures_of(frame: Frame) -> list[Path]:
+    """The photo and the render: the first one says how large the depth images should be."""
+    paths = (image_of(frame, layer) for layer in (PHOTO_LAYER, RENDER_LAYER))
+    return [path for path in paths if path is not None]
 
 
 def is_compressed(frame: Frame) -> bool:
@@ -128,7 +145,7 @@ def aircraft_files(frame: Frame) -> list[AircraftFile]:
 def default_preset(layers: Sequence[Layer]) -> list[LayerState]:
     """Layer states bottom first for ``layers`` (given in the library's default order)."""
     by_key = {layer.key: layer for layer in layers}
-    hidden = [layer for layer in layers if layer.key.endswith(HIDDEN_SUFFIX)]
+    hidden = [layer for layer in layers if is_depth(layer.key)]
     states = [LayerState(layer.key, layer.name, visible=False) for layer in hidden]
     if SCENE_LAYER in by_key:
         states.append(LayerState(SCENE_LAYER, by_key[SCENE_LAYER].name, visible=False))

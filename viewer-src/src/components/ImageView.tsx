@@ -1,7 +1,8 @@
 /** The image with everything drawn over it, and the status bar. The wheel zooms, dragging moves. */
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { FolderData, FolderEntry } from "../data/dataset";
+import { DEPTH_FILE, type FolderData, type FolderEntry, PHOTO_FILE } from "../data/dataset";
+import { isReduced } from "../data/depth";
 import type { Point } from "../geometry/matrix";
 import type { Label, Overlay } from "../geometry/overlay";
 import {
@@ -14,6 +15,7 @@ import {
   type View,
   zoomed,
 } from "../geometry/view";
+import { useWholeDepth } from "../state/pixels";
 import { BACKGROUND, BLINK_MS } from "./colors";
 import { drawMarks } from "./drawOverlay";
 import { StatusBar } from "./StatusBar";
@@ -85,6 +87,13 @@ export function ImageView(props: Props) {
   }, []);
 
   const [width, height] = imageSize;
+  const depth = images.find(([file]) => file === DEPTH_FILE)?.[1];
+  const isSmall =
+    !!depth?.naturalWidth && isReduced([depth.naturalWidth, depth.naturalHeight], imageSize);
+  // The photo covers it.
+  const isSeen = !images.some(([file]) => file === PHOTO_FILE);
+  const wholeDepth = useWholeDepth(entry, imageSize, isSmall && isSeen);
+
   const focusKey = focus?.join() ?? "";
   useLayoutEffect(() => setFitted(true), [name, focusKey]);
   useLayoutEffect(() => {
@@ -119,14 +128,16 @@ export function ImageView(props: Props) {
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     ctx.fillStyle = BACKGROUND;
     ctx.fillRect(0, 0, ...size);
-    ctx.imageSmoothingEnabled = view.zoom * ratio < 1;
     ctx.imageSmoothingQuality = "high";
     const corner = toScreen(view, [0, 0], size);
-    for (const [, image] of images) {
-      ctx.drawImage(image, ...corner, width * view.zoom, height * view.zoom);
+    for (const [file, image] of images) {
+      const isWaiting = file === DEPTH_FILE && isSmall && !wholeDepth;
+      ctx.imageSmoothingEnabled = view.zoom * ratio < 1 && !isWaiting;
+      const shown = (file === DEPTH_FILE && wholeDepth) || image;
+      ctx.drawImage(shown, ...corner, width * view.zoom, height * view.zoom);
     }
     drawMarks(ctx, { overlay, boxes, isBlue: isBlue && hasCustom }, view, size);
-  }, [images, width, height, overlay, boxes, view, size, isBlue, hasCustom]);
+  }, [images, isSmall, wholeDepth, width, height, overlay, boxes, view, size, isBlue, hasCustom]);
 
   const zoom = useCallback(
     (steps: number, at: Point) => {

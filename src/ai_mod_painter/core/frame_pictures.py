@@ -14,11 +14,12 @@ import numpy as np
 from PySide6.QtCore import QSize
 from PySide6.QtGui import QImage
 
+from ai_mod_painter.core.depth import is_reduced
 from ai_mod_painter.core.frame_mask import FrameMask, frame_mask
 from ai_mod_painter.core.image_cache import decode
 from ai_mod_painter.core.jxl import Rights, encode
 from ai_mod_painter.core.keypoints import KeypointLibrary
-from ai_mod_painter.core.layer_presets import MASK_LAYER
+from ai_mod_painter.core.layer_presets import DEPTH_LAYER, MASK_LAYER
 from ai_mod_painter.core.library import Frame
 
 RIGHTS = Rights(
@@ -84,6 +85,17 @@ def filled_up(pixels: np.ndarray, size: tuple[int, int], name: str) -> np.ndarra
         return pixels
     room = [(0, size[1] - height), (0, size[0] - width), (0, 0)]
     return np.pad(pixels, room[: pixels.ndim], mode="edge")
+
+
+def whole_depth(pixels: np.ndarray, size: tuple[int, int]) -> np.ndarray:
+    """The depth image in the whole ``size``. Raises ``PictureError`` also for one that is a reduced
+    image already: repeating its edge would fill most of it with one distance."""
+    height, width = pixels.shape[:2]
+    if is_reduced((width, height), size):
+        raise PictureError(
+            f"{DEPTH_LAYER} is {width} x {height}, much smaller than {size[0]} x {size[1]}"
+        )
+    return filled_up(pixels, size, DEPTH_LAYER)
 
 
 def missing_in(pixels: np.ndarray, size: tuple[int, int]) -> tuple[int, int]:

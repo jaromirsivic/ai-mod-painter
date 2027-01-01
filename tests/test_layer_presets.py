@@ -8,6 +8,7 @@ from ai_mod_painter.core.layer_presets import (
     DEPTH_LAYER,
     PHOTO_LAYER,
     RENDER_LAYER,
+    SMALL_DEPTH_LAYER,
     aircraft_files,
     cycle_layers,
     cycle_phase,
@@ -15,9 +16,11 @@ from ai_mod_painter.core.layer_presets import (
     image_key,
     image_of,
     is_compressed,
+    is_depth,
     keep_states,
     next_cycle_phase,
     only_layer,
+    pictures_of,
     with_flags_of,
 )
 from ai_mod_painter.core.layer_state import LayerState
@@ -120,6 +123,32 @@ def test_z_png_layers_go_below_the_scene_hidden():
         ("notz.png", True, False),
     ]
     assert states[1].name == "Render_Aircraft.Z.PNG"
+
+
+def test_the_small_depth_image_goes_to_the_bottom_hidden():
+    states = default_preset(layers("render.jxl", "render.z.jxl", "Z.jxl", "jazz.jxl"))
+    assert flags(states) == [
+        ("render.z.jxl", False, False),
+        ("z.jxl", False, False),
+        ("render.jxl", True, False),
+        ("jazz.jxl", True, False),
+    ]
+    assert is_depth("z.jxl") and is_depth("a.z.png") and not is_depth("jazz.jxl")
+
+
+def test_the_distances_come_from_the_largest_depth_image_and_their_size_from_the_photo():
+    def frame(*names):
+        return Frame("f", Path("f"), {name: Path("f") / name for name in names})
+
+    names = [DEPTH_LAYER, COMPRESSED[DEPTH_LAYER], SMALL_DEPTH_LAYER]
+    while names:
+        assert image_of(frame(*names), DEPTH_LAYER) == Path("f") / names.pop(0)
+    assert image_of(frame("z.jxl"), PHOTO_LAYER) is None
+    assert pictures_of(frame("render.jxl", "render-photo.png", "z.jxl")) == [
+        Path("f/render-photo.png"),
+        Path("f/render.jxl"),
+    ]
+    assert pictures_of(frame("a.png", "z.jxl")) == []
 
 
 def test_z_png_layers_without_a_scene_go_to_the_bottom():

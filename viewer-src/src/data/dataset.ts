@@ -10,15 +10,19 @@ import type { MeshData } from "../geometry/mesh";
 import type { Rectangle } from "../geometry/view";
 import { type KeypointSet, readSets } from "../state/shapes";
 
+export const PHOTO_FILE = "render-photo.jxl";
+/**
+ * The distance of every n-th pixel from the camera, see `distanceCm` in `status.ts`. Those between
+ * them are computed, see `depth.ts`.
+ */
+export const DEPTH_FILE = "z.jxl";
+
 /** From the top to the bottom. */
 export const LAYERS = [
   { id: "mask", file: "mask.jxl", shown: false },
-  { id: "photo", file: "render-photo.jxl", shown: true },
-  { id: "depth", file: "render.z.jxl", shown: true },
+  { id: "photo", file: PHOTO_FILE, shown: true },
+  { id: "depth", file: DEPTH_FILE, shown: true },
 ] as const;
-
-/** The distance of every pixel from the camera, see `distanceCm` in `status.ts`. */
-export const DEPTH_FILE = "render.z.jxl";
 
 export type LayerId = (typeof LAYERS)[number]["id"];
 

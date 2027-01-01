@@ -1,6 +1,7 @@
 /** The bar under the image. It says the same as the status line of the application. */
 
 import { DEPTH_FILE, type FolderData, type FolderEntry } from "../data/dataset";
+import { isReduced } from "../data/depth";
 import {
   distanceCm,
   following,
@@ -12,7 +13,7 @@ import {
   LONGEST_PIXEL,
 } from "../data/status";
 import type { Point } from "../geometry/matrix";
-import { pixelOf, usePixels } from "../state/pixels";
+import { depthPixel, pixelOf, usePixels } from "../state/pixels";
 import classes from "./viewer.module.css";
 
 interface Props {
@@ -35,8 +36,11 @@ export function StatusBar({ entry, files, boxes, size, fov, zoom, at }: Props) {
   const pixels = usePixels(entry, [...new Set([...files, DEPTH_FILE])]);
   const pixelText = () => {
     if (!at) return "";
-    const color = pixelOf(files.map((file) => pixels[file]), ...at);
-    const depth = pixelOf([pixels[DEPTH_FILE]], ...at);
+    const image = pixels[DEPTH_FILE];
+    const isSmall = !!image && isReduced([image.width, image.height], size);
+    const atDepth = isSmall ? depthPixel(image, at, size) : image;
+    const color = pixelOf(files.map((file) => (file === DEPTH_FILE ? atDepth : pixels[file])), ...at);
+    const depth = pixelOf([atDepth], ...at);
     const distance = depth ? formatPixelDistance(distanceCm(depth)) : "";
     return following(formatPixel(...at, color)) + following(distance);
   };

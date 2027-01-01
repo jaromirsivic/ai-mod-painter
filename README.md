@@ -64,28 +64,30 @@ command.
 Defaults and rules:
 
 - **Default layer set-up:** every animation opens in **Default**: every layer whose
-  name ends with `.z.png` or `.z.jxl` at the very bottom (eye off, R off), then
+  name ends with `.z.png` or `.z.jxl` and `z.jxl` at the very bottom (eye off, R off), then
   `render_scene.png` (eye off), `render.png` above it (eye on),
   `render-photo.png` right above `render.png` (eye on), and all other layers above, ordered by the number of frames they are in (most at the bottom,
   ties by name); a layer with `aircraft` in its name gets **R** on and the eye off.
   A [compressed](#compress) animation has from the top `mask.jxl` (eye off), `render-photo.jxl`
-  (eye on), `render.jxl` (eye on) and `render.z.jxl` (eye off).
+  (eye on), `render.jxl` (eye on), `z.jxl` (eye off) and `render.z.jxl` (eye off).
   Without these names the layers simply follow the frame-count order, all visible.
 - **Custom:** any change of the eye, R or the order switches the combo to Custom.
   Choosing Default applies the preset again. Opening another animation always returns
   to Default; Ctrl+R keeps the set-up of the open animation.
 - **Cycle:** shows the render and the photo by turns, see [Cycle](#cycle).
 - **Canvas size:** the bottom-most layer present in a frame gives the size. Other
-  layers are stretched to it.
+  layers are stretched to it. A [reduced depth image](#reduced-depth-image) counts as one of the size of
+  the photo, or of the render when there is no photo.
 - **Switching animations:** playback keeps running. The frame number stays when the new
   animation has that many frames, else it starts at the first frame. Ctrl+R keeps the current frame.
-- **Distance from the camera:** when the frame shown has `render.z.png` or `render.z.jxl`, the status line
+- **Distance from the camera:** when the frame shown has `render.z.png`, `render.z.jxl` or `z.jxl` (the first of them), the status line
   adds the distance of the point under the cursor from the camera centre, in metres with
   two decimals (`X: 0, Y: 0 | #6E8FB4FF | distance 2177.29 m from camera`), whether the layer is
   shown or not. The renderer stores whole centimetres in RGB, highest byte first; a
   transparent pixel is infinity (`distance ∞ from camera`, the sky), and `FF FF FF` also
   stands for every larger distance (`distance ≥ 167772.15 m from camera`). A
-  `render.z.png` of another size than the canvas is scaled to it.
+  depth image that lacks a few columns or rows is scaled to the canvas; between the pixels of a
+  [reduced one](#reduced-depth-image) the distance is computed.
 
 ### Prompt queue
 
@@ -570,7 +572,7 @@ and change what you do not agree with (**D**, **S**), then press **Delete Select
 
 ### Compress
 
-**Compress** in the left panel saves space: it turns the PNG images of the listed animations into four JPEG XL
+**Compress** in the left panel saves space: it turns the PNG images of the listed animations into five JPEG XL
 files each and then **permanently deletes all their PNG images** (no Recycle Bin). With a [filter](#filter)
 it takes only those it lets through, on all pages. It needs the models folder.
 
@@ -579,10 +581,16 @@ it takes only those it lets through, on all pages. It needs the models folder.
 | `mask.jxl` | the images of single aircraft: the mask as **M** shows it | lossless | 7 |
 | `render-photo.jxl` | `render-photo.png` | lossy, 90 % | 10 |
 | `render.jxl` | `render.png` | lossy, 90 % | 10 |
-| `render.z.jxl` | `render.z.png` | lossless | 7 |
+| `render.z.jxl` | `render.z.png`, whole | lossless | 7 |
+| `z.jxl` | `render.z.png`, every n-th pixel: a [reduced depth image](#reduced-depth-image) for the export | lossless | 7 |
 
 `compressed.json` beside them says that they are complete and where each aircraft is in the mask. The
-dialog shows the compression, which is fixed; only the range **From**, **To** can be changed.
+dialog shows the compression, which is fixed; only the range **From**, **To** and **z.jxl, every n-th pixel**
+(1 to 16, at first 4) can be changed. The last one is remembered, and Export has the same.
+
+- **Another n for animations compressed already:** run Compress again. It makes `z.jxl` anew of `render.z.jxl`
+  and changes nothing else. So it does when `z.jxl` is missing.
+- A `render.z.png` that is much smaller than the scene says is refused, and the animation stays as it is.
 
 - **This cannot be undone.** `render_scene.png` and the images of single aircraft are gone, and the render
   stays only as the lossy `render.jxl`. So no prompt can be added any more, by Add, S, Alt+S or Auto Approve,
@@ -612,6 +620,7 @@ the folder with the renders changes.
 | Folder | the last one | Where to export. It must not be, hold or lie in the folder with the renders or the models |
 | render-photo.png | Lossy, 90 % | How the photo is compressed, with the greatest effort; it cannot be changed. 90 % is visually lossless |
 | render.z.png | Lossless | How the depth image is compressed; it cannot be changed |
+| z.jxl, every n-th pixel | 4, then the last one | How much the depth image is [reduced](#reduced-depth-image), 1 to 16; 1 keeps every pixel. Compress has the same |
 | Mask | Lossless | How the aircraft mask is compressed; it cannot be changed |
 | Animation must have at least one tag | on | Only says so: an animation without a [tag](#tags) is not exported |
 | Animations From, To | all | Which of the listed animations, in the order of the list; both are included |
@@ -620,7 +629,8 @@ The depth image and the mask are lossless: a distance is one number in three col
 90 % nearly every pixel would be wrong, typically by kilometres. A lossless mask is also the smaller one.
 
 - **The images of a [compressed](#compress) animation are copied** as they are, which is much faster and gives
-  the same dataset. `render.jxl` is not exported.
+  the same dataset. `render.jxl` and `render.z.jxl` are not exported. When `z.jxl` is missing or has another n than
+  the dialog, it is made of `render.z.jxl`; nothing changes in the folder with the renders.
 
 - **The aircraft models are checked first**, as soon as the dialog opens: every model needs a usable
   `keypoints-simple.json`, `keypoints-description.json` and `mesh-simple.json`. A problem shows in the
@@ -629,7 +639,7 @@ The depth image and the mask are lossless: a distance is one number in three col
 - **An animation that lacks something is not exported**: the photo, the depth image, the images of the
   aircraft, `scene.json` or a tag of the image. The summary and `export-log.txt` in the target folder say which and why;
   every export adds an entry to that file.
-- **All images have the size the scene says**, `output_size_px`. In a smaller photo or depth image the
+- **All images but `z.jxl` have the size the scene says**, `output_size_px`. In a smaller photo or depth image the
   last column and then the last row are repeated until it has it. The log says how many photos that
   were, and names those that lacked more than 8 columns or rows. An animation with a larger image is not
   exported.
@@ -666,12 +676,33 @@ Every animation gets a folder of its name in `data`:
 | File | What |
 |---|---|
 | `render-photo.jxl` | `render-photo.png` of the first frame that has one, as JPEG XL (without its metadata, but see below) |
-| `render.z.jxl` | `render.z.png` of that frame. In clouds and haze it has their distance, not that of the aircraft behind them |
+| `z.jxl` | Every n-th pixel of `render.z.png` of that frame, see [below](#reduced-depth-image). In clouds and haze it has their distance, not that of the aircraft behind them |
 | `mask.jxl` | The mask as **M** shows it, with its alpha (see [Aircraft mask](#aircraft-mask)) |
 | `scene.json` | The one of that frame, unchanged |
 | `keypoints2d.json` | The keypoints of that frame in the image, see below |
 | `scene-animation.json` | `{"scenes": […]}`: the `scene.json` of every frame that has one, also of those without images, in the order of the frames |
 | `keypoints2d-animation.json` | `{"frames": […]}`: a `keypoints2d.json` for each of them |
+
+#### Reduced depth image
+
+`z.jxl` has every n-th pixel of every n-th row of the depth image, from the first one on: in Python
+`depth[::n, ::n]`. With n = 4 an image of 1672 x 941 has 418 x 236 of them, in about a tenth of the
+bytes. No file says n: it follows from the size of the photo, separately for the width and the height.
+To get the distances of all pixels:
+
+1. **Decode first**: `R * 65536 + G * 256 + B` centimetres, alpha 0 is infinity. A mean of two colors is no
+   distance.
+2. The sample `i` lies exactly at the pixel `i * n`. Most functions that resize an image, such as `cv2.resize`,
+   take the middle of a block instead and shift the result by 1.5 pixels.
+3. Compute the pixels between them with a bicubic (Catmull-Rom) curve, kept within the four nearest samples.
+4. Take the nearest sample instead where one of the 4 x 4 samples around is infinity or `FF FF FF`, and where
+   the four nearest differ by more than 25 %: that is the edge of something.
+
+The application and the viewer do just that (`core/depth.py`). Measured on ten renders with n = 4, half of the
+pixels are wrong by less than 0.03 %, nine tenths by less than 1.1 %. The rest are edges and details
+thinner than n pixels, which the samples do not have.
+
+#### The other files
 
 All three images have in their metadata the copyright `www.pilandrome.com` (Exif `Copyright`, XMP `dc:rights`)
 and the license CC0 1.0 Universal with its address (XMP `xmpRights:UsageTerms`, `xmpRights:WebStatement` and
@@ -808,7 +839,7 @@ the page says so. It only reads: nothing in the dataset changes.
 | Control | Key | What |
 |---|---|---|
 | `mask.jxl` | M | The eye shows and hides the layer; at the start it is hidden |
-| `render-photo.jxl`, `render.z.jxl` | | The same. The depth lies under the photo, so hide the photo to see it |
+| `render-photo.jxl`, `z.jxl` | | The same. The depth lies under the photo, so hide the photo to see it |
 | Show Rectangle | R | A rectangle around every aircraft, as in the app |
 | Auto Focus | F | Zooms to all aircraft, also of the folders you open next; again: the whole image |
 | Show Keypoints | K | The keypoints with the changes by hand, in the colors of the app |
